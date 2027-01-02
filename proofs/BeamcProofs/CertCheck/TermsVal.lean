@@ -93,4 +93,109 @@ theorem terms_val_of_apply_src_projs
     · rw [hpw0] at hq0; cases hq0
     · rw [hqw, hval] at hld; cases hld
 
+/-- `finish_barrier` only adds nodes from `terms` (or `name_known`, which never adds `.Val`)
+to `st.terms`, modulo the pre-barrier `barrier_gc_step`. -/
+theorem terms_val_of_finish_barrier {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {s : opt_verify.seg.Segment} {st st' : certcheck_mach.MState}
+    {step : Std.U32} {results terms : Slice Std.U32} {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    (hgc_val : ∀ stp c ar1 st1 ws, s.steps.val[step.val]? = some stp →
+      certcheck_mach.barrier_gc_step ar st stp.kind ws = ok (some c, ar1, st1) →
+      ∀ w v, w ∈ st1.terms.val → ar1.nodes.val[w.val]? = some (.Val v) →
+      w ∈ st.terms.val ∧ ar.nodes.val[w.val]? = some (.Val v))
+    (hgc_pre : ∀ stp c ar1 st1 ws, s.steps.val[step.val]? = some stp →
+      certcheck_mach.barrier_gc_step ar st stp.kind ws = ok (some c, ar1, st1) →
+      ar1.nodes.val <+: ar'.nodes.val)
+    (hlt_w : ∀ stp c ar1 st1 ws, s.steps.val[step.val]? = some stp →
+      certcheck_mach.barrier_gc_step ar st stp.kind ws = ok (some c, ar1, st1) →
+      w.val < ar1.nodes.val.length)
+    {w v : Std.U32} (hw : w ∈ st'.terms.val) (hval : ar'.nodes.val[w.val]? = some (.Val v)) :
+    (w ∈ st.terms.val ∧ ar.nodes.val[w.val]? = some (.Val v)) ∨ w ∈ terms.val := by
+  unfold certcheck_mach.finish_barrier at h
+  obtain ⟨i, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨stp, hstp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨hil, estp⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hstp
+  have hstps : s.steps.val[step.val]? = some stp := by
+    have : i.val = step.val := by simp
+    exact by rw [← this]; exact (List.getElem?_eq_some_iff.mpr ⟨hil, estp.symm⟩)
+  try dsimp only at h
+  obtain ⟨bw, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases bw with
+  | false => simp at h
+  | true =>
+  try simp only [↓reduceIte] at h
+  obtain ⟨⟨ws, k, ok1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  change (if ok1 = true then _ else _) = ok (true, ar', st', cur') at h
+  split at h
+  · rename_i hok1; subst hok1
+    change (if k = results.len then _ else _) = ok (true, ar', st', cur') at h
+    split at h
+    · try dsimp only at h
+      obtain ⟨⟨o, ar1, st1⟩, hg, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases o with
+      | none => simp at h
+      | some c =>
+        try dsimp only at h
+        obtain ⟨nc, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨st2a, hnk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨st2, hst2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨cm, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨v', hv', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨ar2, st3⟩, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨v1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, rfl, rfl, -⟩ := e
+        have hst3_terms : st3.terms = v' := by
+          unfold certcheck_mach.finish_barrier_loop2 at h2
+          refine BeamcProofs.Opt.Escape.loop_success _
+            (fun x : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState × Std.Usize => x.2.1.terms = v')
+            (fun r : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState => r.2.terms = v')
+            ?_ ?_ _ _ rfl h2
+          · rintro ⟨a, ss, j⟩ y' htm step
+            unfold certcheck_mach.finish_barrier_loop2.body at step; try dsimp only at step
+            split at step
+            · split at step
+              · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                obtain ⟨ss1, hss1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                cases Result.ok_injective step
+                exact (BeamcProofs.CertCheck.FinishBarrier.apply_write_terms hss1).trans htm
+              · cases Result.ok_injective step
+            · cases Result.ok_injective step
+          · rintro ⟨a, ss, j⟩ y' htm step
+            unfold certcheck_mach.finish_barrier_loop2.body at step; try dsimp only at step
+            split at step
+            · split at step
+              · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                cases Result.ok_injective step
+              · cases Result.ok_injective step; exact htm
+            · cases Result.ok_injective step; exact htm
+        have hwv' : w ∈ v'.val := by simpa [hst3_terms] using hw
+        have hv'_eq : v'.val = st2.terms.val ++ terms.val :=
+          BeamcProofs.CertCheck.FinishBarrier.loop1_zero hv'
+        rcases List.mem_append.mp (hv'_eq ▸ hwv') with hst2_mem | hterm_mem
+        · rcases BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2 with ⟨_, _, _, _, est2⟩
+          have hw2a : w ∈ st2a.terms.val := by rwa [est2] at hst2_mem
+          have hpre1 : ar1.nodes.val <+: ar2.nodes.val := hgc_pre stp c ar1 st1 ws hstps hg
+          have hval1 : ar1.nodes.val[w.val]? = some (.Val v) := by
+            have hlt1 : w.val < ar1.nodes.val.length := hlt_w stp c ar1 st1 ws hstps hg
+            cases hg1 : ar1.nodes.val[w.val]? with
+            | none => rw [List.getElem?_eq_none_iff] at hg1; omega
+            | some n1 =>
+              have := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre1 hg1
+              rw [hval] at this; cases this; rfl
+          have hw1 : w ∈ st1.terms.val := by
+            split at hnk
+            · exact name_known_terms_val hnk hw2a hval1
+            · rw [(Result.ok_injective hnk).symm] at hw2a; exact hw2a
+          exact .inl (hgc_val stp c ar1 st1 ws hstps hg w v hw1 hval1)
+        · exact .inr hterm_mem
+    · simp at h
+  · simp at h
+
 end BeamcProofs.CertCheck.TermsVal
