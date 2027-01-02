@@ -1187,7 +1187,9 @@ structure PairRow {World : Type} (X : CutCtx World) (σ : State World) (b k : Na
   /-- Each value of the function is defined once. -/
   uniq : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs X.f
   noCaught : (∀ d m fn us eg, ins ≠ .CallBif d m fn us eg) →
-    (∀ d fn us eg, ins ≠ .CallDirect d fn us eg) → BeamcProofs.SsaSym.Ext.NoCaughtEdge X.f X.base ins
+    (∀ d fn us eg, ins ≠ .CallDirect d fn us eg) →
+    (∀ d m fn us eg, ins ≠ .CallApply d m fn us (some eg)) →
+    BeamcProofs.SsaSym.Ext.NoCaughtEdge X.f X.base ins
   /-- Map-primitive operand typing, arity, and `HasMapFields` `.Bool` destination type, proved from `path_check.instr_sym`. -/
   mapOk : ∀ ds pop us fl, ins = .Prim ds pop us fl →
     (pop = .HasMapFields ∨ pop = .MapGetElements ∨ pop = .MapPutAssoc ∨ pop = .MapPutExact) →
@@ -1548,7 +1550,7 @@ theorem PairRow.callApply {World : Type} {X : CutCtx World} {σ : State World} {
       AllTy X.f key.2.2.val .Term ∧
       (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some (vm :: vf :: vs) := by
   obtain ⟨dst, m, fn, us, fail, rfl, himm, hus⟩ := key_callApply r.hkey hop
-  have nc := r.noCaught (by nofun) (by nofun)
+  have nc := r.noCaught (by nofun) (by nofun) (by nofun)
   obtain ⟨rfl, hs⟩ := BeamcProofs.CertCheck.BifReturn.step_callApply r.code r.hb md r.pc r.hk nc
   obtain ⟨vm, vf, vs, rm, rf, reads⟩ := callApply_reads hs ns
   have ty := SameArgs.callApply_types wf r.hb r.hk
@@ -1571,7 +1573,7 @@ theorem PairRow.callFun {World : Type} {X : CutCtx World} {σ : State World} {b 
       AllTy X.f key.2.2.val .Term ∧
       (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some (vf :: vs) := by
   obtain ⟨dst, fn, us, fail, rfl, himm, hus⟩ := key_callFun r.hkey hop
-  have nc := r.noCaught (by nofun) (by nofun)
+  have nc := r.noCaught (by nofun) (by nofun) (by nofun)
   obtain ⟨rfl, hs⟩ := BeamcProofs.CertCheck.BifReturn.step_callFun r.code r.hb md r.pc r.hk nc
   obtain ⟨vf, vs, rf, reads⟩ := callFun_reads hs ns
   have ty := SameArgs.callFun_types wf r.hb r.hk
@@ -2912,12 +2914,12 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
       refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, hna (hop5 ▸ nm), rfl⟩⟩, at1.safe,
         .inl ⟨b', k.val, sb, .Prim ds .MapGetElements pa (some e), key,
           ⟨rows, hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq,
-            fun _ _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
-              (by rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, h⟩) <;> cases h),
+            fun _ _ _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
+              (by rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩) <;> cases h),
             fun ds' pop' us' fl' heq hmap => by
               cases heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap,
             fun _ _ _ _ _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
-              (by rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, h⟩) <;> cases h)⟩,
+              (by rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩) <;> cases h)⟩,
           hbop, hbimm, klen, (fun _ _ _ _ _ e' => by cases e'),
           (fun nm => absurd rfl (nm ds pa e)),
           (fun nm => absurd rfl (nm ds pa e)),
@@ -3090,14 +3092,15 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
     refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, hna, hnfs⟩⟩, at1.safe,
       .inl ⟨b', k.val, sb, ins, key, ⟨rows, hsb, hins, at1.pc, hkey,
           fun _ _ _ _ _ e => hand (hins.trans (congrArg some e)), S.raw, S.uniq,
-          fun nb nd => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right (by
-            rintro (⟨_, _, _, _, _, e⟩ | ⟨_, _, _, _, e⟩)
+          fun nb nd na => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right (by
+            rintro (⟨_, _, _, _, _, e⟩ | ⟨_, _, _, _, e⟩ | ⟨_, _, _, _, _, e⟩)
             · exact nb _ _ _ _ _ e
-            · exact nd _ _ _ _ e),
+            · exact nd _ _ _ _ e
+            · exact na _ _ _ _ _ e),
           fun ds' pop' us' fl' heq hmap => by
             subst heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap,
           fun _ _ _ _ heq => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
-            (by rw [heq]; rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, h⟩) <;> cases h)⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
+            (by rw [heq]; rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩) <;> cases h)⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
         fun _ _ ty sf tr ct no2 bar hbT r hr => ?_,
         fun _ sf tr ct no2 => .inl fun bar hbT r hr => ?_,
         fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
@@ -3436,12 +3439,12 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
       refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inl ⟨_, _, key, hins, at1.pc, hkey, hna (hop5 ▸ nm), rfl⟩⟩, at1.safe,
         .inl ⟨b', z.2.2.2.1.val, sb, .Prim ds0 .MapGetElements pa0 (some t'), key,
           ⟨rows, h2.hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq,
-            fun _ _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
-              (by rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, h⟩) <;> cases h),
+            fun _ _ _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
+              (by rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩) <;> cases h),
             fun ds' pop' us' fl' heq hmap => by
               cases heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap,
             fun _ _ _ _ _ => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
-              (by rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, h⟩) <;> cases h)⟩,
+              (by rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩) <;> cases h)⟩,
           hbop, hbimm, klen, (fun _ _ _ _ _ e' => by cases e'),
           (fun nm => absurd rfl (nm ds0 pa0 t')),
           (fun nm => absurd rfl (nm ds0 pa0 t')),
@@ -3932,7 +3935,7 @@ theorem bifApply_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   · obtain ⟨dst, m, f, us, fail, rfl, -, hkus⟩ := key_callApply r.hkey
       (hbop.symm.trans (hopE.trans (by unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_CALL_APPLY; rfl)))
     obtain ⟨vm, vf, vs, rm, rf, reads⟩ := callApply_reads
-      (BeamcProofs.CertCheck.BifReturn.step_callApply r.code r.hb md r.pc r.hk (r.noCaught (by nofun) (by nofun))).2
+      (BeamcProofs.CertCheck.BifReturn.step_callApply r.code r.hb md r.pc r.hk (r.noCaught (by nofun) (by nofun) (by nofun))).2
       (safeFrom_now safe)
     have ty := SameArgs.callApply_types wf r.hb r.hk
     have hr := fin (vm :: vf :: vs) (by intros; simp) (fun u hu => by rw [hkus] at hu; exact hu)

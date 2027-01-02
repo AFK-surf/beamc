@@ -952,7 +952,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
       obtain ⟨-, t, hdc, hstepS⟩ := step_callDirect (S.rows b' (List.getElem?_eq_some_iff.mp hsb).1) hsb at1.md at1.pc
         hins
         ((BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right (by
-          rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, h⟩) <;> cases h))
+          rintro (⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩) <;> cases h))
       have hownF : own = false := hownEq.trans (hflag0 rfl)
       rw [hownF] at hown
       exact ⟨t, hdc, fun _ => ⟨hown, hstepS⟩, fun _ h => by cases h⟩

@@ -1100,7 +1100,7 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
     obtain ⟨bar, hb1, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
     rw [hbz] at hb1; cases hb1
     have hkop : key.1 ≠ 7#u32 := by
-      rcases BeamcProofs.SsaSym.Ext.noCaught_of_unrelated (base := (P.X g).base) hheu with hnc | ⟨d, m, fn, xs, e, rfl⟩ | ⟨d, fn, xs, e, rfl⟩
+      rcases BeamcProofs.SsaSym.Ext.noCaught_of_unrelated (base := (P.X g).base) hheu with hnc | ⟨d, m, fn, xs, e, rfl⟩ | ⟨d, fn, xs, e, rfl⟩ | ⟨d, m, fn, xs, e, rfl⟩
       · cases ins with
         | Add =>
           simp only [certcheck_mach.path_check.barrier_key] at hkey
@@ -1254,6 +1254,10 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
         obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
         have e := congrArg (·.1) (Option.some.inj (Result.ok_injective hkey))
         rw [← e]; dsimp only; unfold certcheck_mach.path_check.B_CALL_DIRECT; decide
+      · simp only [certcheck_mach.path_check.barrier_key] at hkey
+        obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+        have e := congrArg (·.1) (Option.some.inj (Result.ok_injective hkey))
+        rw [← e]; dsimp only; unfold certcheck_mach.path_check.B_CALL_APPLY; decide
     have h' : op = key.1 := hbop
     exact hkop (h'.symm.trans hopE)
 
