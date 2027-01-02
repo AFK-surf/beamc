@@ -4798,11 +4798,13 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       ps1.bars.val[ps1.next_bar.val]? = some bar →
       bar.results.val = r.val ∧ ar2.nodes.val <+: ar'.nodes.val ∧
       (∀ x ∈ r.val, x.val < ar2.nodes.val.length))
-    (hbo_res0 : ∀ ar1 px ps1 defs res hdl w1 ar2 ps2 w2 r0,
+    (hbo_res0 : ∀ ar1 px ps1 defs res hdl w1 ar2 ps2 w2 bar r0,
       certcheck_mach.path_check.prim_bo_row ar1 ps1 px defs res hdl false w1 = ok (.Next, ar2, ps2, w2) →
+      ps1.bars.val[ps1.next_bar.val]? = some bar → bar.results.val = res.val →
       res.val[0]? = some r0 → ∀ v, ar2.nodes.val[r0.val]? ≠ some (.Val v))
-    (hbo_leaf : ∀ ar1 px ps1 defs res hdl w1 ar2 ps2 w2 j d x,
+    (hbo_leaf : ∀ ar1 px ps1 defs res hdl w1 ar2 ps2 w2 bar j d x,
       certcheck_mach.path_check.prim_bo_row ar1 ps1 px defs res hdl false w1 = ok (.Next, ar2, ps2, w2) →
+      ps1.bars.val[ps1.next_bar.val]? = some bar → bar.results.val = res.val →
       defs.val[j]? = some d → res.val[j + 1]? = some x →
       ∀ v, ar2.nodes.val[x.val]? = some (.Val v) → d.1 = v)
     (hbra : BarResAt f pc bi k.val ar ps) :
@@ -4905,9 +4907,16 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             simpa [BeamcProofs.Ssa.deref_val] using hdefs_nd ar1 s3 ar2 ins args.deref his
           have hbd_bo : ∀ d ∈ (s3.defs.deref).val, d.1.val < (BeamcProofs.SsaSym.Ext.envOf ps1).length := by
             intro d _; exact hdefs_lt ps1 d.1
+          have hbar1 : ps1.bars.val[ps1.next_bar.val]? = some bar := by
+            obtain ⟨_, _, hps1_eq'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
+            have hb1 : ps1.bars = ps.bars := congrArg (fun q => q.1.1.1) hps1_eq'
+            have hn1 : ps1.next_bar = ps.next_bar := congrArg (fun q => q.2.1) hps1_eq'
+            rw [hb1, hn1]; exact hbar
+          have hres_eq' : bar.results.val = (r_pb.deref).val := by
+            simpa [BeamcProofs.Ssa.deref_val] using hres_eq
           obtain ⟨henv, hne, d, hd, hdv⟩ := prim_bo_row_val_in_env hbo hdefs_nd' hbd_bo hnone
-            (fun r0 hr0 => hbo_res0 _ _ _ _ _ _ _ _ _ _ r0 hbo hr0)
-            (fun j' d' x' hd' hx' => hbo_leaf _ _ _ _ _ _ _ _ _ _ j' d' x' hbo hd' hx')
+            (fun r0 hr0 => hbo_res0 _ _ _ _ _ _ _ _ _ _ bar r0 hbo hbar1 hres_eq' hr0)
+            (fun j' d' x' hd' hx' => hbo_leaf _ _ _ _ _ _ _ _ _ _ bar j' d' x' hbo hbar1 hres_eq' hd' hx')
             x v (by simpa [BeamcProofs.Ssa.deref_val] using hxm) hval'
           have hd' : d ∈ s3.defs.val := by simpa [BeamcProofs.Ssa.deref_val] using hd
           exact ⟨henv, hne, bi, b.val, k.val, blk, ins, .inr ⟨rfl, by omega⟩, hbi, hblk, hins,
@@ -4979,11 +4988,13 @@ theorem barResAt_blkRun {f : BeamcCore.Opt.ssa.SsaFunction}
       ps1.bars.val[ps1.next_bar.val]? = some bar →
       bar.results.val = r.val ∧ ar2.nodes.val <+: arB.nodes.val ∧
       (∀ x ∈ r.val, x.val < ar2.nodes.val.length))
-    (hbo_res0 : ∀ ar1 px ps1 defs res hdl w1 ar2 ps2 w2 r0,
+    (hbo_res0 : ∀ ar1 px ps1 defs res hdl w1 ar2 ps2 w2 bar r0,
       certcheck_mach.path_check.prim_bo_row ar1 ps1 px defs res hdl false w1 = ok (.Next, ar2, ps2, w2) →
+      ps1.bars.val[ps1.next_bar.val]? = some bar → bar.results.val = res.val →
       res.val[0]? = some r0 → ∀ v, ar2.nodes.val[r0.val]? ≠ some (.Val v))
-    (hbo_leaf : ∀ ar1 px ps1 defs res hdl w1 ar2 ps2 w2 j d x,
+    (hbo_leaf : ∀ ar1 px ps1 defs res hdl w1 ar2 ps2 w2 bar j d x,
       certcheck_mach.path_check.prim_bo_row ar1 ps1 px defs res hdl false w1 = ok (.Next, ar2, ps2, w2) →
+      ps1.bars.val[ps1.next_bar.val]? = some bar → bar.results.val = res.val →
       defs.val[j]? = some d → res.val[j + 1]? = some x →
       ∀ v, ar2.nodes.val[x.val]? = some (.Val v) → d.1 = v)
     (hbra : BarResAt f pc bi s0.2.2.2.1.val s0.1 s0.2.1) :
@@ -5117,9 +5128,10 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hrn_taken_no_val : ∀ ar3 defs r,
       certcheck_mach.path_check.results_named ar3 defs r true = ok true →
       ∀ x ∈ r.val, ∀ v, ar3.nodes.val[x.val]? ≠ some (.Val v))
-    (hbo_taken_no_val : ∀ ar3 ps1 px1 defs r t1 w1 ar4 ps2 w2,
+    (hbo_taken_no_val : ∀ ar3 ps1 px1 defs r t1 w1 ar4 ps2 w2 bar,
       certcheck_mach.path_check.prim_bo_row ar3 ps1 px1 defs r t1 true w1 =
         ok (.Left t1 (alloc.vec.Vec.new Std.U32), ar4, ps2, w2) →
+      ps1.bars.val[ps1.next_bar.val]? = some bar → bar.results.val = r.val →
       ∀ x ∈ r.val, ∀ v, ar4.nodes.val[x.val]? ≠ some (.Val v))
     (hcleared_frame : ∀ ar3 ps1 px1 defs r t1 w1 ar4 ps2 w2 (v : Nat),
       certcheck_mach.path_check.prim_bo_row ar3 ps1 px1 defs r t1 true w1 =
@@ -5274,8 +5286,15 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     · have hj_eq : j = ps.next_bar.val := by omega
       subst hj_eq
       obtain ⟨hbr_eq, -, -⟩ := hpb_bar ar2 px ps key w r ar3 ps1 w1 bar hpb hbar
+      have hbar1 : ps1.bars.val[ps1.next_bar.val]? = some bar := by
+        obtain ⟨_, _, hps1_eq'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
+        have hb1 : ps1.bars = ps.bars := congrArg (fun q => q.1.1.1) hps1_eq'
+        have hn1 : ps1.next_bar = ps.next_bar := congrArg (fun q => q.2.1) hps1_eq'
+        rw [hb1, hn1]; exact hbar
+      have hbr_eq' : bar.results.val = (r.deref).val := by
+        simpa [BeamcProofs.Ssa.deref_val] using hbr_eq
       rw [hbr_eq] at hxm
-      exact (hbo_taken_no_val ar3 ps1 px s3.defs.deref r.deref t w1 ar' ps' w' hbo x
+      exact (hbo_taken_no_val ar3 ps1 px s3.defs.deref r.deref t w1 ar' ps' w' bar hbo hbar1 hbr_eq' x
         (by simpa [BeamcProofs.Ssa.deref_val] using hxm) v hval1).elim
 
 /-- `BarResAt` is preserved across `src_block` returning `more = true` (not `Bad`). -/
@@ -5321,19 +5340,22 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       ps1.bars.val[ps1.next_bar.val]? = some bar →
       bar.results.val = r.val ∧ ar2.nodes.val <+: arB.nodes.val ∧
       (∀ x ∈ r.val, x.val < ar2.nodes.val.length))
-    (hbo_res0 : ∀ ar1 px1 ps1 defs res hdl w1 ar2 ps2 w2 r0,
+    (hbo_res0 : ∀ ar1 px1 ps1 defs res hdl w1 ar2 ps2 w2 bar r0,
       certcheck_mach.path_check.prim_bo_row ar1 ps1 px1 defs res hdl false w1 = ok (.Next, ar2, ps2, w2) →
+      ps1.bars.val[ps1.next_bar.val]? = some bar → bar.results.val = res.val →
       res.val[0]? = some r0 → ∀ v, ar2.nodes.val[r0.val]? ≠ some (.Val v))
-    (hbo_leaf : ∀ ar1 px1 ps1 defs res hdl w1 ar2 ps2 w2 j d x,
+    (hbo_leaf : ∀ ar1 px1 ps1 defs res hdl w1 ar2 ps2 w2 bar j d x,
       certcheck_mach.path_check.prim_bo_row ar1 ps1 px1 defs res hdl false w1 = ok (.Next, ar2, ps2, w2) →
+      ps1.bars.val[ps1.next_bar.val]? = some bar → bar.results.val = res.val →
       defs.val[j]? = some d → res.val[j + 1]? = some x →
       ∀ v, ar2.nodes.val[x.val]? = some (.Val v) → d.1 = v)
     (hrn_taken_no_val : ∀ ar3 defs r,
       certcheck_mach.path_check.results_named ar3 defs r true = ok true →
       ∀ x ∈ r.val, ∀ v, ar3.nodes.val[x.val]? ≠ some (.Val v))
-    (hbo_taken_no_val : ∀ ar3 ps1 px1 defs r t1 w1 ar4 ps2 w2,
+    (hbo_taken_no_val : ∀ ar3 ps1 px1 defs r t1 w1 ar4 ps2 w2 bar,
       certcheck_mach.path_check.prim_bo_row ar3 ps1 px1 defs r t1 true w1 =
         ok (.Left t1 (alloc.vec.Vec.new Std.U32), ar4, ps2, w2) →
+      ps1.bars.val[ps1.next_bar.val]? = some bar → bar.results.val = r.val →
       ∀ x ∈ r.val, ∀ v, ar4.nodes.val[x.val]? ≠ some (.Val v))
     (hcleared_frame : ∀ ar3 ps1 px1 defs r t1 w1 ar4 ps2 w2 (v : Nat),
       certcheck_mach.path_check.prim_bo_row ar3 ps1 px1 defs r t1 true w1 =
@@ -5547,19 +5569,22 @@ theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
       ps1.bars.val[ps1.next_bar.val]? = some bar →
       bar.results.val = r.val ∧ ar2.nodes.val <+: arB.nodes.val ∧
       (∀ x ∈ r.val, x.val < ar2.nodes.val.length))
-    (hbo_res0 : ∀ ar1 px1 ps1 defs res hdl w1 ar2 ps2 w2 r0,
+    (hbo_res0 : ∀ ar1 px1 ps1 defs res hdl w1 ar2 ps2 w2 bar r0,
       certcheck_mach.path_check.prim_bo_row ar1 ps1 px1 defs res hdl false w1 = ok (.Next, ar2, ps2, w2) →
+      ps1.bars.val[ps1.next_bar.val]? = some bar → bar.results.val = res.val →
       res.val[0]? = some r0 → ∀ v, ar2.nodes.val[r0.val]? ≠ some (.Val v))
-    (hbo_leaf : ∀ ar1 px1 ps1 defs res hdl w1 ar2 ps2 w2 j d x,
+    (hbo_leaf : ∀ ar1 px1 ps1 defs res hdl w1 ar2 ps2 w2 bar j d x,
       certcheck_mach.path_check.prim_bo_row ar1 ps1 px1 defs res hdl false w1 = ok (.Next, ar2, ps2, w2) →
+      ps1.bars.val[ps1.next_bar.val]? = some bar → bar.results.val = res.val →
       defs.val[j]? = some d → res.val[j + 1]? = some x →
       ∀ v, ar2.nodes.val[x.val]? = some (.Val v) → d.1 = v)
     (hrn_taken_no_val : ∀ ar3 defs r,
       certcheck_mach.path_check.results_named ar3 defs r true = ok true →
       ∀ x ∈ r.val, ∀ v, ar3.nodes.val[x.val]? ≠ some (.Val v))
-    (hbo_taken_no_val : ∀ ar3 ps1 px1 defs r t1 w1 ar4 ps2 w2,
+    (hbo_taken_no_val : ∀ ar3 ps1 px1 defs r t1 w1 ar4 ps2 w2 bar,
       certcheck_mach.path_check.prim_bo_row ar3 ps1 px1 defs r t1 true w1 =
         ok (.Left t1 (alloc.vec.Vec.new Std.U32), ar4, ps2, w2) →
+      ps1.bars.val[ps1.next_bar.val]? = some bar → bar.results.val = r.val →
       ∀ x ∈ r.val, ∀ v, ar4.nodes.val[x.val]? ≠ some (.Val v))
     (hcleared_frame : ∀ ar3 ps1 px1 defs r t1 w1 ar4 ps2 w2 (v : Nat),
       certcheck_mach.path_check.prim_bo_row ar3 ps1 px1 defs r t1 true w1 =
