@@ -228,4 +228,17 @@ theorem apply_writes_loop1_terms {st1 st2 : certcheck_mach.MState}
       · cases Result.ok_injective step; exact ht
     · cases Result.ok_injective step; exact ht
 
+/-- `apply_writes` preserves `st.terms`. -/
+theorem apply_writes_terms (R : Reads) {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st' : certcheck_mach.MState} {ws : Aeneas.Std.Slice opt_verify.seg.Write} {b : Bool}
+    (h : certcheck_mach.apply_writes ar st ws = ok (b, ar', st')) : st'.terms = st.terms := by
+  unfold certcheck_mach.apply_writes at h
+  obtain ⟨⟨ar1, st1, vals, addrs, ok1⟩, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have ht1 : st1.terms = st.terms := (BeamcProofs.CertCheck.ApplyWrites.loop0_sstep R h0).1.2.2.2.2.2.2.2.1
+  obtain ⟨st2, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨-, -, rfl⟩ := e
+  exact (apply_writes_loop1_terms h1).trans ht1
+
 end BeamcProofs.CertCheck.CutWalk
