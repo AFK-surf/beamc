@@ -14890,17 +14890,17 @@ theorem hstop_of_drain_steps
     | blocked ev sw => exact absurd hs (hnotBlk ev sw)
     | stuck =>
       intro ev s' hn
-      rw [liftGuard_sourceStep_stuck_drain hsrcStep hs] at hn
+      rw [liftGuard_sourceStep_stuck_drain (by cases folded <;> exact hsrcStep) hs] at hn
       cases hn
     | done ev f =>
       intro ev' s' hn
-      rw [liftGuard_sourceStep_done_drain hsrcStep hs] at hn
+      rw [liftGuard_sourceStep_done_drain (by cases folded <;> exact hsrcStep) hs] at hn
       cases hn
   exact ⟨hnoNextD, hnotBlk,
-    fun hs => liftGuard_sourceStep_stuck_drain hsrcStep hs,
-    fun ht => liftSsaExt_step_stuck_drain htgtStep ht,
-    fun ev f hs => liftGuard_sourceStep_done_drain hsrcStep hs,
-    fun ev f ht => liftSsaExt_step_done_drain htgtStep ht,
+    fun hs => liftGuard_sourceStep_stuck_drain (by cases folded <;> exact hsrcStep) hs,
+    fun ht => liftSsaExt_step_stuck_drain (by cases lifted <;> exact htgtStep) ht,
+    fun ev f hs => liftGuard_sourceStep_done_drain (by cases folded <;> exact hsrcStep) hs,
+    fun ev f ht => liftSsaExt_step_done_drain (by cases lifted <;> exact htgtStep) ht,
     hpidEnd, hworldEnd⟩
 
 end BeamcProofs.Top.CutEndToEndSync
