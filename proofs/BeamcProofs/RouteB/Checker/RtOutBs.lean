@@ -1270,4 +1270,40 @@ theorem bsStart_src_hit_step {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
         BeamcProofs.Spec.FullMachine.State.atPc, pc, Nat.add_assoc]
     · exact ⟨rfl, rfl, rfl, rfl, id, fun _ => id⟩
 
+/-- When `bsStartMatch` returns `atomFalse` on a represented value `v`, `FullSsa.execPrim` jumps
+to the failure target `ex` via `FullMachine.jump`. -/
+theorem bsStart_src_miss_step {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
+    {σ : BeamcProofs.Spec.FullMachine.State World} {b k : Nat}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {d src : BeamcCore.Opt.ssa.ValId} {fail : BeamcCore.Opt.ssa.BlockId}
+    {v : BeamcProofs.Spec.FullVal}
+    (rows : BeamcProofs.SsaSym.Ext.RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
+    (pc : σ.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b + k)
+    (hk : sb.instrs.val[k]? = some (.Prim ds .BsStartMatch pa (some fail)))
+    (hd : ds.val = [d]) (hpa : pa.val = [src])
+    (hnoExc : BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget X.f X.base fail = none)
+    (hread : (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry src).read σ.frame.regs = some v)
+    (hnbs : ∀ slice, v ≠ .bitstring slice)
+    (hnctx : ∀ addr, v = .matchCtx addr → σ.process.heap[addr]? = none) :
+    ∃ target,
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.continuation X.f X.base (some fail) = some (some target) ∧
+      BeamcProofs.Spec.FullSsa.step X.runtime X.code σ =
+        BeamcProofs.Spec.FullMachine.jump X.runtime σ target := by
+  obtain ⟨ex, hc, hstep⟩ := bsStart_src_step_of_row rows hb md pc hk hd hpa hnoExc
+  cases ex with
+  | none =>
+    simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.continuation, Bind.bind, Option.bind] at hc
+    cases hfb : X.f.blocks.val[fail.val]? with
+    | none => rw [hfb] at hc; cases hc
+    | some fb =>
+      rw [hfb] at hc
+      split at hc <;> simp at hc
+  | some target =>
+    refine ⟨target, hc, ?_⟩
+    have he := bsStart_exec_fail X.runtime σ
+      (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry src)
+      (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry d) target v hread hnbs hnctx
+    simpa [BeamcProofs.Spec.FullSsa.exec] using hstep.trans he
+
 end BeamcProofs.RouteB.Checker.RtOutBs
