@@ -573,7 +573,7 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
           change (W g).p0.ri.rets.val[0]? = some r at hr
           rw [← e] at hr
           have hrets : v3.val = beamc_core.mach.X86_REGS.rets.val := by
-            have spec := alloc.slice.Slice.to_vec_spec core.clone.CloneU8 _ (fun _ _ => rfl)
+            have spec := alloc.slice.Slice.to_vec_spec core.clone.CloneU8 beamc_core.mach.X86_REGS.rets (fun _ _ => rfl)
             rw [h3] at spec
             exact (congrArg Slice.val ((Aeneas.Std.WP.spec_ok v3).mp spec)).symm
           have h0 : v3.val[0]? = some 0#u8 := by

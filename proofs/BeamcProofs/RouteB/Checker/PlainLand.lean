@@ -603,7 +603,17 @@ theorem noHandler_boundary {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P m
     · cases hcal
   obtain ⟨l_rerr, l_chk, h1l, d_nv, imm_nv, imm_chk, hrns, hrc, hcc, hops_q⟩ :=
     WholeStep.handler_ops_at S.prod (τ := trajOf R) hin hq1 hq9 hresq hz
-  obtain ⟨hf_kq, ho_k⟩ := hops_q k hq1 (Nat.le_refl _)
+  have hops_q' : ∀ m, q < m → m ≤ k →
+      (R.T.st m).func = (R.T.st q).func ∧
+      ((m = q + 1 ∧ opOf P (R.T.st m) = some (.CmpRI (P.W (R.T.st q).func).p0.ri.cret 0#i32) ∧ (R.T.st m).m.pc ≠ 0) ∨
+       (m = q + 2 ∧ opOf P (R.T.st m) = some (.Jcc .Eq l_rerr) ∧ (R.T.st m).m.pc ≠ 0) ∨
+       (m = q + 3 ∧ opOf P (R.T.st m) = some (.Label l_rerr)) ∨
+       (m = q + 4 ∧ opOf P (R.T.st m) = some (.MovRI d_nv imm_nv) ∧ (R.T.st m).m.pc ≠ 0) ∨
+       (m = q + 5 ∧ opOf P (R.T.st m) = some (.Jmp l_chk) ∧ (R.T.st m).m.pc ≠ 0) ∨
+       (m = q + 6 ∧ opOf P (R.T.st m) = some (.Label l_chk)) ∨
+       (m = q + 7 ∧ opOf P (R.T.st m) = some (.CmpRI (P.W (R.T.st q).func).p0.ri.cret imm_chk) ∧ (R.T.st m).m.pc ≠ 0) ∨
+       (m = q + 8 ∧ opOf P (R.T.st m) = some (.Jcc .Eq h1l) ∧ (R.T.st m).m.pc ≠ 0)) := hops_q
+  obtain ⟨hf_kq, ho_k⟩ := hops_q' k hq1 (Nat.le_refl _)
   have hfq : (R.T.st q).func = g := hf_kq.symm.trans hfg
   change mach_verify.segprod.stub_at (P.W (R.T.st q).func).p0 (P.W (R.T.st q).func).mf l_rerr = ok none at hrns
   change mach_verify.segprod.cut_of (P.W (R.T.st q).func).p0 l_rerr = ok opt_verify.seg.NONE at hrc
@@ -655,7 +665,7 @@ theorem noHandler_boundary {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P m
     · rcases Nat.eq_or_lt_of_le hge_s with rfl | hgt_s
       · obtain ⟨_, _, ho_s, -⟩ := hat_s
         rcases res_call_h hresq ho_s with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
-      · obtain ⟨hf_s, ho_s⟩ := hops_q i_s hgt_s (by omega)
+      · obtain ⟨hf_s, ho_s⟩ := hops_q' i_s hgt_s (by omega)
         obtain ⟨_, _, ho_at, hst_at⟩ := hat_s
         rcases ho_s with ⟨_, ho, _⟩ | ⟨_, ho, _⟩ | ⟨_, ho⟩ | ⟨_, ho, _⟩ | ⟨_, ho, _⟩ | ⟨_, ho⟩ |
             ⟨_, ho, _⟩ | ⟨_, ho, _⟩
@@ -689,13 +699,13 @@ theorem noHandler_boundary {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P m
   · exact nhj ⟨q, hq1, hq9, hresq, hz⟩
   · rcases Nat.eq_or_lt_of_le (show q ≤ i_m by omega) with rfl | hgt_m
     · rcases res_call_h hresq ho' with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> subst h <;> cases he
-    · obtain ⟨_, ho_m⟩ := hops_q i_m hgt_m (by omega)
+    · obtain ⟨_, ho_m⟩ := hops_q' i_m hgt_m (by omega)
       rcases ho_m with ⟨_, ho, _⟩ | ⟨_, ho, _⟩ | ⟨_, ho⟩ | ⟨_, ho, _⟩ | ⟨_, ho, _⟩ | ⟨_, ho⟩ |
           ⟨_, ho, _⟩ | ⟨_, ho, _⟩ <;>
         (rw [ho] at ho'; cases Option.some.inj ho'; cases he)
   · rcases Nat.eq_or_lt_of_le (show q ≤ i_m by omega) with rfl | hgt_m
     · rcases res_call_h hresq hop' with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
-    · obtain ⟨hf_m, ho_m⟩ := hops_q i_m hgt_m (by omega)
+    · obtain ⟨hf_m, ho_m⟩ := hops_q' i_m hgt_m (by omega)
       rcases ho_m with ⟨_, ho, _⟩ | ⟨_, ho, _⟩ | ⟨_, ho⟩ | ⟨_, ho, _⟩ | ⟨_, ho, _⟩ | ⟨_, ho⟩ |
           ⟨_, ho, _⟩ | ⟨_, ho, _⟩
       · rw [ho] at hop'; cases hop'
