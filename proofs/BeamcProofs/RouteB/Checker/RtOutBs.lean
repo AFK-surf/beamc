@@ -900,4 +900,12 @@ theorem bsStart_fullRepr_agree {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : M
   refine ⟨fun slice hs => hne (hiff.mpr (.inl ⟨slice, hs⟩)),
           fun addr ha => hne (hiff.mpr (.inr ⟨addr, ha⟩))⟩
 
+/-- `bs_call` (`collects = false`) produces `args = [nBin, nMs]` with `sp_args = 1`
+leaving `[nBin]` as the single source operand. -/
+theorem bsStart_args_drop_sp {args : alloc.vec.Vec U32} {nBin nMs : U32}
+    (hargs : args.val = [nBin, nMs]) :
+    args.val.length = 2 ∧ args.val[0]? = some nBin ∧ args.val[1]? = some nMs ∧
+    args.val[2]? = none ∧ args.val.take (args.val.length - 1) = [nBin] := by
+  simp [hargs]
+
 end BeamcProofs.RouteB.Checker.RtOutBs
