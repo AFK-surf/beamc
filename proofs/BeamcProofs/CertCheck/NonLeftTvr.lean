@@ -528,4 +528,23 @@ theorem tgt_event_gc_eq
   obtain ⟨-, -, ha, hs, -⟩ := BeamcProofs.CertCheck.AliveCollect.gc_table hte h1
   exact ⟨ha, hs⟩
 
+/-- Composes `tgt_event_gc_eq` and `terms_val_of_iter_gc`: a `.Gc` step + event introduces no
+new `.Val` node into `st2.terms`. -/
+theorem terms_val_of_tgt_event_gc (R : BeamcProofs.SsaSym.W.Reads)
+    {s : opt_verify.seg.Segment} {choices : Aeneas.Std.Slice Std.U32}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st2 : certcheck_mach.MState} {ps ps' : certcheck_mach.path_check.P}
+    {cur cur2 : certcheck_mach.Cursor} {k : Std.U32}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y (ar, st, cur, .Gc k, false))
+    (hte : certcheck_mach.path_check.tgt_event ar s st ps cur (.Gc k) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    (hMvY : ∀ m ∈ y.2.1.moved.val, m.1.val ≤ y.2.1.epoch.val)
+    (bm : BeamcProofs.CertCheck.SegStep.BelowM (y.1, y.2.1))
+    (hno2 : ar2.overflow = false)
+    {w : Std.U32} {v : Std.U32} (hw : w ∈ st2.terms.val)
+    (hval : ar2.nodes.val[w.val]? = some (.Val v)) :
+    w ∈ y.2.1.terms.val := by
+  obtain ⟨har_eq, hst_eq⟩ := tgt_event_gc_eq hte
+  exact terms_val_of_iter_gc R hi har_eq hst_eq hMvY bm hno2 hw hval
+
 end BeamcProofs.CertCheck.CutWalk
