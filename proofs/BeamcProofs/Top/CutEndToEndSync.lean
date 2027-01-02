@@ -9070,6 +9070,7 @@ theorem fullSsa_execPrim_drain_of_quiet
             (FullMachine.State.currentModule { frame := s.frame, stack := s.stack, process := drainProc s.process pending w' })
             (drainProc s.process pending w') block.op args =
             .failed exc { pid := proc.pid, reds := proc.reds, heap := proc.heap, mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending, world := w' } tr := hdev
+        dsimp only [drainProc] at hstep
         rw [hstep]
         dsimp only
         rw [hf]
