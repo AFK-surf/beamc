@@ -2715,7 +2715,7 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
             (BeamcProofs.CertCheck.CutWalk.barrier_key_prim_eq
               (show certcheck_mach.path_check.barrier_key (.Prim ds pop0 pa none) =
                   ok (some (certcheck_mach.path_check.B_PRIM, key.2.1, key.2.2)) by
-                rw [show certcheck_mach.path_check.B_PRIM = 7#u32 from rfl, ← hk_prim.1]
+                rw [show certcheck_mach.path_check.B_PRIM = 7#u32 by unfold certcheck_mach.path_check.B_PRIM; rfl, ← hk_prim.1]
                 exact hkey)).1
           have hno : s3.exit = none := prim_none_exit_none hsym hb_ok hkind
           rw [hno] at hhh
@@ -2727,7 +2727,7 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
               (BeamcProofs.CertCheck.CutWalk.barrier_key_prim_eq
                 (show certcheck_mach.path_check.barrier_key (.Prim ds pop0 pa (some e)) =
                     ok (some (certcheck_mach.path_check.B_PRIM, key.2.1, key.2.2)) by
-                  rw [show certcheck_mach.path_check.B_PRIM = 7#u32 from rfl, ← hk_prim.1]
+                  rw [show certcheck_mach.path_check.B_PRIM = 7#u32 by unfold certcheck_mach.path_check.B_PRIM; rfl, ← hk_prim.1]
                   exact hkey)).1
             exact (BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hb_ok).1 rfl
           exact ⟨hpop, e, rfl⟩
@@ -3247,10 +3247,9 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
                 · obtain ⟨b3, -, h'⟩ := (bind_eq_ok _ _ _).mp h'
                   split at h' <;> exact hother h'
           unfold ssa_sym.ssa.instr_sym_ext at hext
-          dsimp only at hext
-          split at hext
-          · split at hext <;> exact absurd hext hbase
-          · exact absurd hext hbase
+          simp only [core.option.Option.is_some] at hext
+          rw [if_neg (by decide)] at hext
+          exact absurd hext hbase
       subst t0
       obtain ⟨tne, tb, htb, hpar⟩ := prim_handler_ok S.struct small h2.hsb hins
       obtain ⟨hkop, hkimm⟩ := mapGet_barrier_key hkey
@@ -3381,10 +3380,9 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
             simp only [ssa_sym.ssa.instr_sym, core.option.Option.is_some, ↓reduceIte] at h'
             exact hother h'
           unfold ssa_sym.ssa.instr_sym_ext at hext
-          dsimp only at hext
-          split at hext
-          · split at hext <;> exact absurd hext hbase
-          · exact absurd hext hbase
+          simp only [core.option.Option.is_some] at hext
+          rw [if_neg (by decide)] at hext
+          exact absurd hext hbase
       subst t1
       have hlen1 := src_row_mapGet_taken_len_bv hrow (by rw [h2.hbu]; exact h2.hsb) hins huses hsy hsym hkind hkey hpb hexit tne
       have : s3.defs.val.length = rr.val.length := by
