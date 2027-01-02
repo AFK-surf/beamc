@@ -477,4 +477,17 @@ theorem terms_val_of_iter_gc (R : BeamcProofs.SsaSym.W.Reads)
     dsimp only at hw2
     rwa [ht2] at hw2
 
+/-- Every non-`Fresh` `.Val` term in `y2.2.1.terms` after a `Branch` / `Gc` / `Float` / `End` /
+non-barrier `Iter` step was already in `y1.2.1.terms`. -/
+theorem terms_val_of_iter_nostep
+    {s : opt_verify.seg.Segment} {choices : Aeneas.Std.Slice Std.U32}
+    {y1 y2 : BeamcProofs.RouteB.Checker.Walk.WState}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y1 y2)
+    (hs : s.steps.val[y1.2.2.1.step.val]? = none)
+    {w : Std.U32} {v : BeamcCore.Opt.ssa.ValId}
+    (hw : w ∈ y2.2.1.terms.val) (hval : y2.1.nodes.val[w.val]? = some (.Val v)) :
+    w ∈ y1.2.1.terms.val ∧ y1.1.nodes.val[w.val]? = some (.Val v) := by
+  have he := BeamcProofs.CertCheck.CutWalk.iter_nostep hi hs
+  exact ⟨by rwa [he.2] at hw, by rwa [he.1] at hval⟩
+
 end BeamcProofs.CertCheck.CutWalk
