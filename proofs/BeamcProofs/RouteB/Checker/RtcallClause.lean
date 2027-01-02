@@ -346,16 +346,22 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
     · have h1 : i0 < i + 1 := h1
       have h2 : i + 1 ≤ i0 + 2 := h2
       rcases Nat.lt_or_ge i0 i with h | h
-      · exact out ⟨i0, h, by omega, at_⟩
+      · exact out ⟨i0, h, .inl ⟨by omega, at_⟩⟩
       · obtain rfl : i0 = i := by omega
         exact nresi at_
-  · rintro ⟨i0, h1, h2, rs, -⟩
-    have h1 : i0 < i + 1 := h1
-    have h2 : i + 1 < i0 + 4 := h2
-    rcases Nat.lt_or_ge i0 i with h | h
-    · exact out ⟨i0, h, by omega, rs.1⟩
-    · obtain rfl : i0 = i := by omega
-      exact nresi rs.1
+  · rintro (⟨i0, h1, h2, rs, -⟩ | ⟨i0, h1, h2, tr⟩)
+    · have h1 : i0 < i + 1 := h1
+      have h2 : i + 1 < i0 + 4 := h2
+      rcases Nat.lt_or_ge i0 i with h | h
+      · exact out ⟨i0, h, .inl ⟨by omega, rs.1⟩⟩
+      · obtain rfl : i0 = i := by omega
+        exact nresi rs.1
+    · have h1 : i0 < i + 1 := h1
+      have h2 : i + 1 < i0 + 6 := h2
+      rcases Nat.lt_or_ge i0 i with h | h
+      · exact out ⟨i0, h, .inr ⟨by omega, tr⟩⟩
+      · obtain rfl : i0 = i := by omega
+        exact nresi tr.1
 
 /-! ## What the call did -/
 
