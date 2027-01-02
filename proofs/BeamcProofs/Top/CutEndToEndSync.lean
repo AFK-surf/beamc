@@ -10967,7 +10967,7 @@ theorem quietClose_relR_drain
       cases pref
       obtain ⟨hpt, hwt, hR⟩ := relR_pre_zero_drain prefixSteps quiet covered pair0 (.nil t0)
         (hpairNoWait pair0) (hpairNoBoot pair0)
-      exact ⟨hpt, hwt, quietCloseRel_of_rel ⟨0, hR pending w' hsync⟩⟩
+      exact ⟨hpt, hwt, quietCloseRel_of_rel (hR pending w' hsync)⟩
     · by_cases hqEv : eraseInternalEvents events = []
       · have hrawQ : eraseInternalEvents raw = [] := span.same.symm.trans hqEv
         have hpreQ : eraseInternalEvents pre = [] := span.before hk pref
@@ -10983,9 +10983,16 @@ theorem quietClose_relR_drain
         have hspanD : LiftResumable.Span (runtime := runtime) (source := folded) (target := lifted)
             (drainState s0 pending w') (drainState t0 pending w')
             (drainState s' pending w') (drainState t' pending w') events raw n j :=
-          span_drain_of_commute (core := core) span hsrcD hsegD (fun {k0 pre0 tk0} hkn _ => by
-            obtain ⟨tk, _, _, hbef, _, _⟩ := segment_split' span.segment hkn
-            exact ⟨_, hbef⟩)
+          span_drain_of_commute (core := core) span hsrcD hsegD (fun {k0 pre0 tk0} hkn hseg0 => by
+            obtain ⟨tr0, m0, tr1, hbef, _, hrawEq⟩ := segment_split' span.segment hkn
+            obtain ⟨tr0', m0', _, hbefD, _, _⟩ := segment_split' hsegD hkn
+            obtain ⟨_, hpreEq⟩ := segment_unique' hseg0 hbefD
+            have htr0Q : eraseInternalEvents tr0 = [] := by
+              rw [hrawEq, eraseInternalEvents_append] at hrawQ
+              exact (List.append_eq_nil_iff.mp hrawQ).1
+            obtain ⟨hbefD', _, _⟩ := segment_drain_of_quiet hbef htr0Q htgtQ
+            obtain ⟨_, htrEq⟩ := segment_unique' hbefD' hbefD
+            exact ⟨m0, by rwa [← htrEq, hpreEq] at hbef⟩)
         exact ⟨hpt.trans ht0p, hwt.trans ht0w,
           quietCloseRel_of_rel ⟨j - k, relR_pre_drain
             (hp0D pending w' (by rwa [hs0p, hs0w]))
@@ -10998,16 +11005,16 @@ theorem quietClose_relR_drain
           (hpairNoWait pair0) (hpairNoBoot pair0)
         obtain ⟨hs0p, hs0w⟩ := hpairPW pair0
         have hR := relR_pre_resumableSyncOf_of_nonquiet_next prefixSteps quiet covered pair0
-          (hpairNoWait pair0) (hpairNoBoot pair0) (by rwa [hs0p, hs0w]) hsrcD hneD hprefD
+          (hpairNoWait pair0) (hpairNoBoot pair0) (by rwa [hs0p, hs0w]) hsrcD hneD ⟨hpt, hwt⟩ hprefD
           (fun {_ _ _} hsegD heqRaw => le_of_quiet_prefix_nonquiet_segment hprefD hpreQ hsegD (by rwa [heqRaw]))
         exact ⟨hpt.trans ht0p, hwt.trans ht0w, quietCloseRel_of_rel ⟨0, hR⟩⟩
   | @post s0 t0 s' t' t events raw pre n j k r0 span hjk hk pref tail ih =>
-    obtain ⟨m, pre', post', hbef, haft, heq⟩ := segment_split' span.segment (Nat.le_of_lt hk)
+    obtain ⟨pre', m, post', hbef, haft, heq⟩ := segment_split' span.segment (Nat.le_of_lt hk)
     obtain ⟨hm, hpeq⟩ := segment_unique' pref hbef
     subst hm
     have hpostQ : eraseInternalEvents post' = [] := by
       have hpreEq := span.after hjk (Nat.le_of_lt hk) pref
-      rw [heq, eraseInternalEvents_append, ← hpeq] at hpreEq
+      rw [heq, eraseInternalEvents_append, hpeq] at hpreEq
       exact List.append_eq_left.mp hpreEq.symm
     obtain ⟨hpostD, hpt, hwt⟩ := segment_drain_of_quiet haft hpostQ htgtQ
     obtain ⟨ihPid, ihWorld, ihCl⟩ := ih hsync hpairPW
