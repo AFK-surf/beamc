@@ -1256,8 +1256,8 @@ theorem bsStart_src_hit_step {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
       .matchCtx σ.process.heap.size, ?_, md, ?_, rfl, ?_, rfl⟩
     · simpa [BeamcProofs.Spec.FullSsa.exec] using hstep.trans he
     · simp [BeamcProofs.Spec.FullMachine.State.advance, BeamcProofs.Spec.FullMachine.State.withRegs,
-        BeamcProofs.Spec.FullMachine.Point.advance, pc, Nat.add_assoc]
-    · exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl, fun _ h => h⟩
+        pc, Nat.add_assoc]
+    · exact ⟨rfl, rfl, rfl, rfl, id, fun _ => id⟩
   · obtain ⟨ctx, hctx⟩ := Option.ne_none_iff_exists'.mp hne
     have he := bsStart_exec_matchCtx X.runtime σ
       (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry src)
@@ -1267,7 +1267,7 @@ theorem bsStart_src_hit_step {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
       .matchCtx addr, ?_, md, ?_, rfl, ?_, rfl⟩
     · simpa [BeamcProofs.Spec.FullSsa.exec] using hstep.trans he
     · simp [BeamcProofs.Spec.FullMachine.State.advance, BeamcProofs.Spec.FullMachine.State.withRegs,
-        BeamcProofs.Spec.FullMachine.Point.advance, pc, Nat.add_assoc]
-    · exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl, fun _ h => h⟩
+        pc, Nat.add_assoc]
+    · exact ⟨rfl, rfl, rfl, rfl, id, fun _ => id⟩
 
 end BeamcProofs.RouteB.Checker.RtOutBs
