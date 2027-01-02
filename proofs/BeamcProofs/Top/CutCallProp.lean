@@ -534,23 +534,16 @@ private theorem eqTarget_ne_none {op : beamc_core.mach.MachOp} {l : Std.U32}
     (h : mach_verify.segprod.eq_target op = ok l) (hne : l ≠ opt_verify.seg.NONE) :
     op = .Jcc .Eq l := by
   unfold mach_verify.segprod.eq_target at h
-  cases op <;> (try (simp at h; exact (hne h.symm).elim))
-  rename_i c l'
-  cases c with
-  | Eq =>
-    dsimp only [mach_verify.segprod.eq_target] at h
-    rw [show mach.Cond.Insts.CoreCmpPartialEqCond.eq .Eq .Eq = ok true by
-      unfold mach.Cond.Insts.CoreCmpPartialEqCond.eq; dsimp only; rfl] at h
+  cases op
+  case Jcc c m =>
     dsimp only at h
-    rw [if_pos rfl] at h
-    rw [Result.ok_injective h]
-  | _ =>
-    dsimp only [mach_verify.segprod.eq_target] at h
-    rw [show mach.Cond.Insts.CoreCmpPartialEqCond.eq _ .Eq = ok false by
-      unfold mach.Cond.Insts.CoreCmpPartialEqCond.eq; dsimp only; simp [read_discriminant]] at h
-    dsimp only at h
-    rw [if_neg (by decide)] at h
-    exact (hne (Result.ok_injective h).symm).elim
+    obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · rename_i e
+      rw [e] at hb
+      rw [BeamcProofs.CertCheck.SegprodSound.cond_eq_true hb, Result.ok_injective h]
+    · exact absurd (Result.ok_injective h).symm hne
+  all_goals exact absurd (Result.ok_injective h).symm hne
 
 /-- **An accepted Option B cold trampoline** (`tramp_shape_at`). -/
 theorem trampShapeAt_inv {ops : Slice beamc_core.mach.MachOp} {labels : Slice Std.Usize}
