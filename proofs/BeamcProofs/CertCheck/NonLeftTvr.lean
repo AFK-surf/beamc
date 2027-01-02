@@ -1498,7 +1498,8 @@ theorem blkRun_env_frame {f : BeamcCore.Opt.ssa.SsaFunction}
     (h : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) s0 s1)
     (hl0 : s0.2.2.2.2 = none) (hl1 : s1.2.2.2.2 = none)
     (hfr : ∀ k, s0.2.2.2.1.val ≤ k → k < s1.2.2.2.1.val → ¬ (fr ≠ ssa_sym.sym.NONE ∧ fr.val = k))
-    (hne_res : ∀ ps bar, ps.bars.val[ps.next_bar.val]? = some bar → bar.results.val ≠ [])
+    (hne_res : ∀ (ps : certcheck_mach.path_check.P) (bar : certcheck_mach.path_check.Bar),
+      ps.bars.val[ps.next_bar.val]? = some bar → bar.results.val ≠ [])
     (hdefs_sub : ∀ ar1 s3 ar2 ins args,
       certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
       ∀ d ∈ s3.defs.val, d.1 ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins)
