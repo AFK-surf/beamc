@@ -4859,13 +4859,30 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           obtain ⟨henv, hne, d, hd, hdv⟩ := prim_bo_row_val_in_env hbo hdefs_nd' hbd_bo hnone
             (fun r0 hr0 => hbo_res0 _ _ _ _ _ _ _ _ _ _ r0 hbo hr0)
             (fun j' d' x' hd' hx' => hbo_leaf _ _ _ _ _ _ _ _ _ _ j' d' x' hbo hd' hx')
-            x v hxm hval'
+            x v (by simpa [BeamcProofs.Ssa.deref_val] using hxm) hval'
           have hd' : d ∈ s3.defs.val := by simpa [BeamcProofs.Ssa.deref_val] using hd
           exact ⟨henv, hne, bi, b.val, k.val, blk, ins, .inr ⟨rfl, by omega⟩, hbi, hblk, hins,
             by rw [← hdv]; exact hdefs_sub ar1 s3 ar2 ins args.deref his d hd',
             ⟨ar1, s3, ar2, args.deref, his, hkind3⟩⟩
       · subst hins_eq
         obtain ⟨henv, hne⟩ := (callBifApply_val_in_env hcb (fun ar3 s ar'' his => hdefs1_cb dst m fn bargs exc ar3 s ar'' args.deref his) (hdefs_lt ps dst) hnone).2 bar x v hbar hxm hval'
+        obtain ⟨_, _, b0, res0, s0, ar30, -, hb0, -, -, -, -, -, hres_eq0, -, -, his0, -, hnamed0, -⟩ :=
+          BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full hcb
+        rw [hb0] at hbar; cases hbar
+        rw [← hres_eq0] at hxm
+        obtain ⟨j0, hj0⟩ := List.mem_iff_getElem?.mp hxm
+        have hsd0 := hdefs1_cb dst m fn bargs exc ar30 s0 ar' args.deref his0
+        have hslen0 : s0.defs.val.length = 1 := by
+          have := congrArg List.length hsd0; simpa [List.length_map] using this
+        have hj0_eq : j0 = 0 := by
+          have := (List.getElem?_eq_some_iff.mp hj0).1; omega
+        subst hj0_eq
+        unfold certcheck_mach.path_check.results_named at hnamed0
+        simp only [Bool.false_eq_true, ↓reduceIte] at hnamed0
+        have hd0 : ((alloc.vec.Vec.deref s0.defs).val.map (·.1))[0]? = some dst := by
+          rw [BeamcProofs.Ssa.deref_val, hsd0]; rfl
+        have hleaf0 := BeamcProofs.SsaSym.Ext.results_are_dsts_at hnamed0 0 hd0 (by simpa [BeamcProofs.Ssa.deref_val] using hj0)
+        rw [hval'] at hleaf0; cases hleaf0
         obtain ⟨s3c, ar2c, hisc, hkc⟩ := hcall_kind dst m fn bargs exc ar1 args.deref
         exact ⟨henv, hne, bi, b.val, k.val, blk, .CallBif dst m fn bargs exc, .inr ⟨rfl, by omega⟩, hbi, hblk, hins,
           by simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations],
