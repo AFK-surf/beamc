@@ -10221,7 +10221,7 @@ theorem liftSsaExt_step_drain_of_quiet
           | ret _ | retMany _ =>
             cases hs : s.stack <;>
               simpa [LiftSsaExt.exec, FullSsa.exec, LiftSsaExt.Program.returnInput,
-                LiftSsaExt.Program.returnCaller_reference, LiftSsaExt.Program.tables, hs] using hnext
+                LiftSsaExt.Program.returnCaller_reference, LiftSsaExt.Program.tables, hs, ← hs] using hnext
           | callImport _ _ _ mode | callApply _ _ _ mode | callClosure _ _ mode =>
             cases mode <;> simpa [LiftSsaExt.exec, FullSsa.exec,
               LiftSsaExt.Program.finishTailCall_reference, LiftSsaExt.Program.tables] using hnext
@@ -10239,7 +10239,7 @@ theorem liftSsaExt_step_drain_of_quiet
         | ret _ | retMany _ =>
           cases hs : s.stack <;>
             simpa [LiftSsaExt.exec, FullSsa.exec, LiftSsaExt.Program.returnInput,
-              LiftSsaExt.Program.returnCaller_reference, LiftSsaExt.Program.tables, hs] using hD
+              LiftSsaExt.Program.returnCaller_reference, LiftSsaExt.Program.tables, hs, ← hs] using hD
         | callImport _ _ _ mode | callApply _ _ _ mode | callClosure _ _ mode =>
           cases mode <;> simpa [LiftSsaExt.exec, FullSsa.exec,
             LiftSsaExt.Program.finishTailCall_reference, LiftSsaExt.Program.tables] using hD
@@ -10254,7 +10254,13 @@ theorem liftSsaExt_step_drain_of_quiet
       rw [LiftSsaExt.Program.fetch, show s.frame.point.modAtom = s.currentModule from rfl, hf] at hblock
       rw [LiftSsaExt.Program.fetch, show s.frame.point.modAtom = s.currentModule from rfl, hf] at hextra
       rw [hf] at hnext
-      exact liftSsaExt_exec_drain_of_quiet (p := .extended tables blocks) hblock hq
-        (by cases blk <;> first | exact trivial | exact hextra) hnext
+      exact liftSsaExt_exec_drain_of_quiet (p := .extended tables blocks)
+        (by cases blk with
+          | reference rb => cases rb with
+            | control t => cases t <;> exact hblock
+            | _ => exact hblock
+          | caughtCall t _ => cases t <;> exact hblock
+          | _ => exact hblock)
+        hq (by cases blk <;> first | exact trivial | exact hextra) hnext
 
 end BeamcProofs.Top.CutEndToEndSync
