@@ -422,7 +422,13 @@ theorem fun_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < P.
   obtain ⟨eA, eP, -, e4, e5, eF⟩ := S.shared g hg
   have hfun := fun_sem_of S K
   obtain ⟨w₁, hh⟩ := fun_holds hfun sat
-  refine ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [fs]; exact (S.fn g hg).table) S.uniq atR, fun cal h => ?_⟩
+  refine ⟨atR, ?_, ?_, RetSiteOf.not_stepAt_resolver (by rw [fs]; exact (S.fn g hg).table) S.uniq atR, fun cal h => ?_⟩
+  · rintro ⟨q, hq, ht⟩
+    have hqv : q.val = cl.pos.val := hq.symm.trans ps
+    have heq : q = cl.pos := UScalar.eq_of_val_eq hqv
+    subst heq
+    rw [fs] at ht
+    exact RtOutApplyMfa.not_tramp_of_not_callFunc (hcop ▸ cl.atOp) (by intro _ _ h; cases h) ht
   · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := AL.codeFun g hg _ _ cl hC n hcop
     exact ⟨ops, pcs, ⟨h1, by rw [fs]; exact h2, by rw [fs]; exact h3, by rw [ps]; exact h4, quiet, callers⟩, h5,
       by rw [ps]; exact h6⟩

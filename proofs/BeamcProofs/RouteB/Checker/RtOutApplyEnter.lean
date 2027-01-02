@@ -1894,7 +1894,23 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
       rw [hmodB, hfnB, hlen_eq]
       exact AL.missing _ _ _ notBif hnone notFirst
     have hsite : ResolverSite P abiReal (movePc (R.T.st k.1) cl.pos.val) σ1 := by
-      refine ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, fun cal h' => ?_⟩
+      refine ⟨atR, ?_, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, fun cal h' => ?_⟩
+      · rintro ⟨q', hq', ht'⟩
+        have heq : q' = cl.pos := UScalar.eq_of_val_eq hq'.symm
+        subst heq
+        rw [ft] at ht'
+        obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, ⟨tramp, htr, himm_t⟩, -⟩ :=
+          BeamcProofs.RouteB.E2.one_op_applyMfaPacked_export_barrier hf eqc hexp
+        have htr_f : tramp = false := by
+          cases tramp with
+          | false => rfl
+          | true => simp [noTramp] at himm_t
+        subst htr_f
+        have hnt := (BeamcProofs.RouteB.Checker.AbsorbedOf.resolver_tramp_at_congr
+          ((F.table.inv ci hs).ok _ _ A.call).pb.2).trans
+          ((BeamcProofs.RouteB.Checker.AbsorbedOf.resolver_tramp_at_congr
+            (one_op_ext cl.eq).rest).trans htr)
+        exact Bool.false_ne_true (Result.ok_injective (hnt.symm.trans ht'))
       · obtain ⟨ops, pcs, h1', h2', h3', h4', h5', h6'⟩ := AL.codePacked g hg _ _ cl A.call f n hcop hf op imm xs roots ws hr hexp noTramp
         exact ⟨ops, pcs, ⟨h1', by rw [ft]; exact h2', by rw [ft]; exact h3',
           by rw [show (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val from rfl]; exact h4',

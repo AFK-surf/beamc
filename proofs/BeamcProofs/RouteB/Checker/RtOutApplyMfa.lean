@@ -617,6 +617,99 @@ theorem terms_holds {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportO
 
 /-- **A dynamic apply that raised** (`RtcallClause.ResolverSite`): the resolver at `s` answered `0`, and the source's
 step, whatever it does with an answer (`mode`), ends its run with the same exception. -/
+/-- A `CallRt` instruction is never a packed resolver's cold trampoline (`CallFunc`). -/
+theorem not_tramp_of_not_callFunc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {pos : Usize} {op : beamc_core.mach.MachOp} (ho : mf.ops.val[pos.val]? = some op)
+    (hnc : ∀ f n, op ≠ .CallFunc f n) :
+    mach_verify.segprod.resolver_tramp_at p mf pos ≠ ok true := by
+  intro htr
+  unfold mach_verify.segprod.resolver_tramp_at at htr
+  obtain ⟨i6, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  dsimp only at htr
+  by_cases hge6 : i6 ≥ mf.ops.len
+  · rw [ite_eq_left hge6] at htr; cases Result.ok_injective htr
+  rw [ite_eq_right hge6] at htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨mo0, hmo0, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨packed, hpk, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo0
+  have h0 : mf.ops.val[pos.val]? = some mo0 := by rw [List.getElem?_eq_getElem lt, eq]
+  have emo : mo0 = op := Option.some.inj (h0.symm.trans ho)
+  subst emo
+  cases op <;> try (dsimp only at hpk; cases Result.ok_injective hpk;
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr;
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr;
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr;
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr;
+    obtain ⟨mo2, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr;
+    cases mo2 <;> try (dsimp only at htr; cases Result.ok_injective htr);
+    rename_i c _; cases c <;> try (dsimp only at htr; cases Result.ok_injective htr);
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr;
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr;
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr;
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr;
+    obtain ⟨mo4, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr;
+    cases mo4 <;> try (dsimp only at htr; cases Result.ok_injective htr);
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr;
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr;
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr;
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr;
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr;
+    have ite_ne : ∀ (b1 b2 : Bool),
+        (if b1 = true then if b2 = true then (ok false : Result Bool) else ok false else ok false) ≠ ok true := by
+      intro b1 b2; cases b1 <;> cases b2 <;> intro h <;> cases Result.ok_injective h;
+    exact ite_ne _ _ htr)
+  rename_i f n
+  exact hnc f n rfl
+
+/-- A packed resolver whose `pos + 3` is a `FrameExit` is not a cold trampoline. -/
+theorem not_tramp_of_frameExit {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {pos : Usize} {n : U32} (ho3 : mf.ops.val[pos.val + 3]? = some (.FrameExit n)) :
+    mach_verify.segprod.resolver_tramp_at p mf pos ≠ ok true := by
+  intro htr
+  unfold mach_verify.segprod.resolver_tramp_at at htr
+  obtain ⟨i6, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  dsimp only at htr
+  by_cases hge6 : i6 ≥ mf.ops.len
+  · rw [ite_eq_left hge6] at htr; cases Result.ok_injective htr
+  rw [ite_eq_right hge6] at htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨mo2, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  cases mo2 <;> try (dsimp only at htr; cases Result.ok_injective htr)
+  rename_i c _
+  cases c <;> try (dsimp only at htr; cases Result.ok_injective htr)
+  obtain ⟨i3, hi3, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨mo3, hmo3, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨call_ok, hcok, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo3
+  have hi3v : i3.val = pos.val + 3 := by
+    have e := UScalar.add_equiv pos 3#usize; rw [hi3] at e; exact e.2.1
+  have h3 : mf.ops.val[pos.val + 3]? = some mo3 := by
+    rw [← hi3v, List.getElem?_eq_getElem lt, eq]
+  have emo : mo3 = .FrameExit n := Option.some.inj (h3.symm.trans ho3)
+  subst emo
+  dsimp only at hcok
+  have hcf : call_ok = false := (Result.ok_injective hcok).symm
+  subst hcf
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨mo4, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  cases mo4 <;> try (dsimp only at htr; cases Result.ok_injective htr)
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  have ite_ne : ∀ (b1 b2 : Bool),
+      (if b1 = true then if b2 = true then (ok false : Result Bool) else ok false else ok false) ≠ ok true := by
+    intro b1 b2; cases b1 <;> cases b2 <;> intro h <;> cases Result.ok_injective h
+  exact ite_ne _ _ htr
+
 theorem apply_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < P.nfun) {names : List String}
     {pid : EntityId} (BL : BifLink P names pid) {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (K : Keys P unpack exportOf) (AL : ApplyLink P exportOf)
@@ -632,7 +725,13 @@ theorem apply_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < 
     (hz : s'.m.regs P.arch.retReg = 0) : ResolverSite P abiReal s σ1 := by
   obtain ⟨eA, eP, -, e4, e5, eF⟩ := S.shared g hg
   obtain ⟨w₁, hh⟩ := terms_holds K sat
-  refine ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [fs]; exact (S.fn g hg).table) S.uniq atR, fun cal h => ?_⟩
+  refine ⟨atR, ?_, ?_, RetSiteOf.not_stepAt_resolver (by rw [fs]; exact (S.fn g hg).table) S.uniq atR, fun cal h => ?_⟩
+  · rintro ⟨q, hq, ht⟩
+    have hqv : q.val = cl.pos.val := hq.symm.trans ps
+    have heq : q = cl.pos := UScalar.eq_of_val_eq hqv
+    subst heq
+    rw [fs] at ht
+    exact not_tramp_of_not_callFunc (hcop ▸ cl.atOp) (by intro _ _ h; cases h) ht
   · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := AL.code g hg _ _ cl hC n hcop
     exact ⟨ops, pcs, ⟨h1, by rw [fs]; exact h2, by rw [fs]; exact h3, by rw [ps]; exact h4, quiet, callers⟩, h5,
       by rw [ps]; exact h6⟩
@@ -1284,7 +1383,7 @@ theorem staticTail_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
       cases this
     · exact h
   have himm : imm0.val = [UScalar.cast .U64 m, UScalar.cast .U64 fn] :=
-    himm.elim id fun ⟨hb, _⟩ => absurd hb (by unfold mach_verify.segprod.B_TAIL_APPLY mach_verify.segprod.B_CALL_BIF; decide)
+    himm.elim (fun h => h.2) fun ⟨hb, _⟩ => absurd hb (by unfold mach_verify.segprod.B_TAIL_APPLY mach_verify.segprod.B_CALL_BIF; decide)
   obtain ⟨hxl, h16, -⟩ := BeamcProofs.CertCheck.SegprodSound.xreg_words_writes hxw
   have hlen : args.val.length = nr.val := by
     have h := (BeamcProofs.CertCheck.SameArgs.resolveAll_good R0 hres).1
@@ -1838,8 +1937,15 @@ theorem out_staticTail (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
       have coll : (P.tbl.row (.thunk .applyMfaPacked)).collects = true := by
         obtain ⟨thunkOf, unpack', exportOf', htbl⟩ := S.tbl
         rw [htbl]; rfl
-      refine .resolver ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, fun cal h => ?_⟩
+      refine .resolver ⟨atR, ?_, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, fun cal h => ?_⟩
         fun q hq hkq => ?_
+      · rintro ⟨q, hq, ht⟩
+        have hqv : q.val = cl.pos.val := hq.symm
+        have heq : q = cl.pos := UScalar.eq_of_val_eq hqv
+        subst heq
+        rw [ft] at ht
+        obtain ⟨_, _, _, _, _, _, o3T, _⟩ := hT
+        exact not_tramp_of_frameExit o3T ht
       · obtain ⟨_, _, _, _, _, _, o3T, _⟩ := hT
         have noTramp : ∀ (r : U8) (ni l_chk : U32),
             P.prog.opAt g (cl.pos.val + 3) = some (.CallInd r ni) →
