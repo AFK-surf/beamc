@@ -728,6 +728,7 @@ theorem handler_state (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : N
 /-- After a raised `AtHandlerResolver` call at `i`, the 8-op cold trampoline lands at `i + 9` with every
 non-return register, memory, stack, frames, proc, outcome, and function identical to `i + 1`, and
 `retReg = TERM_THE_NON_VALUE` (and records `pc(i + 2) = pc(i) + 2`). -/
+set_option maxHeartbeats 800000 in
 theorem handler_land (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat}
     (hin : InLen τ.len (i + 9))
     (hres : AtHandlerResolver P (τ.st i)) (z : (τ.st (i + 1)).m.regs P.arch.retReg = 0) :
@@ -836,19 +837,20 @@ theorem handler_land (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat}
     rw [hP.cret, hret7, hchk_bv]; simp
   obtain ⟨q9, hq9, e9⟩ := local_step_jccTaken (by rw [f8]; exact hops) ho8 hcond8 (τ.step (i + 8) (hin.le (by omega)))
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, p2⟩
-  · rw [e9, e8, e7, e6, e5, e4, e3, e2]
-  · rw [e9, e8, e7, e6, e5, e4, e3, e2]
-  · rw [e9, e8, e7, e6, e5, e4, e3, e2]
-  · rw [e9, e8, e7, e6, e5, e4, e3, e2]
-  · rw [e9, e8, e7, e6, e5, e4, e3, e2]
-  · rw [e9, e8, e7, e6, e5, e4, e3, e2]
-  · rw [e9, e8, e7, e6, e5, e4, e3, e2]
+  · rw [e9, f8, hfn1]
+  · change (τ.st (i + 9)).frames = _; rw [e9, e8, e7, e6, e5, e4, e3, e2]
+  · change (τ.st (i + 9)).entered = _; rw [e9, e8, e7, e6, e5, e4, e3, e2]
+  · change (τ.st (i + 9)).stackTop = _; rw [e9, e8, e7, e6, e5, e4, e3, e2]
+  · change (τ.st (i + 9)).stackLo = _; rw [e9, e8, e7, e6, e5, e4, e3, e2]
+  · change (τ.st (i + 9)).outcome = _; rw [e9, e8, e7, e6, e5, e4, e3, e2]
+  · change (τ.st (i + 9)).proc = _; rw [e9, e8, e7, e6, e5, e4, e3, e2]
   · rw [e9, e8, e7, e6, e5, e4, e3, e2]; rfl
   · rw [e9, e8, e7, e6, e5, e4, e3, e2]; rfl
   · rw [e9]; exact hret8
   · intro r hr
     rw [e9, e8, e7, e6, e5, e4, e3, e2]
-    simp [MState.goto, MState.adv, MState.setFlags, MState.set, hrets0 d_nv hd_nv, hr]
+    simp only [MState.goto, MState.adv, MState.setFlags, MState.set]
+    exact Function.update_of_ne (fun h => hr (by rw [h, hrets0 d_nv hd_nv])) _ _
 
 /-- **MACRO-FACTS 5** (`Settles`): from inside a resolver's call some run reaches its end, silently.
 `can`: a running state at no runtime call steps (the guard's `CanStep`, CUT-P-GUARD). -/
