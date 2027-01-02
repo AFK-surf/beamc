@@ -345,7 +345,7 @@ private theorem propFromLoop_ne_three_of_pastLabels
             simp only [bind_ok] at hpair
             have hpeq := Result.ok_injective hpair
             cases hpeq
-            dsimp only at hcf
+            change (do let i13 ← x + 1#usize; ok (ControlFlow.cont (0#u8, i13, false))) = ok cf at hcf
             rw [hx1] at hcf
             simp only [bind_ok] at hcf
             have hcf_eq := Result.ok_injective hcf
