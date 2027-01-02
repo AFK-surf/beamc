@@ -57,7 +57,7 @@ theorem run_absorbedLJ (CL : CutLabels P g) {N : Nat} (hin : InLen τ.len N) {x 
         (k + n ≤ N → ¬ InRes P τ.st (k + n) ∧ τ.st (k + n) = movePc (τ.st k) y.1) := by
   induction a with
   | refl x =>
-    intro _ k out _ _ _ hp
+    intro _ k out _ _ hp
     exact ⟨0, .refl x, fun m h1 h2 => by omega, fun _ => ⟨out, by rw [← hp]; rfl⟩⟩
   | @goto ca x y q hx hr np ok' nc lj rest ih =>
     intro hy k out hnu hf hp
@@ -91,11 +91,10 @@ theorem run_absorbedLJ (CL : CutLabels P g) {N : Nat} (hin : InLen τ.len N) {x 
       rintro ⟨q', c', l', hpq', -, -, hres', hop', -⟩
       have hop_ca : opOf P (τ.st k) = some ca.op := call_opAt ca (by rw [hf]; exact T.code) hp
       have h_eq : ca.op = .Jcc .Eq l' := Option.some.inj (hop_ca.symm.trans hop')
-      exact not_handlerJump_of_jcc_goto (P := P) hr h_eq (by rw [← hp]; exact hpq') (by rwa [← hf])
+      exact not_handlerJump_of_jcc_goto (P := P) hr np ok' h_eq (q' := q') (by change ca.entry.1 = _; rw [← hp]; exact hpq') (by rwa [← hf])
     have here : Passed P τ.st k := ⟨hgo, hnu hgo, hnh', not_produced_of_goto T hf hp hr np ok' nr, hnc, cut,
       ncmp_of T.code hf hp nr⟩
-    obtain ⟨n, h1, h2, h3⟩ := ih hy (k + 1) (not_inRes_succ out hnc) (not_unwind_of hf1 af)
-      (not_handler_of T.code hf1 af) hf1 hp1
+    obtain ⟨n, h1, h2, h3⟩ := ih hy (k + 1) (not_inRes_succ out hnc) (not_unwind_of hf1 af) hf1 hp1
     refine ⟨n + 1, .goto ca rfl hr gs h1, fun m a b hN => ?_, fun h => ?_⟩
     · rcases Nat.lt_or_ge k m with hm | hm
       · exact h2 m hm (by omega) hN

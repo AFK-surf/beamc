@@ -126,7 +126,7 @@ theorem run_to {n k0 : Nat} (hin : InLen τ.len n) {x y : Nat × I64}
       ∀ m, k0 ≤ m → m < n → Passed P τ.st m := by
   induction a with
   | refl x =>
-    intro k _ hk hist _ _ _ _ hp
+    intro k _ hk hist _ _ _ hp
     exact .inl ⟨k, Nat.le_refl k, hk, by rw [← hp]; rfl, fun m h1 h2 =>
       ⟨(hist m h1 h2).goto, (hist m h1 h2).np, (hist m h1 h2).call, (hist m h1 h2).nu, (hist m h1 h2).nh, (hist m h1 h2).ncmp⟩⟩
   | @goto ca x y q hx hr np ok' nc rest ih =>
@@ -157,11 +157,12 @@ theorem run_to {n k0 : Nat} (hin : InLen τ.len n) {x y : Nat × I64}
       rcases Nat.lt_or_ge m k with h | h
       · exact ⟨(hist m h1 h).goto, (hist m h1 h).np, (hist m h1 h).call, (hist m h1 h).nu, (hist m h1 h).nh, (hist m h1 h).ncmp⟩
       · obtain rfl : m = k := by omega
-        have hnh' : ¬ HandlerJump P (τ.st k) := by
+        have hnh' : ¬ HandlerJump P (τ.st m) := by
           rintro ⟨q', c', l', hpq', -, -, hres', hop', -⟩
-          have hop_ca : opOf P (τ.st k) = some ca.op := call_opAt ca (by rw [hf]; exact T.code) hp
+          have hop_ca : opOf P (τ.st m) = some ca.op := call_opAt ca (by rw [hf]; exact T.code) hp
           have h_eq : ca.op = .Jcc .Eq l' := Option.some.inj (hop_ca.symm.trans hop')
-          exact BranchHopOf.not_handlerJump_of_jcc_goto (P := P) hr h_eq (by rw [← hp]; exact hpq') (by rwa [← hf])
+          exact BranchHopOf.not_handlerJump_of_jcc_goto (P := P) hr np ok' h_eq (q' := q')
+            (by change ca.entry.1 = _; rw [← hp]; exact hpq') (by rwa [← hf])
         exact ⟨hgo, npk, hnc, hnu hgo, hnh', ncmp_of T.code hf hp nr⟩
     have cut : ¬ AtCut P (τ.st (k + 1)) :=
       not_atCut_of CL hf1 af fun l hl hc => hcl ⟨l, by rw [← hp1]; exact hl, hc⟩
@@ -170,13 +171,14 @@ theorem run_to {n k0 : Nat} (hin : InLen τ.len n) {x y : Nat × I64}
       rcases Nat.lt_or_ge m k with h | h
       · exact hist m h1 h
       · obtain rfl : m = k := by omega
-        have hnh' : ¬ HandlerJump P (τ.st k) := by
+        have hnh' : ¬ HandlerJump P (τ.st m) := by
           rintro ⟨q', c', l', hpq', -, -, hres', hop', -⟩
-          have hop_ca : opOf P (τ.st k) = some ca.op := call_opAt ca (by rw [hf]; exact T.code) hp
+          have hop_ca : opOf P (τ.st m) = some ca.op := call_opAt ca (by rw [hf]; exact T.code) hp
           have h_eq : ca.op = .Jcc .Eq l' := Option.some.inj (hop_ca.symm.trans hop')
-          exact BranchHopOf.not_handlerJump_of_jcc_goto (P := P) hr h_eq (by rw [← hp]; exact hpq') (by rwa [← hf])
+          exact BranchHopOf.not_handlerJump_of_jcc_goto (P := P) hr np ok' h_eq (q' := q')
+            (by change ca.entry.1 = _; rw [← hp]; exact hpq') (by rwa [← hf])
         exact ⟨hgo, hnu hgo, hnh', npk, hnc, cut, ncmp_of T.code hf hp nr⟩
-    rcases ih (k + 1) (by omega) hlt hist' (not_inRes_succ out hnc) (not_unwind_of hf1 af) (not_handler_of T.code hf1 af)
+    rcases ih (k + 1) (by omega) hlt hist' (not_inRes_succ out hnc) (not_unwind_of hf1 af)
       hf1 hp1 with
       ⟨i, h1, h2, h3, h4⟩ | h
     · exact .inl ⟨i, by omega, h2, by rw [h3, e1]; rfl, h4⟩
