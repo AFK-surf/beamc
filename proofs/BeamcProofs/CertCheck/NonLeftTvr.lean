@@ -1375,7 +1375,7 @@ theorem src_row_next_env_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         have he1 : ps1.env = ps.env := by rw [hp1]
         unfold BeamcProofs.SsaSym.Ext.envOf; rw [he2, he1]
       · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
-        rw [prim_bo_row_env_frame hbo hd_sub]
+        rw [prim_bo_row_env_frame hbo (by simpa [BeamcProofs.Ssa.deref_val] using hd_sub)]
         have he1 : ps1.env = ps.env := by rw [hp1]
         unfold BeamcProofs.SsaSym.Ext.envOf; rw [he1]
     · exact callBifApply_env_frame hcb hne_res
@@ -1389,11 +1389,11 @@ theorem src_row_next_env_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     obtain ⟨⟨args, ar1⟩, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
     change (if ar1.overflow = true then _ else _) = _ at h'
     split at h'
-    · simp at h'
+    · exact absurd (Result.ok_injective h') (by simp)
     · obtain ⟨b1, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
       change (if b1 = true then _ else _) = _ at h'
       split at h'
-      · simp at h'
+      · exact absurd (Result.ok_injective h') (by simp)
       · obtain ⟨lt1, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hblk
         obtain ⟨lt2, he_ins⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
         have hnd := hnot _ ins (List.getElem?_eq_getElem lt1)
