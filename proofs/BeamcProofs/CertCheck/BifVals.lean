@@ -3596,36 +3596,37 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
     have Fe : Fr a3 z'.1 := BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ hex
     have Fz : Fr z.1 a2 := (BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy).trans
       (BeamcProofs.RouteB.Checker.SrcFrame.gt_instr_sym _ hsym)
+    have hbd_len : z'.1.nodes.val.length < BeamcProofs.SsaSym.NONE :=
+      Nat.lt_of_le_of_lt (Nat.le_add_right _ 4) fF.2.1
     have bd : (absArena z'.1).length < BeamcProofs.SsaSym.NONE := by
-      simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
-      have := fF.2.1; omega
+      change z'.1.nodes.val.map _ |>.length < BeamcProofs.SsaSym.NONE
+      rw [List.length_map]; exact hbd_len
     have bd3 : (absArena a3).length < BeamcProofs.SsaSym.NONE :=
       Nat.lt_of_le_of_lt (Fe.2 fF.1.2.2.1 bd).length_le bd
     have preA : ar.nodes.val <+: a3.nodes.val := ((p1.trans p2).trans p3).trans
       (ext_prefix ((Fz.trans (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb)).2 nov3 bd3))
     have hres1 : rr = res := by
       obtain ⟨bar, hb1, e, -⟩ := pair_barrier_shape hpb
-      rw [hbz] at hb1
-      cases hb1
-      exact e
+      have hbar_eq := Option.some.inj (hb1.symm.trans hbz)
+      exact e.trans (congrArg certcheck_mach.path_check.Bar.results hbar_eq)
     have ty := SameArgs.callBif_types wf h2.hsb hins'
     have rows := S.rows b' (List.getElem?_eq_some_iff.mp h2.hsb).1
     have dom : ∀ u ∈ xs0.val, DefDominates X.f u (b', z.2.2.2.1.val) :=
       BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach h2.hsb hins' huses'
     have edge : ∀ t : BeamcCore.Opt.ssa.BlockId, some t0 = some t →
-        ∃ tb, X.f.blocks.val[t.val]? = some tb ∧ tb.params.val = [] := fun t e => by
-      cases e
-      exact ⟨tb, htb, hpar⟩
+        ∃ tb, X.f.blocks.val[t.val]? = some tb ∧ tb.params.val = [] :=
+      fun _ e => ⟨tb, (Option.some.inj e) ▸ htb, (Option.some.inj e) ▸ hpar⟩
     obtain ⟨vs, reads⟩ := callBif_reads rows h2.hsb at1.md at1.pc hins' edge ns
+    have hkop_op : op = certcheck_mach.path_check.B_CALL_BIF := hbop.trans hkop
     subst hkus
     refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inl ⟨_, _, key, hins', at1.pc, hkey', rfl, rfl⟩⟩, at1.safe,
-      .inr (.inl ⟨.inl (hbop.trans hkop), m0, fn0, vs, true, hbim_all,
+      .inr (.inl ⟨.inl hkop_op, m0, fn0, vs, true, hbim_all,
         .row rfl edge rows h2.hsb hins' at1.pc reads ty.1, fun _ => .inr entry,
         fun sf tr ct no2 bar hbT r hr u hu => ?_, fin hpb Fe fF Fz dom
           (fun u hu => S.raw.row sb (List.mem_of_getElem? h2.hsb) _ (List.mem_of_getElem? hins') (by intros; simp) u
             (by simpa [BeamcProofs.SsaSym.Ext.symOperands,
               BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands] using hu)) ty.2 reads,
-        fun h => absurd (hbop.trans hkop |>.symm.trans h)
+        fun h => absurd (hkop_op.symm.trans h)
           (by unfold certcheck_mach.path_check.B_CALL_BIF certcheck_mach.path_check.B_TAIL_APPLY; decide)⟩)⟩
     -- the pair's results are the path's own new words
     exfalso
