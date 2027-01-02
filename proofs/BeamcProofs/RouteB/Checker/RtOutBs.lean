@@ -1401,7 +1401,7 @@ theorem bsStart_valLinkV_prefix {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       simpa [BeamcProofs.SsaSym.Ext.absArena] using hlt
     have hpreA : BeamcProofs.SsaSym.Ext.absArena ar <+: BeamcProofs.SsaSym.Ext.absArena ar' := by
       simpa [BeamcProofs.SsaSym.Ext.absArena] using pre.map _
-    rwa [← BeamcProofs.SsaSym.denote_prefix Es hpreA i hlen]
+    rwa [BeamcProofs.SsaSym.denote_prefix Es hpreA i hlen]
   · right
     obtain ⟨ht, hv, h2⟩ := hdead
     refine ⟨ht, hv, ?_⟩
