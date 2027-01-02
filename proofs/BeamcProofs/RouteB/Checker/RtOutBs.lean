@@ -1574,4 +1574,46 @@ theorem bsStart_landed_bundle
       r.B hop nx.1.2.1.ge pend
   exact ⟨land, trav', ent', pend', nx⟩
 
+/-- Final `StepArm.resume_arm` wrapper producing the exact `StepFacts.bsStart` conclusion. -/
+theorem out_bsStart_finish
+    {P : BeamcProofs.RouteB.Checker.CutWhole.WProg World}
+    {row : MachEv.AbiRow} {sigs : BeamcProofs.SsaSym.Sigs}
+    {R : BeamcProofs.RouteB.Checker.CutWhole.WRun P BeamcProofs.Sim.F0.AbiWitness.abiReal}
+    {g c k0 i : Nat} {k k' : Nat × Nat} {π : Nat → Nat}
+    {ev : List (BeamcProofs.RouteB.Checker.CutWhole.semM P BeamcProofs.Sim.F0.AbiWitness.abiReal).Ev}
+    {pin : BeamcProofs.CertCheck.CutWalk.EntryPin}
+    {p : BeamcProofs.RouteB.Checker.CPath}
+    {ks : List (BeamcProofs.RouteB.Checker.CutWhole.Kont World)}
+    {σs σs' : BeamcProofs.Spec.FullMachine.State World} {trS' : BeamcProofs.Spec.Trace}
+    (hg : g < P.nfun) (hp : p ∈ P.paths g) (hx : BeamcProofs.RouteB.Checker.Extends p c π i)
+    (hk : P.kind g p i = .rtcall) (trav : R.Trav g c k0 i k)
+    (hop : R.T.hop R.B R.E k ev k')
+    (nx : (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
+      BeamcProofs.CertCheck.CutChecked.EmptyPos (P.X g) (P.W g) R.Cut c
+        (BeamcProofs.RouteB.Checker.push π i (p.choice i)) (i + 1) k')
+    (hI' : BeamcProofs.CertCheck.CutWalk.Inv (P.X g)
+      (BeamcProofs.RouteB.Checker.Callee.homeCsr P.arch P.prog (R.T.st k'.1)) pin
+      (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
+      (BeamcProofs.RouteB.Checker.push π i (p.choice i)) (i + 1) σs' (R.T.st k'.1))
+    (stack' : BeamcProofs.RouteB.Checker.StackRun.StackR P BeamcProofs.Sim.F0.AbiWitness.abiReal R row ks σs' (R.T.st k'.1))
+    (ent' : BeamcProofs.RouteB.Checker.CutWhole.EntryCsr P BeamcProofs.Sim.F0.AbiWitness.abiReal
+      (BeamcProofs.RouteB.Checker.Callee.homeCsr P.arch P.prog (R.T.st k'.1)) ks (R.T.st k'.1))
+    (pend' : BeamcProofs.RouteB.Checker.CutWhole.Pend P R ks k'.1)
+    (hleft : BeamcProofs.CertCheck.CutWalk.LeftNone (P.X g) c
+      (BeamcProofs.RouteB.Checker.push π i (p.choice i)) (i + 1))
+    (hplus : (BeamcProofs.RouteB.Checker.CutWhole.semW P BeamcProofs.Sim.F0.AbiWitness.abiReal R).SrcPlus σs trS' σs')
+    (her : (BeamcProofs.RouteB.Checker.CutWhole.semW P BeamcProofs.Sim.F0.AbiWitness.abiReal R).erase trS' =
+      (BeamcProofs.RouteB.Checker.CutWhole.semW P BeamcProofs.Sim.F0.AbiWitness.abiReal R).erase ev)
+    (hsafe : BeamcProofs.Top.SafeFrom (BeamcProofs.Spec.FullSsa.step P.runtime P.code) σs) :
+    ∃ σs'' evs,
+      (BeamcProofs.RouteB.Checker.CutWhole.semW P BeamcProofs.Sim.F0.AbiWitness.abiReal R).erase evs =
+        (BeamcProofs.RouteB.Checker.CutWhole.semW P BeamcProofs.Sim.F0.AbiWitness.abiReal R).erase ev ∧
+      (BeamcProofs.RouteB.Checker.CutWhole.semW P BeamcProofs.Sim.F0.AbiWitness.abiReal R).SrcPlus σs evs σs'' ∧
+      (BeamcProofs.RouteB.Checker.CutWhole.wholeChecked P BeamcProofs.Sim.F0.AbiWitness.abiReal R
+        (BeamcProofs.RouteB.Checker.StackRun.StackR P BeamcProofs.Sim.F0.AbiWitness.abiReal R row)).Contract
+        (BeamcProofs.RouteB.Checker.CutWhole.wc (.resume g c (BeamcProofs.RouteB.Checker.chOf p (i + 1)))) σs'' k' :=
+  ⟨σs', trS', her, hplus,
+    BeamcProofs.RouteB.Checker.StepArm.resume_arm hg hp hx hk trav hop nx hI' ⟨stack', ent', pend'⟩ hleft
+      (BeamcProofs.RouteB.Checker.CutWhole.safeFrom_of_srcPlus hsafe hplus)⟩
+
 end BeamcProofs.RouteB.Checker.RtOutBs
