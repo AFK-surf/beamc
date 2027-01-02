@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.BarrierStop
 import BeamcProofs.CertCheck.ExcVn
+import BeamcProofs.CertCheck.NonLeftTvr
 import BeamcProofs.CertCheck.PairedStep
 import BeamcProofs.CertCheck.SameArgs
 import BeamcProofs.CertCheck.StepSrcOf
@@ -151,6 +152,99 @@ theorem walkRun_src_projs {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
   | refl => rfl
   | iter _ _ ih => exact ih
   | event _ he ih => exact (tgtEvent_src_projs he).trans ih
+
+/-- At an accepted `Barrier` event, `ps'.bars.val` is a prefix of the source walk's full `psS0.bars.val`. -/
+theorem bars_prefix_of_tgt_event (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {i : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
+    {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
+    {cur cur2 : certcheck_mach.Cursor} {ps' : certcheck_mach.path_check.P} {step op imm args}
+    (hi : Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+      (ar, st, cur, .Barrier step op imm args, false))
+    (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
+      (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
+    (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) :
+    ps'.bars.val <+: psS0.bars.val := by
+  obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, -, -, -⟩ :=
+    BeamcProofs.CertCheck.CutWalk.tgt_rest R ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs
+  have hz : Relation.ReflTransGen (BeamcProofs.CertCheck.CutWalk.MStep X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)) (y, psT)
+      ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
+    (Relation.ReflTransGen.single (.iter hi)).tail (.event hte)
+  obtain ⟨C, hC⟩ := BeamcProofs.CertCheck.CutWalk.bars_grow R
+    (BeamcProofs.CertCheck.CutWalk.rtg_rest hz run BeamcProofs.CertCheck.CutWalk.end_stuck)
+  simp only at hC
+  rw [show psS0.bars = psE.bars from congrArg (·.1) hlog, hC]
+  exact List.prefix_append _ _
+
+private theorem hdefs1_cb_aux (f : BeamcCore.Opt.ssa.SsaFunction)
+    {dst m fn bargs exc ar3 s ar''} {args : Slice Std.U32}
+    (h : certcheck_mach.path_check.instr_sym ar3 f (.CallBif dst m fn bargs exc) args = ok (s, ar'')) :
+    s.defs.val.map (·.1) = [dst] := by
+  cases exc <;> unfold certcheck_mach.path_check.instr_sym at h <;>
+    simp only [Std.bind_ok] at h
+  · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, -⟩ := e; rfl
+  · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, -⟩ := e; rfl
+
+private theorem hcall_kind_aux (f : BeamcCore.Opt.ssa.SsaFunction)
+    (dst m fn bargs exc ar1) (args : Slice Std.U32) :
+    ∃ s3 ar2,
+      certcheck_mach.path_check.instr_sym ar1 f (.CallBif dst m fn bargs exc) args = ok (s3, ar2) ∧
+      (s3.kind = .Raising ∨ s3.kind = .Effect) := by
+  cases exc <;> unfold certcheck_mach.path_check.instr_sym <;> simp only [Std.bind_ok]
+  · obtain ⟨v, hv⟩ : ∃ v, alloc.vec.Vec.push (alloc.vec.Vec.new (BeamcCore.Opt.ssa.ValId × Std.U32))
+        (dst, ssa_sym.sym.NONE) = ok v := by
+      have hmax : 0 < Usize.max := by
+        rcases System.Platform.numBits_eq with h | h <;>
+          simp [Usize.max, UScalarTy.numBits, h, Usize.numBits]
+      obtain ⟨v, hv, -⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
+        (alloc.vec.Vec.push_spec (alloc.vec.Vec.new (BeamcCore.Opt.ssa.ValId × Std.U32))
+          (dst, ssa_sym.sym.NONE) (by simpa [alloc.vec.Vec.new] using hmax))
+      exact ⟨v, hv⟩
+    exact ⟨_, ar1, by rw [hv]; rfl, .inr rfl⟩
+  · obtain ⟨v, hv⟩ : ∃ v, alloc.vec.Vec.push (alloc.vec.Vec.new (BeamcCore.Opt.ssa.ValId × Std.U32))
+        (dst, ssa_sym.sym.NONE) = ok v := by
+      have hmax : 0 < Usize.max := by
+        rcases System.Platform.numBits_eq with h | h <;>
+          simp [Usize.max, UScalarTy.numBits, h, Usize.numBits]
+      obtain ⟨v, hv, -⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
+        (alloc.vec.Vec.push_spec (alloc.vec.Vec.new (BeamcCore.Opt.ssa.ValId × Std.U32))
+          (dst, ssa_sym.sym.NONE) (by simpa [alloc.vec.Vec.new] using hmax))
+      exact ⟨v, hv⟩
+    exact ⟨_, ar1, by rw [hv]; rfl, .inl rfl⟩
+
+private theorem src_walk_hsrc_edge_term
+    {ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps1 ps3 : certcheck_mach.path_check.P}
+    {b : Std.Usize} {i2 : Std.U32} {w1 w2 : Std.U64} {t : Std.U32} {a : alloc.vec.Vec Std.U32}
+    {sb : BeamcCore.Opt.ssa.SsaBlock}
+    (hb : f.blocks.val[b.val]? = some sb)
+    (h : certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 = ok (.Edge t a, ar2, ps3, w2)) :
+    BeamcProofs.RouteB.Cut.Word.EdgeTerm sb.term := by
+  unfold certcheck_mach.path_check.src_term at h
+  obtain ⟨blk, hblk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hblk
+  have heq : blk = sb := Option.some.inj ((List.getElem?_eq_getElem hlt).symm.trans hb)
+  subst heq
+  cases htm : blk.term with
+  | Jump d a' => exact .inl (.inl ⟨d, a', rfl⟩)
+  | Branch c t1 a1 t2 a2 => exact .inl (.inr ⟨c, t1, a1, t2, a2, rfl⟩)
+  | Switch val kind cs df da => exact .inr ⟨val, kind, cs, df, da, rfl⟩
+  | _ =>
+    rw [htm] at h
+    first
+      | (simp at h)
+      | (dsimp only at h
+         repeat (first | (obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h)
+                       | (split at h)
+                       | (simp only [ControlFlow.cont.injEq, ControlFlow.done.injEq,
+                           Result.ok.injEq, Prod.mk.injEq, reduceCtorEq] at h)))
 
 /-- A `Barrier` event emitted by `Iter` always has `step ≠ ssa_sym.sym.NONE`. -/
 theorem bar_step_ne_none {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
@@ -1388,6 +1482,23 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                   unfold BeamcProofs.SsaSym.denote at hden
                   simp only [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, hwS1, Option.map_some] at hden
                   exact hden
+                have hnr : ¬ BeamcProofs.SsaSym.Ext.RawId X.f v := by
+                  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hsp_src0, hasp0, hw0⟩ := id ht_copy
+                  obtain ⟨-, -, -, ⟨_, hps0⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp0
+                  have hpsT : psT.src_projs = _ :=
+                    (walkRun_src_projs hw0).trans (congrArg (·.src_projs) hps0)
+                  obtain ⟨q, hq_mem, hq_at, hq_obj⟩ := hq
+                  rw [hpsT] at hq_mem
+                  have huniq : ∀ pr ∈ X.cert.paths.val[pi.val].pairs.val, pr.1 = step → pr.2 = ps.step := by
+                    rintro ⟨p1, p2⟩ hprm hpr1
+                    dsimp only at hpr1 ⊢; subst p1
+                    obtain ⟨j1, h1'⟩ := List.mem_iff_getElem?.mp hprm
+                    obtain ⟨j2, h2'⟩ := List.mem_iff_getElem?.mp hmem
+                    exact BeamcProofs.CertCheck.CutWalk.step_pairs_uniq (step := step) hA hs0 hpc hpx hne_fb hpwS
+                      j1 j2 p2 ps.step h1' h2'
+                  rw [← hq_obj]
+                  exact BeamcProofs.CertCheck.CutWalk.src_projs_obj_not_raw hsp_src0
+                    (bar_step_ne_none hi) huniq (S.stat Es1 envT1 hlit1 hnames1).raw hq_mem hq_at
                 exact env1.regs_of_val v x hEv
             · exfalso
               have hltB := (List.getElem?_eq_some_iff.mp hbarB).1
