@@ -1840,7 +1840,7 @@ theorem out_staticTail (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
         rw [htbl]; rfl
       refine .resolver ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, fun cal h => ?_⟩
         fun q hq hkq => ?_
-      · obtain ⟨-, -, -, -, -, -, o3T, -⟩ := hT
+      · obtain ⟨_, _, _, _, _, _, o3T, _⟩ := hT
         have noTramp : ∀ (r : U8) (ni l_chk : U32),
             P.prog.opAt g (cl.pos.val + 3) = some (.CallInd r ni) →
             P.prog.opAt g (cl.pos.val + 4) ≠ some (.Label l_chk) := by
