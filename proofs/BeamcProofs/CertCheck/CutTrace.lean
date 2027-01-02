@@ -291,15 +291,17 @@ theorem smfStep.nonbranch {cfg : SmfCtx} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps : certcheck_mach.path_check.P} {st : certcheck_mach.MState} {ev : certcheck_mach.Ev}
     {q : SmfState} {st' : certcheck_mach.MState} {q' : SmfState}
     (h : smfStep cfg ar ps st ev q st' q')
-    (hn : ∀ a b c, ev ≠ .Branch a b c) : st' = st ∧ q'.1 = q.1 := by
+    (hn : ∀ a b c, ev ≠ .Branch a b c)
+    (hbar : ∀ a b c d, ev ≠ .Barrier a b c d) : st' = st ∧ q'.1 = q.1 := by
   obtain ⟨b, w1, hb, _, hs⟩ := h
   have hbf : b = false := by
     cases ev with
     | Branch a b' c => exact absurd rfl (hn a b' c)
+    | Barrier a b' c d => exact absurd rfl (hbar a b' c d)
     | _ => unfold certcheck_mach.path_check.is_branch_event at hb; exact (Result.ok_injective hb).symm
   subst hbf
   unfold certcheck_mach.path_check.maybe_advance_smf at hs
-  rw [if_pos rfl, if_neg Bool.false_ne_true] at hs
+  rw [ite_eq_left rfl, ite_eq_right Bool.false_ne_true] at hs
   have e := Result.ok_injective hs
   simp only [Prod.mk.injEq] at e
   exact ⟨e.1.symm, e.2.1.symm⟩
