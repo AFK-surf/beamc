@@ -244,7 +244,7 @@ theorem src_projs_nodup_ok {v : alloc.vec.Vec U32}
             · subst j
               rw [List.getElem?_eq_getElem hdlt, List.getElem?_eq_getElem hjlt, ← hg1, ← hg2]
               exact fun he => hne (Option.some.inj he)
-            · exact hinv.2 hb2t j h1 (by have : j < j1.val := h2; omega)
+            · exact hinv.2 hb2t j h1 (Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp (hj1v ▸ h2)) hjj)
         · simp at st)
       (fun ⟨b0, j0⟩ r hinv st => by
         unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
@@ -280,7 +280,7 @@ theorem src_projs_nodup_ok {v : alloc.vec.Vec U32}
           obtain ⟨hb0t, hno⟩ := hinner i0 b0 dj b1 hb1 hb1t
           by_cases hii : i = i0.val
           · subst i; exact hno j (by omega) hj2
-          · exact hinv hb0t i j (by have : i < i1.val := hi; omega) hj1 hj2
+          · exact hinv hb0t i j (Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp (hi1v ▸ hi)) hii) hj1 hj2
         · simp at st)
       (fun ⟨b0, i0⟩ r hinv st => by
         unfold certcheck_mach.path_check.src_projs_loop1.body at st; dsimp only at st
@@ -1263,12 +1263,14 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
           · obtain ⟨⟨v4, v5, v6, i, v7, v8, al1, at1, op1, oh1⟩, _, st⟩ :=
               (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp st
             obtain ⟨row, _, st⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp st
-            obtain ⟨⟨f2, o3, al2, op2⟩, hsm, st⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp st
+            obtain ⟨⟨f2, o3, al2, op2, cur_bi1⟩, hsm, st⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp st
             obtain ⟨ss1, _, st⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp st
             have st' := Result.ok_injective st; simp only [ControlFlow.cont.injEq] at st'; rw [← st']
             dsimp only
             cases row with
             | none =>
+              dsimp only at hsm
+              peel_bind hsm as cur_bi2
               have e := Result.ok_injective hsm; simp only [Prod.mk.injEq] at e; rw [← e.2.1]; exact hinv
             | some r =>
               rcases r with ⟨b, k, left⟩
