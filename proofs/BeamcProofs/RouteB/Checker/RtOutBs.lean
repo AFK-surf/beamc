@@ -354,15 +354,25 @@ theorem bsStart_rt_exc_false (p : mach_verify.segprod.Prod)
           · exact ⟨_, h17, by rw [r17.key]; simp⟩)
     have : e = e18 := Option.some.inj (Result.ok_injective (he.symm.trans h18_eq))
     subst this
+    have c1 : mach_verify.linear.table.CTX_EXC_CLASS = ok 64#u16 := by
+      unfold mach_verify.linear.table.CTX_EXC_CLASS; rfl
+    have c2 : mach_verify.linear.table.CTX_EXC_REASON = ok 128#u16 := by
+      unfold mach_verify.linear.table.CTX_EXC_REASON; rfl
+    have c3 : mach_verify.linear.table.CTX_EXC_TRACE = ok 256#u16 := by
+      unfold mach_verify.linear.table.CTX_EXC_TRACE; rfl
+    have s4 : (1#u16 <<< 4#i32 : Result Std.U16) = ok 16#u16 := rfl
+    have s1 : (1#u16 <<< 1#i32 : Result Std.U16) = ok 2#u16 := rfl
     unfold mach_verify.linear.table.RT_ENTRIES at hA
+    simp only [mach_verify.linear.table.CTX_EXC, mach_verify.linear.table.CTX_STACK_LIMIT,
+      mach_verify.linear.table.CTX_SAVED_SP, c1, c2, c3, s4, s1, lift, bind_ok] at hA
     have hA' := Result.ok_injective hA
     subst hA'
-    simp only [Array.to_slice] at h18
+    simp only [Array.make] at h18
     have := Option.some.inj h18
     subst this
     exact ⟨rfl, rfl⟩
   rw [he]
   simp only [bind_ok, hrf.1, hrf.2]
-  simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq]
+  simp [BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq]
 
 end BeamcProofs.RouteB.Checker.RtOutBs
