@@ -318,7 +318,7 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
     obtain ⟨ds, op, pa, fail1, rfl⟩ := hprim
     have hb1 : certcheck_mach.path_check.prim_defs_ok (alloc.vec.Vec.deref ds) op (alloc.vec.Vec.deref pa)
         (core.option.Option.is_some fail1) = ok true :=
-      (BeamcProofs.CertCheck.SyncRecord.barrier_key_prim_eq
+      (barrier_key_prim_eq
         (show certcheck_mach.path_check.barrier_key (.Prim ds op pa fail1) =
             ok (some (certcheck_mach.path_check.B_PRIM, key.2.1, key.2.2)) by
           rw [← hk1]; exact hkey)).1
@@ -418,7 +418,7 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
       subst ec
       have hop := (BeamcProofs.SsaSym.Ext.serialize_prim_admitted hser).2.2.2.1 h11
       subst hop
-        exact ⟨ds, pa, t, hins⟩
+      exact ⟨ds, pa, t, hins⟩
 
 /-- **A raised row on an accepted path is a `CallBif` or `MapGetElements` with a failure edge** (when not a `CallDirect`). -/
 theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}

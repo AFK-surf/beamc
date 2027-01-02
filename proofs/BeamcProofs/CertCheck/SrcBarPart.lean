@@ -860,7 +860,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
             exact pair_notFunArity hpb hkey hbz nf
           · subst hins_cb
             rfl
-      exact land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn ins key hins hkey ((h.resolve_left na).resolve_left nm) hnfs)
-    (hnoBs := nbs)
+      exact land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn ins key hins hkey ((h.resolve_left na).resolve_left nm) hnfs
+    nbs)
 
 end BeamcProofs.CertCheck.CutWalk
