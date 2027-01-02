@@ -378,4 +378,32 @@ theorem bsStart_rt_exc_false (p : mach_verify.segprod.Prod)
     read_discriminant]
   exact congrArg ok (decide_eq_false (by intro h; have := congrArg IScalar.val h; simp at this))
 
+/-- Returning from `CallRt .BsStartMatch` never lands at an exception-check failure (`AtFail`). -/
+theorem bsStart_not_atFail {P : BeamcProofs.RouteB.Checker.CutWhole.WProg World}
+    {g : Nat} {s : MachEv.State World}
+    {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {n0 : U32}
+    (hcop : cl.op = .CallRt .BsStartMatch n0)
+    (hri : cl.pB.ri = (P.W g).p0.ri)
+    (fE : s.func = g) (pE : s.m.pc = cl.pos.val + 1) :
+    ¬ BeamcProofs.RouteB.Checker.MacroBounds.AtFail P s := by
+  rintro ⟨-, q, l', im', K, hpc, -, -⟩
+  rw [fE] at K
+  have hq : q = cl.pos := by
+    apply UScalar.eq_of_val_eq
+    rw [pE] at hpc
+    omega
+  subst hq
+  obtain ⟨im'', k'', -, -, hexc⟩ := K.cmp
+  have hres := hexc cl.pB hri (fun r n h => by rw [cl.atOp, hcop] at h; cases h)
+  unfold mach_verify.segprod.call_exc_value at hres
+  obtain ⟨mo, hmo, hres⟩ := (bind_eq_ok _ _ _).mp hres
+  have hmo_eq : mo = .CallRt .BsStartMatch n0 := by
+    obtain ⟨lt', h2'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo
+    have h0 := List.getElem?_eq_getElem lt'
+    rw [← h2', cl.atOp] at h0
+    exact (Option.some.inj h0).symm.trans hcop
+  subst hmo_eq
+  rw [bsStart_rt_exc_false] at hres
+  exact absurd (Result.ok_injective hres) (by decide)
+
 end BeamcProofs.RouteB.Checker.RtOutBs
