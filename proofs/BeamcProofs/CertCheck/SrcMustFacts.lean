@@ -1593,23 +1593,39 @@ private theorem contains_ok_true {xs : Slice Std.U32} {x : Std.U32}
     (h : certcheck_mach.contains xs x = ok true) : x ∈ xs.val := by
   unfold certcheck_mach.contains certcheck_mach.contains_loop at h
   refine BeamcProofs.Opt.Escape.loop_success
-    (fun (i : Std.Usize) => certcheck_mach.contains_loop.body xs x i)
-    (fun _ => True) (fun b => b = true → x ∈ xs.val) ?_ ?_ 0#usize true trivial h rfl
-  · rintro i i' _ step
-    trivial
-  · rintro i b _ step hb
-    subst hb
-    unfold certcheck_mach.contains_loop.body at step
-    split at step
-    · rw [bind_eq_ok] at step; obtain ⟨v, hv, step⟩ := step
-      split at step
-      · rename_i heq
-        have ⟨hlt, hget⟩ := vidx_ok _ _ _ hv
-        have := List.mem_of_getElem? (l := xs.val) (i := i.val) (a := v) (by
-          rw [List.getElem?_eq_getElem hlt]; exact congrArg some hget.symm)
-        simpa [heq] using this
-      · nomatch Result.ok_injective step
-    · nomatch Result.ok_injective step
+    (fun (p : Std.Usize × Bool) => certcheck_mach.contains_loop.body xs x p.1 p.2)
+    (fun p => p.2 = true → x ∈ xs.val) (fun b => b = true → x ∈ xs.val)
+    ?_ ?_ (0#usize, false) true (fun hf => by cases hf) h rfl
+  · rintro ⟨i, f⟩ ⟨i', f'⟩ inv step
+    simp only [certcheck_mach.contains_loop.body] at step
+    by_cases hi : i < Slice.len xs
+    · cases f
+      · simp only [hi, Bool.false_eq_true, ↓reduceIte] at step
+        rw [bind_eq_ok] at step; obtain ⟨y, hy, step⟩ := step
+        rw [bind_eq_ok] at step; obtain ⟨j, -, step⟩ := step
+        have e := Result.ok_injective step
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨-, rfl⟩ := e
+        obtain ⟨hlt, hyv⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hy
+        intro hf
+        have hyx : y = x := by simpa using hf
+        rw [← hyx, hyv]; exact List.getElem_mem hlt
+      · simp only [hi, ↓reduceIte] at step; exact absurd (Result.ok_injective step) (by simp)
+    · simp only [hi, ↓reduceIte] at step; exact absurd (Result.ok_injective step) (by simp)
+  · rintro ⟨i, f⟩ b inv step
+    simp only [certcheck_mach.contains_loop.body] at step
+    by_cases hi : i < Slice.len xs
+    · cases f
+      · simp only [hi, Bool.false_eq_true, ↓reduceIte] at step
+        rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+        rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
+        exact absurd (Result.ok_injective step) (by simp)
+      · simp only [hi, ↓reduceIte] at step
+        have hb := ControlFlow.done.inj (Result.ok_injective step)
+        subst hb; exact inv
+    · simp only [hi, ↓reduceIte] at step
+      have hb := ControlFlow.done.inj (Result.ok_injective step)
+      subst hb; exact inv
 
 /-- `record_must_tag_node` only modifies `tags` and `sizes`. -/
 theorem record_must_tag_node_frame {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -1627,7 +1643,16 @@ theorem record_must_tag_node_frame {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       rw [bind_eq_ok] at h; obtain ⟨b1, -, h⟩ := h
       cases b1
       · simp only [Bool.false_eq_true, ite_false] at h
-        exact record_must_tag_tail_frame (by simpa [‹¬found = ssa_sym.sym.NONE›] using h)
+        unfold OnlyFactsChanged
+        rw [bind_eq_ok] at h; obtain ⟨b2, -, h⟩ := h
+        rw [bind_eq_ok] at h; obtain ⟨v, -, h⟩ := h
+        split at h
+        · rw [bind_eq_ok] at h; obtain ⟨i, -, h⟩ := h
+          split at h
+          · rw [bind_eq_ok] at h; obtain ⟨v1, -, h⟩ := h
+            have hr := Result.ok_injective h; subst hr; rfl
+          · have hr := Result.ok_injective h; subst hr; rfl
+        · have hr := Result.ok_injective h; subst hr; rfl
       · simp only [ite_true] at h
         have hr := Result.ok_injective h; subst hr; rfl
 
@@ -1653,6 +1678,7 @@ theorem smf_step_instr_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   unfold certcheck_mach.path_check.smf_step_instr at h
   rw [bind_eq_ok] at h; obtain ⟨st1, htag, h⟩ := h
   rw [bind_eq_ok] at h; obtain ⟨⟨r1, smf1⟩, -, h⟩ := h
+  dsimp only at h
   split at h
   · have hr := Result.ok_injective h
     obtain ⟨-, -, rfl, -⟩ := Prod.mk.inj hr
@@ -1857,7 +1883,8 @@ theorem record_must_tag_node_terms {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     · simp only [Bool.false_eq_true, ite_false] at h
       have hr := Result.ok_injective h; subst hr; exact OnlyTermsBelow.refl _
     · simp only [ite_true] at h
-      have hmem : found ∈ st.terms.val := contains_ok_true hb
+      have hmem : found ∈ st.terms.val := by
+        simpa [alloc.vec.Vec.deref] using contains_ok_true hb
       rw [bind_eq_ok] at h; obtain ⟨b1, -, h⟩ := h
       cases b1
       · simp only [Bool.false_eq_true, ite_false] at h
@@ -1909,6 +1936,7 @@ theorem smf_step_instr_terms {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   unfold certcheck_mach.path_check.smf_step_instr at h
   rw [bind_eq_ok] at h; obtain ⟨st1, htag, h⟩ := h
   rw [bind_eq_ok] at h; obtain ⟨⟨r1, smf1⟩, -, h⟩ := h
+  dsimp only at h
   split at h
   · have hr := Result.ok_injective h
     obtain ⟨-, -, rfl, -⟩ := Prod.mk.inj hr
