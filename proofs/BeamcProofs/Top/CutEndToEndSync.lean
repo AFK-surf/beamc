@@ -13787,35 +13787,35 @@ theorem callFun_done_drain_of_bif
   dsimp only at hdone ⊢
   rw [hcd1, hcd2]
   refine prepend_done_drain (fun h => ?_) hdone
-  cases funVal <;> dsimp only at h ⊢
-  all_goals first
-    | exact raise_done_drain h
-    | refine prepend_done_drain (fun ht => ?_) h
-  rename_i target captures
-  cases target with
-  | «local» modAtom index arity =>
-    by_cases har : args.length ≠ arity
-    · simp only [har, ↓reduceIte] at ht ⊢; exact raise_done_drain ht
-    · simp only [har, ↓reduceIte] at ht ⊢
-      cases hfe : funs modAtom index with
-      | none => simp only [hfe] at ht ⊢; exact raise_done_drain ht
-      | some entry =>
-        by_cases hsig : entry.signature = ⟨arity, captures.length⟩
-        · simp only [hfe, hsig, ↓reduceIte, FullMachine.enterCall] at ht; cases ht
-        · simp only [hfe, hsig, ↓reduceIte] at ht ⊢; exact raise_done_drain ht
-  | exported modAtom funAtom arity =>
-    by_cases har : args.length = arity
-    · simp only [har, ↓reduceIte] at ht ⊢
-      exact invokeExport_done_drain_of_bif
-        (fun s1 m f xs out proc tr hmod hpid hworld hmb hexp hc =>
-          hbif s1 m f xs out proc tr
-            (hmod.trans (by simp [FullMachine.State.charge]))
-            (hpid.trans (by simp [FullMachine.State.charge]))
-            (hworld.trans (by simp [FullMachine.State.charge]))
-            (hmb.trans (by simp [FullMachine.State.charge]))
-            hexp hc) ht
-    · simp only [har, ↓reduceIte] at ht ⊢; exact raise_done_drain ht
-  | legacy _ => exact raise_done_drain ht
+  cases funVal with
+  | fn target captures =>
+    dsimp only at h ⊢
+    refine prepend_done_drain (fun ht => ?_) h
+    cases target with
+    | «local» modAtom index arity =>
+      by_cases har : args.length ≠ arity
+      · simp only [har, ↓reduceIte] at ht ⊢; exact raise_done_drain ht
+      · simp only [har, ↓reduceIte] at ht ⊢
+        cases hfe : funs modAtom index with
+        | none => simp only [hfe] at ht ⊢; exact raise_done_drain ht
+        | some entry =>
+          by_cases hsig : entry.signature = ⟨arity, captures.length⟩
+          · simp only [hfe, hsig, ↓reduceIte, FullMachine.enterCall] at ht; cases ht
+          · simp only [hfe, hsig, ↓reduceIte] at ht ⊢; exact raise_done_drain ht
+    | exported modAtom funAtom arity =>
+      by_cases har : args.length = arity
+      · simp only [har, ↓reduceIte] at ht ⊢
+        exact invokeExport_done_drain_of_bif
+          (fun s1 m f xs out proc tr hmod hpid hworld hmb hexp hc =>
+            hbif s1 m f xs out proc tr
+              (hmod.trans (by simp [FullMachine.State.charge]))
+              (hpid.trans (by simp [FullMachine.State.charge]))
+              (hworld.trans (by simp [FullMachine.State.charge]))
+              (hmb.trans (by simp [FullMachine.State.charge]))
+              hexp hc) ht
+      · simp only [har, ↓reduceIte] at ht ⊢; exact raise_done_drain ht
+    | legacy _ => exact raise_done_drain ht
+  | _ => exact raise_done_drain h
 
 /-- `FullMachine.callFun` returning `.stuck` is preserved identically under `drainState`
 whenever any resolved `.builtin` `callBif` commutes with `drainProc`. -/
@@ -13845,35 +13845,35 @@ theorem callFun_stuck_drain_of_bif
   dsimp only at hstuck ⊢
   rw [hcd1, hcd2]
   refine prepend_stuck_drain (fun h => ?_) hstuck
-  cases funVal <;> dsimp only at h ⊢
-  all_goals first
-    | exact raise_stuck_drain h
-    | refine prepend_stuck_drain (fun ht => ?_) h
-  rename_i target captures
-  cases target with
-  | «local» modAtom index arity =>
-    by_cases har : args.length ≠ arity
-    · simp only [har, ↓reduceIte] at ht ⊢; exact raise_stuck_drain ht
-    · simp only [har, ↓reduceIte] at ht ⊢
-      cases hfe : funs modAtom index with
-      | none => simp only [hfe] at ht ⊢; exact raise_stuck_drain ht
-      | some entry =>
-        by_cases hsig : entry.signature = ⟨arity, captures.length⟩
-        · simp only [hfe, hsig, ↓reduceIte, FullMachine.enterCall] at ht; cases ht
-        · simp only [hfe, hsig, ↓reduceIte] at ht ⊢; exact raise_stuck_drain ht
-  | exported modAtom funAtom arity =>
-    by_cases har : args.length = arity
-    · simp only [har, ↓reduceIte] at ht ⊢
-      exact invokeExport_stuck_drain_of_bif
-        (fun s1 m f xs out proc tr hmod hpid hworld hmb hexp hc =>
-          hbif s1 m f xs out proc tr
-            (hmod.trans (by simp [FullMachine.State.charge]))
-            (hpid.trans (by simp [FullMachine.State.charge]))
-            (hworld.trans (by simp [FullMachine.State.charge]))
-            (hmb.trans (by simp [FullMachine.State.charge]))
-            hexp hc) ht
-    · simp only [har, ↓reduceIte] at ht ⊢; exact raise_stuck_drain ht
-  | legacy _ => exact raise_stuck_drain ht
+  cases funVal with
+  | fn target captures =>
+    dsimp only at h ⊢
+    refine prepend_stuck_drain (fun ht => ?_) h
+    cases target with
+    | «local» modAtom index arity =>
+      by_cases har : args.length ≠ arity
+      · simp only [har, ↓reduceIte] at ht ⊢; exact raise_stuck_drain ht
+      · simp only [har, ↓reduceIte] at ht ⊢
+        cases hfe : funs modAtom index with
+        | none => simp only [hfe] at ht ⊢; exact raise_stuck_drain ht
+        | some entry =>
+          by_cases hsig : entry.signature = ⟨arity, captures.length⟩
+          · simp only [hfe, hsig, ↓reduceIte, FullMachine.enterCall] at ht; cases ht
+          · simp only [hfe, hsig, ↓reduceIte] at ht ⊢; exact raise_stuck_drain ht
+    | exported modAtom funAtom arity =>
+      by_cases har : args.length = arity
+      · simp only [har, ↓reduceIte] at ht ⊢
+        exact invokeExport_stuck_drain_of_bif
+          (fun s1 m f xs out proc tr hmod hpid hworld hmb hexp hc =>
+            hbif s1 m f xs out proc tr
+              (hmod.trans (by simp [FullMachine.State.charge]))
+              (hpid.trans (by simp [FullMachine.State.charge]))
+              (hworld.trans (by simp [FullMachine.State.charge]))
+              (hmb.trans (by simp [FullMachine.State.charge]))
+              hexp hc) ht
+      · simp only [har, ↓reduceIte] at ht ⊢; exact raise_stuck_drain ht
+    | legacy _ => exact raise_stuck_drain ht
+  | _ => exact raise_stuck_drain h
 
 /-- **`LiftGuard.sourceStep` returning `.done` is preserved identically under `drainState`**
 across both `.reference` and `.extended` programs (all non-wait/non-NIF instructions). -/
@@ -13975,15 +13975,17 @@ theorem liftGuard_sourceStep_done_drain
         · cases hdone
     | data d =>
       dsimp only [LiftGuard.SourceData.step] at hdone
-      cases (do
-          let operands ← d.args.mapM (FullBeam.Src.read s.frame.regs)
-          let results ← d.op.eval operands
-          s.frame.regs.writeMany d.writes results) <;> simp at hdone
+      split at hdone <;> cases hdone
     | select sel =>
       dsimp only [LiftGuard.SourceSelect.step] at hdone
-      cases sel.operand.read s.frame.regs <;> cases sel.readCases s.frame.regs <;>
-        simp [FullMachine.jump] at hdone
-      split_ifs at hdone <;> cases hdone
+      cases sel.operand.read s.frame.regs with
+      | none => simp at hdone
+      | some val =>
+        cases sel.readCases s.frame.regs with
+        | none => simp at hdone
+        | some cs =>
+          simp only [FullMachine.jump] at hdone
+          split_ifs at hdone <;> cases hdone
     | raise r =>
       dsimp only [LiftGuard.SourceRaise.step] at hdone ⊢
       cases hr : r.reason s.frame.regs with
@@ -14103,16 +14105,18 @@ theorem liftGuard_sourceStep_stuck_drain
     | data d =>
       dsimp only [LiftGuard.SourceData.step] at hstuck ⊢
       rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl]
-      cases hdo : (do
-          let operands ← d.args.mapM (FullBeam.Src.read s.frame.regs)
-          let results ← d.op.eval operands
-          s.frame.regs.writeMany d.writes results) <;> simp [hdo] at hstuck ⊢
+      split at hstuck <;> simp_all
     | select sel =>
       dsimp only [LiftGuard.SourceSelect.step] at hstuck ⊢
       rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl]
-      cases sel.operand.read s.frame.regs <;> cases sel.readCases s.frame.regs <;>
-        simp [FullMachine.jump] at hstuck ⊢
-      split_ifs at hstuck <;> cases hstuck
+      cases sel.operand.read s.frame.regs with
+      | none => rfl
+      | some val =>
+        cases sel.readCases s.frame.regs with
+        | none => rfl
+        | some cs =>
+          simp only [FullMachine.jump] at hstuck ⊢
+          split_ifs at hstuck <;> cases hstuck
     | raise r =>
       dsimp only [LiftGuard.SourceRaise.step] at hstuck ⊢
       rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl]
