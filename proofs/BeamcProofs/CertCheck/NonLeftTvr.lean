@@ -685,7 +685,7 @@ theorem tgt_event_terms_val_origin (R : BeamcProofs.SsaSym.W.Reads)
             simp only [Prod.mk.injEq, true_and] at e
             obtain ⟨rfl, rfl, rfl, rfl⟩ := e
             have hb := BeamcProofs.Ssa.push_ok _ _ _ h16
-            exact ⟨{ step, op, imm, args, results := res', epoch := st.epoch },
+            exact ⟨{ step, op, imm, args, results := res, epoch := st.epoch },
               by rw [hb]; exact List.mem_append_right _ (List.mem_singleton_self _), rfl⟩
           · peel_bind hte
             peel_bind hte
@@ -695,7 +695,7 @@ theorem tgt_event_terms_val_origin (R : BeamcProofs.SsaSym.W.Reads)
             simp only [Prod.mk.injEq, true_and] at e
             obtain ⟨rfl, rfl, rfl, rfl⟩ := e
             have hb := BeamcProofs.Ssa.push_ok _ _ _ h16
-            exact ⟨{ step, op, imm, args, results := res', epoch := st.epoch },
+            exact ⟨{ step, op, imm, args, results := res, epoch := st.epoch },
               by rw [hb]; exact List.mem_append_right _ (List.mem_singleton_self _), rfl⟩
         · have e := Result.ok_injective hte
           simp only [Prod.mk.injEq] at e
