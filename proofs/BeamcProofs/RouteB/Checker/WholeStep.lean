@@ -664,9 +664,11 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           rw [heq, hpc6, hq0]
         have hnext_mov : (P.W g).mf.ops.val[(R.T.st k.1).m.pc + 1]? = some (.MovRI d_nv' imm_nv') := by
           rw [hpc_k_eq, ← hfq]; exact hmov'
-        have hnext_cmp : (P.W g).mf.ops.val[(R.T.st k.1).m.pc + 1]? =
-            some (.CmpRI (P.W g).p0.ri.cret _) := by
+        have hnext_cmp : ∃ imm_chk0, (P.W g).mf.ops.val[(R.T.st k.1).m.pc + 1]? =
+            some (.CmpRI (P.W g).p0.ri.cret imm_chk0) := by
+          refine ⟨_, ?_⟩
           rw [hpc_k_eq0, ← hfn_i0]; exact hcmp_chk0
+        obtain ⟨_, hnext_cmp⟩ := hnext_cmp
         rw [hnext_mov] at hnext_cmp; cases hnext_cmp
       · rw [ho] at hop_k; cases hop_k
       · rw [ho] at hop_k; cases hop_k
