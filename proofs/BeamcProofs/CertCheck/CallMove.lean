@@ -1577,20 +1577,25 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               rw [eb0, hbw, ek0]; exact at1'.pc
             obtain ⟨bar_t, hbar_t⟩ : ∃ bar_t, ps'.bars.val[psT.bars.val.length]? = some bar_t := by
               obtain ⟨_, _, _, _, -, -, -, hbars'⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
-              exact ⟨_, by rw [hbars', List.getElem?_append_right (Nat.le_refl _)]; simp⟩
+              have hlt_b : psT.bars.val.length < ps'.bars.val.length := by
+                rw [hbars', List.length_append, List.length_singleton]; omega
+              exact ⟨ps'.bars.val[psT.bars.val.length]'hlt_b, List.getElem?_eq_getElem hlt_b⟩
             have ⟨hmod_s', hpc_s', hsafe_s'⟩ : σ'.currentModule = X.m ∧
                 σ'.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b0.val + (k0.val + 1) ∧
                 BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' := by
               rcases back bar_t hbar_t with ⟨⟨cb, -⟩ | cr, -⟩ | ce | cmg
               · obtain ⟨_, _, _, hr⟩ := hat1'
                 rcases hr with ⟨k_r, ins_r, key_r, hrk, hrpc, hkey_r, -, -⟩ | ⟨hrpc, hterm⟩
-                · rcases cb.row _ k_r _ ins_r key_r ‹_› hrk hkey_r hrpc with ⟨retI, -⟩ | ⟨_, L, -⟩
+                · rcases cb _ k_r _ ins_r key_r ‹_› hrk hkey_r hrpc with ⟨retI, -⟩ | ⟨_, L, -⟩
                   · exact ⟨retI.md.trans at1'.md, by rw [retI.pc, hpc_1]; omega, retI.safe⟩
                   · exact ⟨L.md.trans at1'.md, by rw [L.pc, hpc_1]; omega, L.safe⟩
                 · exfalso
                   have ⟨eb, ek⟩ := BeamcProofs.CertCheck.CutWalk.pos_uniq hsb0 ‹_›
                     (Nat.le_of_lt (by rw [ek0]; exact hklt)) (Nat.le_refl _) (hpc_1.symm.trans hrpc)
-                  subst eb; omega
+                  subst eb
+                  have hsb_eq : sb = _ := Option.some.inj (hsb0.symm.trans ‹_›)
+                  subst hsb_eq
+                  omega
               · exfalso
                 rcases cr.row with ⟨bR, kR, sbR, dR, mR, fnR, xsR, tR, -, -, -, -, -, hRb, hRk, hRpc, -⟩ |
                   ⟨bR, kR, sbR, dsR, fnR, xsR, tR, -, hRb, hRk, hRpc, -⟩
