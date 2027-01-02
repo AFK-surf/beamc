@@ -8835,9 +8835,9 @@ theorem prim_eval_drain_of_quiet
     exact prim_eval_bif_drain_of_quiet trivial hq
   | _ =>
     have hw := Spec.Prim.eval_with_mailbox_world (runtime := runtime) (caller := caller)
-      (proc := proc) (args := args) (op := _)
+      (proc := proc) (args := args)
       (CertCheck.WorldAhead.enqueueAll proc.mailbox pending) w'
-      (by exact hnm)
+      (by trivial)
     constructor
     · intro h
       rw [h] at hw
