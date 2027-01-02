@@ -406,8 +406,8 @@ theorem ind_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_
                   have hnp : mach_verify.segprod.prop_block (W g).p0 (W g).mf h1 ≠ ok true := by
                     intro hpb
                     have X := A.calls g hg
-                    have lp_ag := BeamcProofs.RouteB.Checker.LabelTables.labelPos_of_scan hlab X.scan
-                    rw [em] at hpb lp_ag
+                    have lp_ag := BeamcProofs.RouteB.Checker.LabelTables.labelPos_of_scan (em ▸ hlab) X.scan
+                    rw [em] at hpb
                     unfold mach_verify.segprod.not_prop at htr
                     obtain ⟨il1, hil1, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
                     have hil1v : il1.val = h1.val := by
