@@ -472,7 +472,7 @@ theorem stack_bsStart {P : BeamcProofs.RouteB.Checker.CutWhole.WProg World}
     BeamcProofs.RouteB.Checker.StackRun.StackR P BeamcProofs.Sim.F0.AbiWitness.abiReal R row ks σ' t' := by
   obtain ⟨⟨run, npend⟩, sk, ahead, rc, nh, hd⟩ := stack
   have cb := BeamcProofs.RouteB.Checker.CallContract.rowSat_callBack sat next here.extra
-  have ahead1 : BeamcProofs.RouteB.Checker.AheadStay.Ahead P.runtime P.arch P.prog σs t :=
+  have ahead1 : BeamcProofs.CertCheck.WorldAhead.Ahead P.runtime P.arch P.prog σs t :=
     BeamcProofs.RouteB.Checker.AheadStay.ahead_move ht ahead
   have np1 : t.proc.pendingExit = none := (congrArg (fun s => s.proc.pendingExit) ht).trans npend
   have fr : t'.frames = t0.frames := cb.frames.trans (congrArg (fun s => s.frames) ht)
@@ -490,11 +490,11 @@ theorem stack_bsStart {P : BeamcProofs.RouteB.Checker.CutWhole.WProg World}
     have fc := S.ret.fc
     rw [x86] at fc site ka' sat ⊢
     exact BeamcProofs.RouteB.Checker.KeptStep.kept_row cs.run cs.probe
-      (BeamcProofs.RouteB.Checker.CutWhole.tblFacts_of S x86)
-      (BeamcProofs.RouteB.Checker.CutWhole.limFacts_of S) fc here.frames here.probe here'.probe
+      (BeamcProofs.RouteB.Checker.StoreRun.tblFacts_of S x86)
+      (BeamcProofs.RouteB.Checker.StoreRun.limFacts_of S) fc here.frames here.probe here'.probe
       here.heap.sep here.extra hcal next (by rw [sem]; rfl) sat site ka'
   · obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
-    refine BeamcProofs.RouteB.Checker.AheadStay.Ahead.row (signals := P.tbl.signals)
+    refine BeamcProofs.CertCheck.WorldAhead.Ahead.row (signals := P.tbl.signals)
       (fun h => by rw [htbl] at h; exact h) ahead1 sat (by rw [sem]; rfl) (fun _ => here.extra) np1 fun w₁ hh => ?_
     rw [sem] at hh
     exact BeamcProofs.RouteB.Checker.RtOutRun.effect_of_quiet pk hh.2.1
