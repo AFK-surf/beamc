@@ -812,7 +812,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
         SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
         psS.next_pair.val = ps'.bars.val.length ∧
         σp.currentModule = X.m ∧ σp.frame.point.pc = blockPc X.f X.base b + k ∧
-        EnvDenote (absArena arS) Es X.f X.entry psS σp.frame.regs (b, k) ∧
+        BeamcProofs.SsaSym.Ext.EnvDenote (absArena arS) Es X.f X.entry psS σp.frame.regs (b, k) ∧
         EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
         (ValLinkV arS arS (excVn psT ps' npin vn) Es ∧ VnIn arS (excVn psT ps' npin vn)) ∧
         DeadIsMapGet arS psS ps' (excVn psT ps' npin vn) Es ∧
@@ -824,7 +824,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
         psS.bars.val = psS0.bars.val ∧
         psS.next_bar.val = ps'.bars.val.length ∧
         σp = σ') ∨
-      SrcLeft X pi (cutBlock X c) arS0 psS0 wS0 ps' (excVn psT ps' npin vn) pw st2.epoch.val rv' σ' by
+      SrcLeft X c σ' pi ci arS0 psS0 wS0 ps' (excVn psT ps' npin vn) pw st2.epoch.val rv' by
     refine ⟨fun arS0 psS0 wS0 hs => ?_, fun hnl arS0 psS0 wS0 hs => ?_⟩
     · rcases Hback arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, σp, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, -, -, -, -⟩ | hL
       · exact .inl ⟨b, k, arS, psS, Es, σp, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15⟩
