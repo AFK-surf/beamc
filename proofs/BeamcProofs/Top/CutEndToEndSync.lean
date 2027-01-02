@@ -12415,7 +12415,7 @@ theorem liftSsaExt_step_drain_of_quiet_closed
           | some regs =>
             rw [hwr] at hex; simp only [TracedStep.next.injEq] at hex
             obtain ⟨rfl, rfl⟩ := hex
-            obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (pending := pending) (w' := w') hblock hq).1 hev
+            obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (exc := ⟨.error, .atom 0, .nil⟩) (pending := pending) (w' := w') hblock hq).1 hev
             rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
                 show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
             dsimp only
@@ -12431,7 +12431,7 @@ theorem liftSsaExt_step_drain_of_quiet_closed
               obtain ⟨rfl, rfl⟩ := hex
               rw [eraseInternalEvents_append] at hq
               obtain ⟨htrQ, _⟩ := List.append_eq_nil_iff.mp hq
-              obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (pending := pending) (w' := w') hblock htrQ).2 hev
+              obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (defs := []) (pending := pending) (w' := w') hblock htrQ).2 hev
               rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
                   show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
               dsimp only
@@ -12441,7 +12441,7 @@ theorem liftSsaExt_step_drain_of_quiet_closed
             · simp only [hle, ↓reduceIte, TracedStep.prepend, TracedStep.next.injEq] at hex
               obtain ⟨rfl, rfl⟩ := hex
               rw [List.append_nil] at hq
-              obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (pending := pending) (w' := w') hblock hq).2 hev
+              obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (defs := []) (pending := pending) (w' := w') hblock hq).2 hev
               rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
                   show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
               dsimp only
@@ -12456,7 +12456,7 @@ theorem liftSsaExt_step_drain_of_quiet_closed
               obtain ⟨rfl, rfl⟩ := hex
               rw [eraseInternalEvents_append] at hq
               obtain ⟨htrQ, _⟩ := List.append_eq_nil_iff.mp hq
-              obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (pending := pending) (w' := w') hblock htrQ).2 hev
+              obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (defs := []) (pending := pending) (w' := w') hblock htrQ).2 hev
               obtain ⟨huD, hpr, hwr'⟩ := unwind_drain (pending := pending) (w' := w') hu
               rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
                   show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
@@ -12486,7 +12486,7 @@ theorem liftSsaExt_step_drain_of_quiet_closed
           | some regs =>
             rw [hwr] at hex; simp only [TracedStep.next.injEq] at hex
             obtain ⟨rfl, rfl⟩ := hex
-            obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (pending := pending) (w' := w') hblock hq).1 hev
+            obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (exc := ⟨.error, .atom 0, .nil⟩) (pending := pending) (w' := w') hblock hq).1 hev
             rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
                 show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
             dsimp only
@@ -12497,7 +12497,7 @@ theorem liftSsaExt_step_drain_of_quiet_closed
           simp only [LiftSsaExt.exceptionEdge, TracedStep.prepend, TracedStep.next.injEq] at hex
           obtain ⟨rfl, rfl⟩ := hex
           rw [List.append_nil] at hq
-          obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (pending := pending) (w' := w') hblock hq).2 hev
+          obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (defs := []) (pending := pending) (w' := w') hblock hq).2 hev
           rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
               show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
           dsimp only
