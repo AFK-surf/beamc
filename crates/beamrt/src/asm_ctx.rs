@@ -403,6 +403,92 @@ pub unsafe fn init_stack(stack: &Stack, ctx: *mut ProcessCtx, entry: usize) -> u
 // Context switch
 // ------------------------------------------------------------------------------------------
 
+// Naked thunks outside this module need only the symbol, never the Rust
+// function. Keep the actual switch private to the native driver.
+#[cfg(target_arch = "x86_64")]
+macro_rules! call_out { () => { "call beamrt_ctx_switch_out" }; }
+#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+macro_rules! call_out { () => { "bl _beamrt_ctx_switch_out" }; }
+#[cfg(all(target_arch = "aarch64", not(target_os = "macos")))]
+macro_rules! call_out { () => { "bl beamrt_ctx_switch_out" }; }
+pub(crate) use call_out;
+
+/// A single invocation of a process-stack adapter. Only owned, movable
+/// state and the process address may live across a step boundary.
+pub(crate) enum Step<T> {
+    Suspend,
+    Call(usize),
+    Done(T),
+}
+
+type Enter = unsafe fn(*mut ProcessCtx, usize) -> u64;
+
+/// A thread may disappear (including its TLS) at either suspension point.
+/// LLVM may cache a TLS address across *any* call, even if it reloads the
+/// value. Keep TLS accesses in the callee and make the call opaque even
+/// under LTO. No Rust scope guard or thread pointer in this frame.
+///
+/// The optional word is the result of the previous compiled call.
+/// SAFETY: ctx is the running process, Call names a valid x-entry.
+#[inline(always)]
+pub(crate) unsafe fn drive<T, F: FnMut(Option<u64>) -> Step<T>>(
+    ctx: *mut ProcessCtx, enter: Option<Enter>, mut step: F,
+) -> T {
+    let mut done = None;
+    let mut invoke = |result| match step(result) {
+        Step::Suspend => {
+            let p = unsafe { crate::process::from_ctx(ctx) };
+            #[cfg(test)]
+            assert!(!p.in_bif, "a builtin suspended its caller");
+            if matches!(p.dirty, Some(crate::process::DirtyCall::Job { .. })) {
+                p.yield_reason = crate::process::Y_DIRTY;
+            }
+            Step::Suspend
+        }
+        Step::Call(entry) => Step::Call(entry),
+        Step::Done(value) => {
+            done = Some(value);
+            Step::Done(())
+        }
+    };
+    unsafe { beamrt_drive(ctx, enter, &mut invoke) };
+    done.unwrap()
+}
+
+// One symbol for every adapter, checked by driver_has_no_thread_local_access.
+// Keep the vtable opaque to interprocedural optimization even with LTO.
+#[inline(never)]
+#[no_mangle]
+unsafe fn beamrt_drive(
+    ctx: *mut ProcessCtx, enter: Option<Enter>, step: &mut dyn FnMut(Option<u64>) -> Step<()>,
+) {
+    let next = core::hint::black_box(step);
+    let mut result = None;
+    loop {
+        match next(result.take()) {
+            Step::Suspend => unsafe { beamrt_ctx_switch_out(ctx) },
+            Step::Call(entry) => result = Some(unsafe { enter.expect("compiled entry adapter")(ctx, entry) }),
+            Step::Done(()) => return,
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-process"))]
+pub(crate) unsafe fn suspend(ctx: *mut ProcessCtx) {
+    let mut first = true;
+    unsafe {
+        drive(ctx, None, |_| if core::mem::take(&mut first) { Step::Suspend } else { Step::Done(()) })
+    }
+}
+
+/// A terminal action has no continuation and leaves no state to resume.
+pub(crate) unsafe fn discard(ctx: *mut ProcessCtx) -> ! {
+    #[cfg(test)]
+    assert!(!unsafe { crate::process::from_ctx(ctx) }.in_bif, "a builtin discarded its caller");
+    unsafe { beamrt_ctx_switch_out(ctx) };
+    unreachable!("discarded stack resumed")
+}
+
 /// Scheduler -> process. Saves the scheduler's callee-saved registers on its OS stack,
 /// publishes that stack pointer in `ctx.sched_os_sp` and resumes the process at
 /// `switch_sp`. Returns when the process switches out.
@@ -436,7 +522,7 @@ pub unsafe extern "C" fn beamrt_ctx_switch_in(ctx: *mut ProcessCtx) {
 #[cfg(target_arch = "x86_64")]
 #[unsafe(naked)]
 #[no_mangle]
-pub unsafe extern "C" fn beamrt_ctx_switch_out(ctx: *mut ProcessCtx) {
+unsafe extern "C" fn beamrt_ctx_switch_out(ctx: *mut ProcessCtx) {
     core::arch::naked_asm!(
         "push rbp",
         "push rbx",
@@ -541,7 +627,7 @@ pub unsafe extern "C" fn beamrt_ctx_switch_in(ctx: *mut ProcessCtx) {
 #[cfg(target_arch = "aarch64")]
 #[unsafe(naked)]
 #[no_mangle]
-pub unsafe extern "C" fn beamrt_ctx_switch_out(ctx: *mut ProcessCtx) {
+unsafe extern "C" fn beamrt_ctx_switch_out(ctx: *mut ProcessCtx) {
     core::arch::naked_asm!(
         a64_save!(),
         "mov x9, sp",
@@ -844,7 +930,7 @@ macro_rules! blocking_thunk {
                 "cmp rax, -2",
                 "jne 4f",
                 "mov rdi, rbx",
-                "call {out}",
+                $crate::asm_ctx::call_out!(),
                 "jmp 3b",
                 "4:",
                 "pop r14",
@@ -861,7 +947,6 @@ macro_rules! blocking_thunk {
                 hi = const $crate::process::OFF_STACK_HI,
                 os_sp = const beamc_core::abi::CTX_OFF_SCHED_OS_SP,
                 imp = sym $imp,
-                out = sym $crate::asm_ctx::beamrt_ctx_switch_out,
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
@@ -902,7 +987,7 @@ macro_rules! blocking_thunk {
                 "cmn x0, #2",
                 "b.ne 4f",
                 "mov x0, x19",
-                "bl {out}",
+                $crate::asm_ctx::call_out!(),
                 "b 3b",
                 "4:",
                 "add x9, x19, #{cs}",
@@ -919,7 +1004,6 @@ macro_rules! blocking_thunk {
                 hi = const $crate::process::OFF_STACK_HI,
                 os_sp = const beamc_core::abi::CTX_OFF_SCHED_OS_SP,
                 imp = sym $imp,
-                out = sym $crate::asm_ctx::beamrt_ctx_switch_out,
             );
         }
         $(#[$m])*
@@ -4254,6 +4338,22 @@ pub fn current_sp() -> usize {
 
 #[cfg(test)]
 mod tests {
+    /// Inspect the linked driver, including optimizer-introduced TLS reads.
+    /// Both Linux CI architectures have native binutils.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn driver_has_no_thread_local_access() {
+        let out = std::process::Command::new("objdump")
+            .arg("--disassemble=beamrt_drive")
+            .arg(std::env::current_exe().unwrap())
+            .output().unwrap();
+        let body = String::from_utf8(out.stdout).unwrap().to_ascii_lowercase();
+        assert!(out.status.success() && body.contains("<beamrt_drive>:"), "{body}");
+        for access in ["tpidr_el0", "tpidrro_el0", "fs:", "gs:", "__tls_get_addr"] {
+            assert!(!body.contains(access), "{access} in driver: {body}");
+        }
+    }
+
     use super::*;
     use std::sync::atomic::Ordering;
 

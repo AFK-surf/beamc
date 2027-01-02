@@ -20,7 +20,11 @@ if [ "${1:-}" != "--no-build" ]; then
     cargo build --release -q -p beamc-driver -p beamc-core &&
     rustc --edition=2021 -O crates/beamc-bench/src/bin/sm-dump.rs \
       --extern beamc_core="$target/release/libbeamc_core.rlib" -o "$target/release/sm-dump") & b1=$!
-  (cd "$root" && CARGO_TARGET_DIR="$rt_target" cargo build --profile runtime -q -p beamrt-static -p beamrt --lib --example map_wf) & b2=$!
+  # Examples enable beamrt's dev-dependencies. A combined build would
+  # unify test-process into the production archive being probed.
+  (cd "$root" && export CARGO_TARGET_DIR="$rt_target" &&
+    cargo build --profile runtime -q -p beamrt-static &&
+    cargo build --profile runtime -q -p beamrt --example map_wf) & b2=$!
   # Only layout.py reads this image. Keep the runtime profile's cfg and panic
   # strategy but skip optimization for DWARF. All executions use the runtime above.
   (cd "$root" && CARGO_PROFILE_RUNTIME_DEBUG=2 CARGO_PROFILE_RUNTIME_OPT_LEVEL=0 CARGO_PROFILE_RUNTIME_LTO=off CARGO_PROFILE_RUNTIME_CODEGEN_UNITS=16 \
@@ -28,6 +32,13 @@ if [ "${1:-}" != "--no-build" ]; then
   rc=0
   for p in $b1 $b2 $b3; do wait "$p" || rc=$?; done
   [ "$rc" -eq 0 ] || exit "$rc"
+fi
+symbols=$(nm -C --defined-only "$rt_target/runtime/libbeamrt.a" |
+  awk '/beamrt::scheduler::(spawn_rust|rust_entry)/ {print}')
+if [ -n "$symbols" ]; then
+  echo "$symbols" >&2
+  echo "test-only process entry in the production runtime" >&2
+  exit 2
 fi
 [ "${1:-}" = "--build-only" ] && exit 0
 beamc=$target/release/beamc

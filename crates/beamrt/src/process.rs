@@ -199,6 +199,8 @@ pub const ST_RUNNING: u32 = 1;
 pub const ST_WAITING: u32 = 2;
 pub const ST_EXITED: u32 = 3;
 pub const ST_DIRTY_RUNNING: u32 = 4;
+/// Runnable for idle collection only. Keep an outstanding receive intact.
+pub(crate) const ST_IDLE_GC: u32 = 5;
 
 /// OTP's heap size progression (words), Fibonacci-like then +20%.
 const SIZES: [usize; 23] = [
@@ -513,8 +515,12 @@ pub enum Entry {
     /// a context and return a term. Wasm x-entries also take a linear-memory SP and
     /// return an execution status to the driver.
     Compiled(usize),
-    /// Rust-native process body (runtime services, tests, ports glue).
-    Rust(Option<RustBody>),
+    /// Stackful closures are exclusively a test harness.
+    #[cfg(any(test, feature = "test-process"))]
+    Rust(Option<Box<RustBody>>),
+    #[cfg(not(target_arch = "wasm32"))]
+    #[doc(hidden)]
+    Port(Option<Box<crate::dist::control::Receiver>>),
     #[doc(hidden)]
     UserIo(Option<Box<crate::stdio::UserIo>>),
     /// The process that runs those of a scope.
@@ -525,7 +531,17 @@ pub enum Entry {
     Boot(Option<Box<crate::exports::Boot>>),
 }
 
+#[cfg(any(test, feature = "test-process"))]
+impl Entry {
+    // Keep the fat closure pointer out of the enum. The probe reads Process
+    // using the layout of a separately built runtime without test features.
+    pub(crate) fn rust(body: RustBody) -> Self {
+        Self::Rust(Some(Box::new(body)))
+    }
+}
+
 /// A Rust-native process body.
+#[cfg(any(test, feature = "test-process"))]
 pub type RustBody = Box<dyn FnOnce(&mut Proc) + Send + 'static>;
 
 /// Whether two link peers are the same: local pids and ports compare as words; a process of
@@ -747,11 +763,16 @@ impl Process {
     }
 }
 
+type DirtyWork = Box<dyn FnOnce(&mut Process) -> Result<u64, crate::bif::Exc> + Send>;
+
 /// A pending dirty-scheduler call.
-pub struct DirtyCall {
-    pub io: bool,
-    pub f: Box<dyn FnOnce(&mut Process) -> u64 + Send>,
-    pub result: u64,
+pub enum DirtyCall {
+    // The compiled NIF continuation resumes on the dirty thread.
+    Nif { io: bool },
+    // A Rust step returns before its job runs on the dirty thread's OS stack.
+    Job { io: bool, work: DirtyWork },
+    // Protect the result against GC until the next normal step takes it.
+    Done(Result<u64, crate::bif::Exc>),
 }
 
 pub(crate) struct CallHistory {
@@ -819,6 +840,8 @@ pub struct Process {
     // Pack flags together so the mark pointer fits before the next
     // cache line. Shared follows Process at a 64-byte boundary.
     pub(crate) literal_borrower: bool,
+    #[cfg(test)]
+    pub(crate) in_bif: bool,
     pub(crate) literal_sweep_requested: bool,
     /// The monitors this process set on pids already gone: their `'DOWN'` signals reach it once
     /// it is scheduled out, yields or monitors another local process (`scheduler::send_late_downs`).
@@ -871,6 +894,33 @@ pub struct Process {
     #[cfg(not(target_os = "wasi"))]
     pub(crate) inet_cache: [(u64, Option<Arc<crate::net::prim_inet::Driver>>); 2],
 }
+
+// tools/machev-probe/layout.py reads these fields from a second image.
+// Keep the two Linux x86-64 builds (with and without test-process) in sync.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const _: () = {
+    assert!(core::mem::size_of::<Entry>() == 16);
+    assert!(core::mem::size_of::<Process>() == 1656);
+    assert!(offset_of!(Process, ctx) == 0);
+    assert!(offset_of!(Process, yield_reason) == 248);
+    assert!(offset_of!(Process, stack_lo) == 264);
+    assert!(offset_of!(Process, stack_hi) == 272);
+    assert!(offset_of!(Process, id) == 424);
+    assert!(offset_of!(Process, scope) == 432);
+    assert!(offset_of!(Process, heap) == 440);
+    assert!(offset_of!(Process, mbox) == 760);
+    assert!(offset_of!(Process, links) == 1008);
+    assert!(offset_of!(Process, monitors) == 1104);
+    assert!(offset_of!(Process, trap_exit) == 1136);
+    assert!(offset_of!(Process, pending_exit) == 1200);
+    assert!(offset_of!(Process, name) == 1224);
+    assert!(offset_of!(Process, dict) == 1240);
+    assert!(offset_of!(Process, roots) == 1264);
+    assert!(offset_of!(Process, reductions) == 1456);
+    assert!(offset_of!(Process, context_switches) == 1560);
+    assert!(offset_of!(Process, literal_borrower) == 1139);
+    assert!(offset_of!(Process, return_marks) == 1616);
+};
 
 unsafe impl Send for Process {}
 
@@ -1084,6 +1134,8 @@ impl Process {
             reductions: 0,
             call_history: None,
             dirty: None,
+            #[cfg(test)]
+            in_bif: false,
             ports: Vec::new(),
             spawned_by: Eterm::NIL,
             initial_call: (Eterm::UNDEFINED, Eterm::UNDEFINED, 0),
@@ -1173,7 +1225,13 @@ impl Process {
         unsafe { &(*(self as *const Process as *const ProcCell)).sh }
     }
     pub fn is_rust_native(&self) -> bool {
-        matches!(self.entry, Entry::Rust(_) | Entry::UserIo(_) | Entry::Scope(_))
+        match self.entry {
+            #[cfg(any(test, feature = "test-process"))]
+            Entry::Rust(_) => true,
+            #[cfg(not(target_arch = "wasm32"))]
+            Entry::Port(_) => true,
+            _ => matches!(self.entry, Entry::UserIo(_) | Entry::Scope(_)),
+        }
     }
     /// Whether an exit signal is left to the process's own code to act on: that of a native
     /// Rust body, whose frames are to be left first, and that of a scope's runner, which ends the
@@ -1388,76 +1446,100 @@ impl TermAlloc for Process {
 /// Handle given to Rust-native process bodies. Terms obtained from it live on the process
 /// heap/fragments and stay valid until the next GC point (`gc`, `gc_if_needed`); keep terms
 /// that must survive a GC in `x` registers or [`Proc::push_root`].
+///
+/// A test body can resume on another OS thread. Do not access thread locals
+/// in a suspending frame, or carry thread-bound guards across Proc calls.
+/// Put such work in a separate step, as the runtime adapters do.
+#[cfg(any(test, feature = "test-process"))]
 pub struct Proc {
     p: *mut Process,
 }
 
 /// Panic payload used to unwind a Rust-native process that was killed.
+#[cfg(any(test, feature = "test-process"))]
 pub struct KillToken;
 
+#[cfg(any(test, feature = "test-process"))]
 impl Proc {
     /// # Safety
     /// `p` must be the currently running process.
+    #[inline(never)]
     pub unsafe fn from_raw(p: *mut Process) -> Proc {
         Proc { p }
     }
-    #[inline]
     #[allow(clippy::mut_from_ref)]
+    #[inline(never)]
     pub fn process(&self) -> &mut Process {
         unsafe { &mut *self.p }
     }
+    #[inline(never)]
     pub fn pid(&self) -> Eterm {
         self.process().pid()
     }
+    #[inline(never)]
     pub fn id(&self) -> u64 {
         self.process().id
     }
 
     // ---- term building ----
+    #[inline(never)]
     pub fn tuple(&mut self, elems: &[Eterm]) -> Eterm {
         crate::heap::make_tuple(self.process(), elems)
     }
+    #[inline(never)]
     pub fn list(&mut self, elems: &[Eterm]) -> Eterm {
         crate::heap::make_list(self.process(), elems)
     }
+    #[inline(never)]
     pub fn cons(&mut self, h: Eterm, t: Eterm) -> Eterm {
         crate::heap::make_cons(self.process(), h, t)
     }
+    #[inline(never)]
     pub fn binary(&mut self, b: &[u8]) -> Eterm {
         crate::heap::make_binary(self.process(), b)
     }
+    #[inline(never)]
     pub fn int(&mut self, v: i64) -> Eterm {
         crate::heap::make_int(self.process(), v)
     }
+    #[inline(never)]
     pub fn float(&mut self, f: f64) -> Eterm {
         crate::heap::make_float(self.process(), f)
     }
+    #[inline(never)]
     pub fn atom(&self, name: &str) -> Eterm {
         crate::atom::atom(name)
     }
+    #[inline(never)]
     pub fn make_ref(&mut self) -> Eterm {
         let id = crate::scheduler::new_ref_id();
         crate::heap::make_ref(self.process(), id, 0)
     }
 
     // ---- roots & GC ----
+    #[inline(never)]
     pub fn x(&self, i: usize) -> Eterm {
         self.process().x(i)
     }
+    #[inline(never)]
     pub fn set_x(&mut self, i: usize, t: Eterm) {
         self.process().set_x(i, t)
     }
+    #[inline(never)]
     pub fn push_root(&mut self, t: Eterm) -> usize {
         self.process().roots.push(t);
         self.process().roots.len() - 1
     }
+    #[inline(never)]
     pub fn root(&self, i: usize) -> Eterm {
         self.process().roots[i]
     }
+    #[inline(never)]
     pub fn pop_root(&mut self) -> Option<Eterm> {
         self.process().roots.pop()
     }
     /// Full-precision GC (roots: x registers, root stack, dictionary).
+    #[inline(never)]
     pub fn gc(&mut self, major: bool) {
         let p = self.process();
         p.ctx.set_saved_pc(0);
@@ -1466,6 +1548,7 @@ impl Proc {
         self.check_kill();
     }
     /// GC only when the heap asked for one.
+    #[inline(never)]
     pub fn gc_if_needed(&mut self) {
         if self.process().gc_wanted() {
             self.gc(false);
@@ -1475,23 +1558,25 @@ impl Proc {
     // ---- scheduling ----
     /// Voluntarily ends the time slice.
     #[cfg(not(target_arch = "wasm32"))]
+    #[inline(never)]
     pub fn yield_now(&mut self) {
         let p = self.process();
         p.yield_reason = Y_YIELD;
-        unsafe { crate::asm_ctx::beamrt_ctx_switch_out(p.ctx_ptr()) };
+        unsafe { crate::asm_ctx::suspend(p.ctx_ptr()) };
         self.check_kill();
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[inline(never)]
     pub(crate) fn wait_bif(&mut self) {
         let process = self.process();
         process.yield_reason = Y_WAIT;
-        unsafe { crate::asm_ctx::beamrt_ctx_switch_out(process.ctx_ptr()) };
+        unsafe { crate::asm_ctx::suspend(process.ctx_ptr()) };
         self.check_kill();
     }
 
     /// Consumes reductions like compiled code does at every call/loop edge.
-    #[inline]
     #[cfg(not(target_arch = "wasm32"))]
+    #[inline(never)]
     pub fn bump_reds(&mut self, n: i64) {
         let p = self.process();
         p.ctx.reds_left -= n;
@@ -1500,6 +1585,7 @@ impl Proc {
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
+    #[inline(never)]
     pub(crate) fn check_kill(&mut self) {
         let p = self.process();
         if p.pending_exit.is_some() {
@@ -1508,16 +1594,19 @@ impl Proc {
     }
 
     // ---- messaging ----
+    #[inline(never)]
     pub fn send(&mut self, dest: Eterm, msg: Eterm) {
         let _ = crate::scheduler::send(Some(self.process()), dest, msg, false);
     }
     /// `erlang:send(Alias, Msg, [priority])`.
+    #[inline(never)]
     pub fn send_priority(&mut self, alias: Eterm, msg: Eterm) {
         let _ = crate::scheduler::send(Some(self.process()), alias, msg, true);
     }
     /// Selective receive: returns the first message for which `matches` is true, or `None`
     /// on timeout. The message is attached to the process heap.
     #[cfg(not(target_arch = "wasm32"))]
+    #[inline(never)]
     pub fn receive(
         &mut self,
         mut matches: impl FnMut(Eterm) -> bool,
@@ -1526,9 +1615,10 @@ impl Proc {
         let deadline = timeout
             .map(|d| d.as_millis().min(i64::MAX as u128) as i64)
             .unwrap_or(-1);
-        loop {
-            let p = self.process();
-            crate::scheduler::fetch_signals(p);
+        use crate::asm_ctx::{drive, Step};
+        let ctx = self.process().ctx_ptr();
+        let step = |_| loop {
+            crate::scheduler::fetch_signals(self.process());
             self.check_kill();
             let p = self.process();
             while let Some(m) = p.mbox.peek() {
@@ -1539,48 +1629,48 @@ impl Proc {
                     continue;
                 }
                 if matches(m) {
-                    return Some(crate::scheduler::recv_remove(p));
+                    return Step::Done(Some(crate::scheduler::recv_remove(p)));
                 }
                 p.mbox.advance();
             }
             match crate::scheduler::recv_wait_body(p, deadline) {
-                0 => return None,
+                0 => return Step::Done(None),
                 1 => continue,
-                _ => {
-                    unsafe { crate::asm_ctx::beamrt_ctx_switch_out(p.ctx_ptr()) };
-                    self.check_kill();
-                }
+                _ => return Step::Suspend,
             }
-        }
+        };
+        unsafe { drive(ctx, None, step) }
     }
     #[cfg(not(target_arch = "wasm32"))]
+    #[inline(never)]
     pub fn receive_any(&mut self, timeout: Option<std::time::Duration>) -> Option<Eterm> {
         self.receive(|_| true, timeout)
     }
 
-    /// The next message, or `None` once the process has a pending exit (it was killed or
-    /// linked to a process that died): the body then returns, dropping what it holds, and the
-    /// process exits with that reason. For Rust bodies that run in programs, which must not
-    /// rely on `die_now` unwinding them.
+    /// Like the port receiver, return on an exit instead of unwinding the body.
     #[cfg(not(target_arch = "wasm32"))]
+    #[inline(never)]
     pub fn receive_any_or_exit(&mut self) -> Option<Eterm> {
-        loop {
+        use crate::asm_ctx::{drive, Step};
+        let ctx = self.process().ctx_ptr();
+        let step = |_| {
             let p = self.process();
             crate::scheduler::fetch_signals(p);
             if p.pending_exit.is_some() {
-                return None;
+                Step::Done(None)
+            } else if p.mbox.peek().is_some() {
+                Step::Done(Some(crate::scheduler::recv_remove(p)))
+            } else {
+                p.yield_reason = Y_WAIT;
+                Step::Suspend
             }
-            if p.mbox.peek().is_some() {
-                return Some(crate::scheduler::recv_remove(p));
-            }
-            // As `recv_wait_body` with no timeout, without its exit on a pending signal.
-            p.yield_reason = crate::process::Y_WAIT;
-            unsafe { crate::asm_ctx::beamrt_ctx_switch_out(p.ctx_ptr()) };
-        }
+        };
+        unsafe { drive(ctx, None, step) }
     }
 
     // ---- process management ----
     #[cfg(not(target_arch = "wasm32"))]
+    #[inline(never)]
     pub fn spawn(&mut self, f: impl FnOnce(&mut Proc) + Send + 'static) -> Eterm {
         crate::scheduler::spawn_rust(
             f,
@@ -1589,6 +1679,7 @@ impl Proc {
         )
     }
     #[cfg(not(target_arch = "wasm32"))]
+    #[inline(never)]
     pub fn spawn_opt(
         &mut self,
         f: impl FnOnce(&mut Proc) + Send + 'static,
@@ -1596,50 +1687,73 @@ impl Proc {
     ) -> Eterm {
         crate::scheduler::spawn_rust(f, opts, Some(self.process()))
     }
+    #[inline(never)]
     pub fn link(&mut self, pid: Eterm) {
         crate::scheduler::link(self.process(), pid);
     }
+    #[inline(never)]
     pub fn unlink(&mut self, pid: Eterm) {
         crate::scheduler::unlink(self.process(), pid);
     }
+    #[inline(never)]
     pub fn monitor(&mut self, pid: Eterm) -> Eterm {
         crate::scheduler::monitor(self.process(), pid)
     }
+    #[inline(never)]
     pub fn trap_exit(&mut self, on: bool) -> bool {
         std::mem::replace(&mut self.process().trap_exit, on)
     }
+    #[inline(never)]
     pub fn set_priority(&mut self, prio: Priority) {
         self.process().set_priority(prio);
     }
     /// `alias([priority])` / `alias()`.
+    #[inline(never)]
     pub fn alias(&mut self, priority: bool) -> Eterm {
         crate::scheduler::alias(self.process(), priority, false)
     }
     /// Exits the calling process with `reason` (unwinds the Rust body).
     #[cfg(not(target_arch = "wasm32"))]
+    #[inline(never)]
     pub fn exit(&mut self, reason: Eterm) -> ! {
         let p = self.process();
         p.pending_exit = PendingExit::Some(OwnedTerm::copy_of(reason));
         crate::scheduler::die_now(p)
     }
     /// `exit(Pid, Reason)`.
+    #[inline(never)]
     pub fn exit_signal(&mut self, pid: Eterm, reason: Eterm) {
         crate::scheduler::send_exit(self.pid(), pid, reason, false);
     }
+    #[inline(never)]
     pub fn register(&mut self, name: Eterm) -> bool {
         crate::scheduler::register_name(name, self.pid())
     }
     /// Runs `f` on a dirty scheduler thread (`io` selects the Dirty I/O pool); the process
     /// migrates there and back, normal schedulers keep running other processes meanwhile.
+    #[inline(never)]
     pub fn run_dirty(
         &mut self,
         io: bool,
         f: impl FnOnce(&mut Process) -> u64 + Send + 'static,
     ) -> u64 {
-        crate::scheduler::run_dirty(self.process(), io, Box::new(f))
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = io;
+            f(self.process())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let p = self.process();
+            p.dirty = Some(DirtyCall::Job { io, work: Box::new(move |p| Ok(f(p))) });
+            unsafe { crate::asm_ctx::suspend(p.ctx_ptr()) };
+            let Some(DirtyCall::Done(result)) = self.process().dirty.take() else { unreachable!() };
+            result.unwrap()
+        }
     }
     /// Calls a registered BIF by `{Module, Function, Arity}`.
     #[cfg(not(target_arch = "wasm32"))]
+    #[inline(never)]
     pub fn call_bif(&mut self, m: &str, f: &str, args: &[Eterm]) -> Result<Eterm, crate::bif::Exc> {
         crate::bif::call_by_name(self, m, f, args)
     }

@@ -310,12 +310,21 @@ fn retire(terms: &Terms, slabs: Vec<Arc<PersistentSlab>>) -> bool {
     true
 }
 
-/// Frees what no process of `scope`, the current one, can hold a borrowed term of any more.
+/// Only the winner needs to open a scheduler turn. The common path is one load.
+pub(crate) fn take_reap_request(scope: ScopeRef) -> bool {
+    let requested = &scope.terms.reap_requested;
+    requested.load(Ordering::Acquire) && requested.swap(false, Ordering::AcqRel)
+}
+
 pub(crate) fn reap(scope: ScopeRef) {
-    let terms = &scope.terms;
-    if !terms.reap_requested.load(Ordering::Acquire) || !terms.reap_requested.swap(false, Ordering::AcqRel) {
-        return;
+    if take_reap_request(scope) {
+        reap_claimed(scope);
     }
+}
+
+/// Frees what no process of `scope`, the current one, can hold a borrowed term of any more.
+pub(crate) fn reap_claimed(scope: ScopeRef) {
+    let terms = &scope.terms;
     let Some(generation) = crate::scheduler::oldest_literal_generation(scope, terms.generation()) else {
         terms.request_reap();
         return;
@@ -680,8 +689,7 @@ mod tests {
         // Resume through a test entry that can observe the saved call and dictionary.
         p.entry = Entry::Compiled(resume_hibernation as *const () as usize);
         p.yield_reason = Y_HIBERNATE;
-        unsafe { crate::asm_ctx::beamrt_ctx_switch_out(ctx) };
-        unreachable!("hibernate discarded the old stack");
+        unsafe { crate::asm_ctx::discard(ctx) }
     }
 
     extern "C" fn resume_hibernation(ctx: *mut ProcessCtx) -> u64 {
@@ -847,8 +855,7 @@ mod tests {
         let _ = crate::exports::hibernate(p, &[name, name, args]);
         p.entry = Entry::Compiled(resume_get_all_hibernation as *const () as usize);
         p.yield_reason = Y_HIBERNATE;
-        unsafe { crate::asm_ctx::beamrt_ctx_switch_out(ctx) };
-        unreachable!("hibernate discarded the old stack");
+        unsafe { crate::asm_ctx::discard(ctx) }
     }
 
     extern "C" fn resume_get_all_hibernation(ctx: *mut ProcessCtx) -> u64 {

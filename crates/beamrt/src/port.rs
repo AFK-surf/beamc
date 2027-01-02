@@ -2889,6 +2889,15 @@ pub(crate) fn world(change: bool) -> String {
     format!("{next:?} {open:?}")
 }
 
+/// Called on a replacement scheduler whose host had SIGUSR2 unblocked.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn check_child_mask_after_handoff() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut shell = Command::new("/bin/sh");
+    shell.args(["-c", "kill -USR2 $$; exit 42"]);
+    assert_eq!(spawn_child(shell).unwrap().wait().unwrap().signal(), Some(libc::SIGUSR2));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

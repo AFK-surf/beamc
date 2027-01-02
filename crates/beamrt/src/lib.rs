@@ -124,9 +124,11 @@ mod wasm;
 mod wasm_stack;
 mod zlib;
 
-pub use process::{Proc, ProcessCtx};
+pub use process::ProcessCtx;
+#[cfg(any(test, feature = "test-process"))]
+pub use process::Proc;
 pub use scheduler::{runtime, SpawnOpts};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-process")))]
 pub use scheduler::{spawn_and_wait, spawn_rust};
 pub use term::Eterm;
 

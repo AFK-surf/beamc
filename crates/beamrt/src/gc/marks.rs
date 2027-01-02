@@ -282,6 +282,81 @@ pub(crate) mod tests {
         );
     }
 
+    // Descend twice by more than M. Each direct yield installs a mark on
+    // resume. Exhaust the pinned budget before the innermost RET so that
+    // its result and the outer mark must both survive the handoff.
+    #[unsafe(naked)]
+    unsafe extern "C" fn chain() {
+        #[cfg(target_arch = "x86_64")]
+        core::arch::naked_asm!(
+            "mov ecx, 4608",
+            "2:", "sub rsp, 8",
+            "cmp ecx, 2304", "je 3f", "test ecx, ecx", "jnz 4f",
+            "3:", "mov [rsp], rcx", "mov rdi, r15", "call {yield_fn}",
+            "mov rcx, [rsp]", "test ecx, ecx", "jnz 4f",
+            "xor r14d, r14d", "xor eax, eax", "jmp 5f",
+            "4:", "dec ecx", "call 2b", "inc rax",
+            "5:", "add rsp, 8", "ret",
+            yield_fn = sym crate::exports::beamrt_yield,
+        );
+        #[cfg(target_arch = "aarch64")]
+        core::arch::naked_asm!(
+            "mov x9, #4608",
+            "2:", "stp x9, x30, [sp, #-16]!",
+            "cmp x9, #2304", "b.eq 3f", "cbnz x9, 4f",
+            "3:", "mov x0, x28", "bl {yield_fn}", "ldr x9, [sp]", "cbnz x9, 4f",
+            "mov x27, #0", "mov x0, #0", "b 5f",
+            "4:", "sub x9, x9, #1", "bl 2b", "add x0, x0, #1",
+            "5:", "ldp x9, x30, [sp], #16", "ret",
+            yield_fn = sym crate::exports::beamrt_yield,
+        );
+    }
+
+    static GATE: std::sync::LazyLock<std::sync::Barrier> =
+        std::sync::LazyLock::new(|| std::sync::Barrier::new(2));
+    static FIRST: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
+
+    pub(crate) fn switched_out(p: &Process) {
+        if !matches!(p.entry, crate::process::Entry::Compiled(pc) if pc == chain as *const () as usize) {
+            return;
+        }
+        let here = std::thread::current().id();
+        if p.yield_reason == Y_EXIT {
+            assert_ne!(FIRST.get(), Some(&here));
+            assert!(p.return_marks.as_ref().unwrap().stack.is_empty());
+        } else if p.resume_fn() != 0 {
+            assert_eq!(p.resume_fn(), crate::asm_ctx::resume_return as *const () as usize);
+            assert_eq!(p.return_marks.as_ref().unwrap().stack.len(), 1);
+            FIRST.set(here).unwrap();
+            GATE.wait();
+            GATE.wait();
+        } else if p.return_marks.is_none() {
+            register_frame(p.ctx.saved_pc());
+            register_frame(unsafe { *((p.ctx.saved_sp() + 8) as *const usize) });
+        }
+    }
+
+    pub(crate) fn handoff() {
+        use crate::scheduler::*;
+        start(Config { schedulers: 1, spin_ns: 0, ..Default::default() });
+        let (cell, _) = make_process(crate::process::Entry::Compiled(chain as *const () as usize),
+            &SpawnOpts::default(), None);
+        let p = unsafe { cell.proc_mut() };
+        let limit = p.stack_hi() - 96 * 1024;
+        assert!(limit >= p.stack_lo());
+        crate::exports::lower_stack_limit(p, limit);
+        let exit = wait_exit_channel(p.pid()).unwrap();
+        enqueue(cell.clone());
+        GATE.wait();
+        assert_eq!(spawn_and_wait(|_| {}, SpawnOpts::default()).term, Eterm::NORMAL);
+        GATE.wait();
+        assert_eq!(exit.recv().unwrap().term, Eterm::NORMAL);
+        // Finalization has released both the stack and the save area.
+        let p = unsafe { cell.proc_mut() };
+        assert_eq!(p.ret_val, 4608);
+        assert!(p.return_marks.is_none());
+    }
+
     fn register_frame(pc: usize) {
         register_code_module(CodeModule {
             name: Eterm::NIL,

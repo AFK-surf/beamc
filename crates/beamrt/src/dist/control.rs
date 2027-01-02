@@ -515,12 +515,14 @@ pub(crate) fn create_channel(p: &mut Process, a: &[Eterm]) -> BifResult {
         (kernel, (entry.id, entry.generation))
     };
     let receiver = if let Some(driver) = driver {
-        let output = Arc::clone(&driver);
-        let receiver = scheduler::spawn_rust(
-            move |proc| run_port(proc, output, node, key),
-            scheduler::SpawnOpts::default(),
+        let service = Receiver { driver: Arc::clone(&driver), node, key };
+        let (cell, _) = scheduler::make_process(
+            crate::process::Entry::Port(Some(Box::new(service))),
+            &scheduler::SpawnOpts::default(),
             Some(p),
         );
+        let receiver = cell.pid();
+        scheduler::enqueue(cell);
         if !driver.attach_distribution(receiver) {
             let broken = table()
                 .peers
@@ -587,12 +589,35 @@ pub(crate) fn create_channel(p: &mut Process, a: &[Eterm]) -> BifResult {
 /// frame the node cannot act on first kills the controller, as OTP's
 /// `erts_kill_dist_connection` on bad distribution data (`dist.c`), so the port's links see
 /// `killed` there; on the other ends the port's own `noconnection` stays.
-fn run_port(proc: &mut crate::Proc, driver: Arc<Driver>, node: Eterm, key: (u64, u32)) {
-    let bad_frame = read_connection(proc, &driver, node, key);
-    drop(driver);
-    if bad_frame {
-        kill_connection(proc.pid(), node, key);
-    }
+pub struct Receiver {
+    driver: Arc<Driver>,
+    node: Eterm,
+    key: (u64, u32),
+}
+
+pub(crate) extern "C" fn port_entry(ctx: *mut crate::ProcessCtx) -> u64 {
+    use crate::asm_ctx::{drive, Step};
+    let step = |_| {
+        let p = unsafe { crate::process::from_ctx(ctx) };
+        let crate::process::Entry::Port(state) = &mut p.entry else { unreachable!() };
+        let receiver = state.take().expect("port receiver");
+        let Receiver { driver, node, key } = &*receiver;
+        match read_connection(p, driver, *node, *key) {
+            None => {
+                p.entry = crate::process::Entry::Port(Some(receiver));
+                Step::Suspend
+            }
+            Some(bad_frame) => {
+                let (node, key) = (*node, *key);
+                drop(receiver);
+                if bad_frame {
+                    kill_connection(p.pid(), node, key);
+                }
+                Step::Done(Eterm::NORMAL.0)
+            }
+        }
+    };
+    unsafe { drive(ctx, None, step) }
 }
 
 /// Takes down connection `key` to `node` (if it is still the current one) by killing its
@@ -612,23 +637,30 @@ fn kill_connection(from: Eterm, node: Eterm, key: (u64, u32)) {
     }
 }
 
-/// Reads and writes connection `key` until it ends: `true` when it ended on a frame the node
+/// Reads and writes connection `key` until it waits (None) or ends: `true` when it ended on a frame the node
 /// cannot act on.
 fn read_connection(
-    proc: &mut crate::Proc,
+    proc: &mut Process,
     driver: &Arc<Driver>,
     node: Eterm,
     key: (u64, u32),
-) -> bool {
-    // Returning (not `die_now`) when the receiver is killed: the frame buffers are dropped
-    // here, and the process exits with its pending reason.
-    while let Some(message) = proc.receive_any_or_exit() {
+) -> Option<bool> {
+    loop {
+        scheduler::fetch_signals(proc);
+        if proc.pending_exit.is_some() {
+            return Some(false);
+        }
+        if proc.mbox.peek().is_none() {
+            proc.yield_reason = crate::process::Y_WAIT;
+            return None;
+        }
+        let message = scheduler::recv_remove(proc);
         if message == atom("dist_input") {
             let mut drained = 0;
             for _ in 0..32 {
                 let Some(bytes) = driver.receive_distribution() else {
                     if !driver.distribution_attached() {
-                        return false;
+                        return Some(false);
                     }
                     break;
                 };
@@ -641,7 +673,7 @@ fn read_connection(
                     entry.received = entry.received.saturating_add(1);
                 }
                 if receive_frame(node, &bytes).is_err() {
-                    return true;
+                    return Some(true);
                 }
             }
             if drained == 32 {
@@ -656,7 +688,7 @@ fn read_connection(
                     break;
                 };
                 if !driver.send_distribution(bytes) {
-                    return false;
+                    return Some(false);
                 }
             }
             if table()
@@ -668,7 +700,6 @@ fn read_connection(
             }
         }
     }
-    false
 }
 
 fn take_outbound(node: Eterm, key: (u64, u32)) -> Option<Vec<u8>> {

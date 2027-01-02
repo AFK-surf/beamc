@@ -4,14 +4,16 @@
 //!
 //! Beyond what holds there, an answer is a term that is whole ([`broken`]): what it refers to is there.
 
-use super::hostile::{alone, atom, call, builtin, tried, widened, Calls, Room, Tried};
+use super::hostile::{alone, atom, builtin, tried, widened, Calls, Room, Tried};
 use super::promises::Promise;
 use super::runner::tests::owner;
-use crate::bif::{self, EXC_WAIT};
+use crate::bif;
 use crate::heap;
 use crate::process::Proc;
 use crate::term::{boxed_view, BoxedView, Eterm};
 use std::collections::HashSet;
+use std::future::{poll_fn, Future};
+use std::task::{Context, Poll, Waker};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -24,8 +26,11 @@ fn setting(name: &str, otherwise: usize) -> usize {
 struct Dice(u64);
 
 impl Dice {
+    fn seed(kind: usize, n: usize) -> u64 {
+        (n as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (kind as u64) << 56
+    }
     fn new(kind: usize, n: usize) -> Self {
-        let mut dice = Self((n as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (kind as u64) << 56);
+        let mut dice = Self(Self::seed(kind, n));
         dice.next();
         dice
     }
@@ -240,14 +245,26 @@ enum Act {
     Did(Option<Eterm>, Option<String>),
 }
 
-/// Its name, whether the program itself makes the calls, as no scope may, and a call.
-type Kind = (&'static str, bool, fn(&mut Proc, &mut Dice) -> Act);
-
 fn act(name: &str, args: &[Eterm]) -> Act {
     Act::Call(format!("{name}/{}", args.len()), args.to_vec())
 }
 
-const KINDS: &[Kind] = &[
+// A generator can itself call a trapping builtin. Its continuation
+// belongs to the same pinned state as the rest of the case.
+macro_rules! kinds {
+    ($(($name:literal, $root:literal, $generate:ident)),+ $(,)?) => {
+        const KINDS: &[(&str, bool)] = &[$(($name, $root)),+];
+
+        async fn generate(name: &str, h: &mut Proc, d: &mut Dice) -> Act {
+            match name {
+                $($name => $generate(h, d).await,)+
+                _ => unreachable!(),
+            }
+        }
+    };
+}
+
+kinds! {
     ("patterns", false, patterns),
     ("match specifications", false, specifications),
     ("continuations", false, continuations),
@@ -265,7 +282,7 @@ const KINDS: &[Kind] = &[
     ("digests", false, digests),
     ("specifications of events", true, events),
     ("external terms of the program", true, external),
-];
+}
 
 fn pattern_text(d: &mut Dice, depth: usize, out: &mut String) {
     for _ in 0..1 + d.below(4) {
@@ -306,7 +323,7 @@ fn pair(h: &mut Proc, key: &str, value: Eterm) -> Eterm {
     h.tuple(&[atom(key), value])
 }
 
-fn patterns(h: &mut Proc, d: &mut Dice) -> Act {
+async fn patterns(h: &mut Proc, d: &mut Dice) -> Act {
     let mut source = String::new();
     pattern_text(d, 3, &mut source);
     let mut source = source.into_bytes();
@@ -344,7 +361,7 @@ fn patterns(h: &mut Proc, d: &mut Dice) -> Act {
             options.push(atom("export"));
         }
         let options = h.list(&options);
-        let compiled = call(h, builtin("re:compile/2"), &[own, options]);
+        let compiled = call(h, builtin("re:compile/2"), &[own, options]).await;
         let Ok(compiled) = compiled else { return Act::Did(None, None) };
         let compiled = compiled.tuple_elems()[1];
         if compiled.is_tuple() && compiled.arity() == 5 {
@@ -490,17 +507,17 @@ fn object(h: &mut Proc, d: &mut Dice) -> Eterm {
     h.tuple(&own[..1 + d.below(3)])
 }
 
-fn table(h: &mut Proc, d: &mut Dice) -> Eterm {
+async fn table(h: &mut Proc, d: &mut Dice) -> Eterm {
     let table = h.root(d.of(&TABLES));
     for _ in 0..d.below(4) {
         let own = object(h, d);
-        let _ = call(h, builtin("ets:insert/2"), &[table, own]);
+        let _ = call(h, builtin("ets:insert/2"), &[table, own]).await;
     }
     table
 }
 
-fn specifications(h: &mut Proc, d: &mut Dice) -> Act {
-    let table = table(h, d);
+async fn specifications(h: &mut Proc, d: &mut Dice) -> Act {
+    let table = table(h, d).await;
     let spec = specification(h, d);
     match d.below(12) {
         0 => act("ets:select", &[table, spec]),
@@ -531,7 +548,7 @@ fn specifications(h: &mut Proc, d: &mut Dice) -> Act {
             act(name, &[table, head, Eterm::small(d.below(4) as i64)])
         }
         9 | 10 => {
-            let Ok(compiled) = call(h, builtin("ets:match_spec_compile/1"), &[spec]) else { return Act::Did(None, None) };
+            let Ok(compiled) = call(h, builtin("ets:match_spec_compile/1"), &[spec]).await else { return Act::Did(None, None) };
             let objects: Vec<_> = (0..d.below(5)).map(|_| object(h, d)).collect();
             let (objects, tail) = (h.list(&objects), if d.once(10) { term(h, d, 1) } else { Eterm::NIL });
             act("ets:match_spec_run_r", &[objects, compiled, tail])
@@ -540,7 +557,7 @@ fn specifications(h: &mut Proc, d: &mut Dice) -> Act {
     }
 }
 
-fn events(h: &mut Proc, d: &mut Dice) -> Act {
+async fn events(h: &mut Proc, d: &mut Dice) -> Act {
     let (own, spec) = (object(h, d), specification(h, d));
     if d.once(2) {
         return act("erlang:match_spec_test", &[own, spec, atom("table")]);
@@ -571,8 +588,8 @@ fn changed(h: &mut Proc, d: &mut Dice, t: Eterm) -> Eterm {
     term(h, d, 1)
 }
 
-fn continuations(h: &mut Proc, d: &mut Dice) -> Act {
-    let table = table(h, d);
+async fn continuations(h: &mut Proc, d: &mut Dice) -> Act {
+    let table = table(h, d).await;
     let name = d.of(&["select", "select_reverse", "match", "match_object"]);
     let [head, guards, body] = clause(h, d);
     let what = if name.starts_with("select") {
@@ -583,7 +600,7 @@ fn continuations(h: &mut Proc, d: &mut Dice) -> Act {
         head
     };
     let limit = Eterm::small(1 + d.below(3) as i64);
-    let Ok(part) = call(h, builtin(&format!("ets:{name}/3")), &[table, what, limit]) else { return Act::Did(None, None) };
+    let Ok(part) = call(h, builtin(&format!("ets:{name}/3")), &[table, what, limit]).await else { return Act::Did(None, None) };
     if !part.is_tuple() {
         return Act::Did(Some(part), None);
     }
@@ -593,13 +610,13 @@ fn continuations(h: &mut Proc, d: &mut Dice) -> Act {
     }
     if d.once(4) {
         // What it says of the table need no longer be so.
-        let _ = call(h, builtin("ets:delete_all_objects/1"), &[table]);
+        let _ = call(h, builtin("ets:delete_all_objects/1"), &[table]).await;
     }
     let name = if d.once(8) { d.of(&["select", "select_reverse", "match", "match_object"]) } else { name };
     act(&format!("ets:{name}"), &[next])
 }
 
-fn external(h: &mut Proc, d: &mut Dice) -> Act {
+async fn external(h: &mut Proc, d: &mut Dice) -> Act {
     let own = term(h, d, 3);
     let mut written = if d.once(6) {
         written_by_hand(d, 3)
@@ -608,13 +625,13 @@ fn external(h: &mut Proc, d: &mut Dice) -> Act {
         let version = pair(h, "minor_version", Eterm::small(d.below(3) as i64));
         let options = [compressed, version, atom("deterministic")];
         let options = h.list(&options[d.below(4).min(3)..]);
-        let Ok(bytes) = call(h, builtin("erlang:term_to_binary/2"), &[own, options]) else { return Act::Did(None, None) };
+        let Ok(bytes) = call(h, builtin("erlang:term_to_binary/2"), &[own, options]).await else { return Act::Did(None, None) };
         crate::binary::to_bytes(bytes)
     };
     if d.once(8) {
         // As it was, it is what it was.
         let bytes = bytes_term(h, d, &written);
-        let same = call(h, builtin("erlang:binary_to_term/1"), &[bytes]).is_ok_and(|read| crate::term::eq_exact(read, own));
+        let same = call(h, builtin("erlang:binary_to_term/1"), &[bytes]).await.is_ok_and(|read| crate::term::eq_exact(read, own));
         if written.len() > 1 && same {
             return Act::Did(None, None);
         }
@@ -688,7 +705,7 @@ fn written_by_hand(d: &mut Dice, depth: usize) -> Vec<u8> {
     out
 }
 
-fn packets(h: &mut Proc, d: &mut Dice) -> Act {
+async fn packets(h: &mut Proc, d: &mut Dice) -> Act {
     let way = d.of(&["raw", "0", "1", "2", "4", "asn1", "cdr", "sunrm", "fcgi", "tpkt", "line", "http", "httph", "http_bin", "httph_bin", "ssl_tls"]);
     let mut bytes = match d.below(4) {
         0 => d.bytes(40, &[]),
@@ -712,7 +729,7 @@ fn packets(h: &mut Proc, d: &mut Dice) -> Act {
     act("erlang:decode_packet", &[way, bytes, options])
 }
 
-fn bytes(h: &mut Proc, d: &mut Dice) -> Act {
+async fn bytes(h: &mut Proc, d: &mut Dice) -> Act {
     let alphabet = d.of(&[&b"ab"[..], b"abc\0\xff", b""]);
     let most = if d.once(10) { 2000 } else { 40 };
     let own = d.bytes(most, alphabet);
@@ -732,17 +749,17 @@ fn bytes(h: &mut Proc, d: &mut Dice) -> Act {
         let own = d.bytes(4, alphabet);
         bytes_term(h, d, &own)
     };
-    let pattern = |h: &mut Proc, d: &mut Dice| {
+    let pattern = async |h: &mut Proc, d: &mut Dice| {
         if d.once(2) {
             return one(h, d);
         }
         let own: Vec<_> = (0..1 + d.below(5)).map(|_| one(h, d)).collect();
         let own = h.list(&own);
-        if d.once(3) { call(h, builtin("binary:compile_pattern/1"), &[own]).unwrap_or(own) } else { own }
+        if d.once(3) { call(h, builtin("binary:compile_pattern/1"), &[own]).await.unwrap_or(own) } else { own }
     };
     match d.below(20) {
         0..=3 => {
-            let pattern = pattern(h, d);
+            let pattern = pattern(h, d).await;
             let span = span(h, d);
             let span = h.tuple(&span);
             let scope = pair(h, "scope", span);
@@ -751,7 +768,7 @@ fn bytes(h: &mut Proc, d: &mut Dice) -> Act {
             act(name, &[subject, pattern, options])
         }
         4 | 5 => {
-            let pattern = pattern(h, d);
+            let pattern = pattern(h, d).await;
             let [from, len] = span(h, d);
             let span = h.tuple(&[from, len]);
             let all = [pair(h, "scope", span), atom("global"), atom("trim"), atom("trim_all")];
@@ -760,7 +777,7 @@ fn bytes(h: &mut Proc, d: &mut Dice) -> Act {
             act("binary:split", &[subject, pattern, options])
         }
         6 | 7 => {
-            let (pattern, by) = (pattern(h, d), one(h, d));
+            let (pattern, by) = (pattern(h, d).await, one(h, d));
             let [from, len] = span(h, d);
             let span = h.tuple(&[from, len]);
             let at = place(h, d);
@@ -819,7 +836,7 @@ fn bytes(h: &mut Proc, d: &mut Dice) -> Act {
         17 => act(d.of(&["binary:first", "binary:last", "binary:referenced_byte_size", "erlang:bitstring_to_list", "erlang:byte_size", "erlang:bit_size", "binary:copy"]), &[subject]),
         18 => {
             let list = h.list(&[subject]);
-            let pattern = pattern(h, d);
+            let pattern = pattern(h, d).await;
             act("binary:match", &[if d.once(4) { list } else { subject }, pattern])
         }
         _ => {
@@ -829,29 +846,33 @@ fn bytes(h: &mut Proc, d: &mut Dice) -> Act {
     }
 }
 
-fn numbers(h: &mut Proc, d: &mut Dice) -> Act {
+async fn numbers(h: &mut Proc, d: &mut Dice) -> Act {
     let (a, b) = (number(h, d), number(h, d));
     if d.once(4) && b != Eterm::small(0) {
         // The quotient times the divisor and the rest is the number.
-        let mut of = |name: &str, x, y| call(h, builtin(name), &[x, y]);
-        let parts = of("erlang:div/2", a, b).and_then(|q| Ok((of("erlang:*/2", q, b)?, of("erlang:rem/2", a, b)?)));
+        let parts: Result<_, bif::Exc> = async {
+            let q = call(h, builtin("erlang:div/2"), &[a, b]).await?;
+            let product = call(h, builtin("erlang:*/2"), &[q, b]).await?;
+            let rest = call(h, builtin("erlang:rem/2"), &[a, b]).await?;
+            Ok((product, rest))
+        }.await;
         let Ok((product, rest)) = parts else { return Act::Did(None, Some(format!("{a} div {b} fails"))) };
-        let whole = of("erlang:+/2", product, rest);
+        let whole = call(h, builtin("erlang:+/2"), &[product, rest]).await;
         let same = whole.is_ok_and(|whole| crate::term::eq_exact(whole, a));
         return Act::Did(whole.ok(), (!same).then(|| format!("{a} div {b}")));
     }
     if d.once(4) {
         let n = Eterm::small(d.below(200) as i64);
-        let there = call(h, builtin("erlang:bsl/2"), &[a, n]);
-        let back = there.and_then(|there| call(h, builtin("erlang:bsr/2"), &[there, n]));
+        let there = call(h, builtin("erlang:bsl/2"), &[a, n]).await;
+        let back = match there { Ok(there) => call(h, builtin("erlang:bsr/2"), &[there, n]).await, Err(e) => Err(e) };
         let same = back.is_ok_and(|back| crate::term::eq_exact(back, a));
         return Act::Did(back.ok(), (!same).then(|| format!("{a} bsl {n}")));
     }
     if d.once(4) {
         let base = Eterm::small(2 + d.below(35) as i64);
         let (write, read) = d.of(&[("erlang:integer_to_binary/2", "erlang:binary_to_integer/2"), ("erlang:integer_to_list/2", "erlang:list_to_integer/2")]);
-        let text = call(h, builtin(write), &[a, base]);
-        let back = text.and_then(|text| call(h, builtin(read), &[text, base]));
+        let text = call(h, builtin(write), &[a, base]).await;
+        let back = match text { Ok(text) => call(h, builtin(read), &[text, base]).await, Err(e) => Err(e) };
         let same = back.is_ok_and(|back| crate::term::eq_exact(back, a));
         return Act::Did(back.ok(), (!same).then(|| format!("{a} in base {base}")));
     }
@@ -862,7 +883,7 @@ fn numbers(h: &mut Proc, d: &mut Dice) -> Act {
     if matches!(name, "abs" | "bnot" | "float" | "trunc" | "round" | "ceil" | "floor") { act(&format!("erlang:{name}"), &[x]) } else { act(&format!("erlang:{name}"), &[x, b]) }
 }
 
-fn text(h: &mut Proc, d: &mut Dice) -> Act {
+async fn text(h: &mut Proc, d: &mut Dice) -> Act {
     let digits = if d.once(20) { 3000 } else { 40 };
     let own = match d.below(4) {
         0 => d.bytes(digits, b"0123456789"),
@@ -938,7 +959,7 @@ fn text(h: &mut Proc, d: &mut Dice) -> Act {
     }
 }
 
-fn iterators(h: &mut Proc, d: &mut Dice) -> Act {
+async fn iterators(h: &mut Proc, d: &mut Dice) -> Act {
     let len = d.of(&[0, 3, 32, 33, 200, 1500]);
     let pairs: Vec<_> = (0..len).map(|i| (Eterm::small(i * 7), Eterm::small(i))).collect();
     let map = crate::map::from_pairs(h.process(), &pairs);
@@ -961,7 +982,7 @@ fn iterators(h: &mut Proc, d: &mut Dice) -> Act {
             // One that is good, and then not.
             let mut next = map;
             for _ in 0..d.below(4) {
-                let Ok(got) = call(h, builtin("erts_internal:mc_iterator/1"), &[next]) else { return Act::Did(None, None) };
+                let Ok(got) = call(h, builtin("erts_internal:mc_iterator/1"), &[next]).await else { return Act::Did(None, None) };
                 let mut end = got;
                 while end.is_tuple() && end.arity() == 3 {
                     end = end.tuple_elems()[2];
@@ -985,7 +1006,7 @@ fn iterators(h: &mut Proc, d: &mut Dice) -> Act {
     }
 }
 
-fn times(h: &mut Proc, d: &mut Dice) -> Act {
+async fn times(h: &mut Proc, d: &mut Dice) -> Act {
     let unit = |h: &mut Proc, d: &mut Dice| match d.below(3) {
         0 => number(h, d),
         _ => atom(d.of(&["native", "nanosecond", "microsecond", "millisecond", "second", "perf_counter", "seconds"])),
@@ -1023,7 +1044,7 @@ fn times(h: &mut Proc, d: &mut Dice) -> Act {
             let after = if d.once(2) { number(h, d) } else { Eterm::small(d.below(3) as i64) };
             let absolute = pair(h, "abs", atom(d.of(&["true", "false"])));
             let options = h.list(&[absolute]);
-            let timer = call(h, builtin(d.of(&["erlang:start_timer/4", "erlang:send_after/4"])), &[after, h.pid(), Eterm::OK, options]);
+            let timer = call(h, builtin(d.of(&["erlang:start_timer/4", "erlang:send_after/4"])), &[after, h.pid(), Eterm::OK, options]).await;
             let Ok(timer) = timer else { return Act::Did(None, None) };
             let asynchronous = pair(h, "async", atom("false"));
             let options = h.list(&[asynchronous]);
@@ -1033,7 +1054,7 @@ fn times(h: &mut Proc, d: &mut Dice) -> Act {
 }
 
 /// What compiled code builds and matches bits with.
-fn bits(h: &mut Proc, d: &mut Dice) -> Act {
+async fn bits(h: &mut Proc, d: &mut Dice) -> Act {
     use crate::binary::*;
     let mut segments = Vec::new();
     for _ in 0..1 + d.below(4) {
@@ -1091,8 +1112,8 @@ fn bits(h: &mut Proc, d: &mut Dice) -> Act {
     Act::Did(Some(h.list(&got)), None)
 }
 
-fn tables(h: &mut Proc, d: &mut Dice) -> Act {
-    let table = table(h, d);
+async fn tables(h: &mut Proc, d: &mut Dice) -> Act {
+    let table = table(h, d).await;
     let own = object(h, d);
     let key = own.tuple_elems()[0];
     let n = number(h, d);
@@ -1147,7 +1168,7 @@ fn tables(h: &mut Proc, d: &mut Dice) -> Act {
     }
 }
 
-fn options(h: &mut Proc, d: &mut Dice) -> Act {
+async fn options(h: &mut Proc, d: &mut Dice) -> Act {
     let on = |h: &mut Proc, d: &mut Dice, names: &[&str]| {
         let own: Vec<_> = (0..d.below(4))
             .map(|_| {
@@ -1228,7 +1249,7 @@ fn options(h: &mut Proc, d: &mut Dice) -> Act {
     }
 }
 
-fn checksums(h: &mut Proc, d: &mut Dice) -> Act {
+async fn checksums(h: &mut Proc, d: &mut Dice) -> Act {
     let own = d.bytes(300, b"");
     let data = iodata(h, d, &own);
     let any = |h: &mut Proc, d: &mut Dice| if d.once(4) { number(h, d) } else { Eterm::small((d.next() >> 32) as i64) };
@@ -1237,8 +1258,8 @@ fn checksums(h: &mut Proc, d: &mut Dice) -> Act {
         0 => act(d.of(&["erlang:crc32", "erlang:adler32"]), &[first, data]),
         1 | 2 => act(d.of(&["erlang:crc32_combine", "erlang:adler32_combine"]), &[first, second, third]),
         3 => {
-            let begun = call(h, builtin("erlang:md5_init/0"), &[]).expect("a state");
-            let state = call(h, builtin("erlang:md5_update/2"), &[begun, data]).unwrap_or(begun);
+            let begun = call(h, builtin("erlang:md5_init/0"), &[]).await.expect("a state");
+            let state = call(h, builtin("erlang:md5_update/2"), &[begun, data]).await.unwrap_or(begun);
             let mut state = crate::binary::to_bytes(state);
             if d.once(2) {
                 d.spoil(&mut state);
@@ -1272,7 +1293,7 @@ fn checksums(h: &mut Proc, d: &mut Dice) -> Act {
 }
 
 /// `crypto` as Wasm has it, whose states and keys are binaries that anybody can write.
-fn digests(h: &mut Proc, d: &mut Dice) -> Act {
+async fn digests(h: &mut Proc, d: &mut Dice) -> Act {
     let [mut own, other] = [(); 2].map(|()| d.bytes(300, b""));
     let way = atom(d.of(&["sha", "sha224", "sha256", "sha384", "sha512", "md5", "blake2b"]));
     let data = iodata(h, d, &own);
@@ -1280,8 +1301,8 @@ fn digests(h: &mut Proc, d: &mut Dice) -> Act {
     match d.below(40) {
         0..=3 => act("crypto:hash", &[way, data]),
         4..=15 => {
-            let begun = call(h, builtin("crypto:hash_init/1"), &[way]).unwrap_or(Eterm::NIL);
-            let state = call(h, builtin("crypto:hash_update/2"), &[begun, data]).unwrap_or(data);
+            let begun = call(h, builtin("crypto:hash_init/1"), &[way]).await.unwrap_or(Eterm::NIL);
+            let state = call(h, builtin("crypto:hash_update/2"), &[begun, data]).await.unwrap_or(data);
             let mut state = crate::binary::borrow_binary(state).map_or(own, |state| state.into_owned());
             if !d.once(3) {
                 d.spoil(&mut state);
@@ -1322,19 +1343,89 @@ fn digests(h: &mut Proc, d: &mut Dice) -> Act {
 // Calls
 // ------------------------------------------------------------------------------------------
 
-/// Makes calls of one kind until all are made or the scope or the process ends.
+// Keep the last case of each concurrent generator even if the child dies
+// without unwinding. One fixed-size slot per kind avoids an unbounded log.
+const PROGRESS: &str = "BEAMRT_FUZZ_PROGRESS";
+static CASES: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+
+pub(super) fn record_cases(command: &mut std::process::Command) -> std::process::Output {
+    let path = std::env::temp_dir().join(format!("beamrt-fuzz-{}", std::process::id()));
+    let file = std::fs::File::create_new(&path).unwrap();
+    let result = command.env(PROGRESS, &path).output();
+    let cases = std::fs::read(&path).unwrap();
+    drop(file);
+    std::fs::remove_file(path).unwrap();
+    let out = result.unwrap();
+    if !out.status.success() {
+        for (kind, slot) in cases.as_chunks::<8>().0.iter().enumerate() {
+            if let Some(n) = u64::from_ne_bytes(*slot).checked_sub(1) {
+                let name = KINDS[kind].0;
+                let seed = Dice::seed(kind, n as usize);
+                eprintln!("last started FUZZ_ONLY={name:?} FUZZ_FROM={n} seed={seed:#018x}");
+            }
+        }
+    }
+    out
+}
+
+// No executor: Pending means the process has set its yield reason.
+// Only the scheduler resumes it. No Rust poll frame survives suspension.
+async fn suspend(h: &mut Proc, reason: u64) {
+    h.process().yield_reason = reason;
+    let mut first = true;
+    poll_fn(|_| if std::mem::take(&mut first) { Poll::Pending } else { Poll::Ready(()) }).await;
+    h.check_kill();
+}
+
+async fn call(h: &mut Proc, entry: &bif::BifEntry, args: &[Eterm]) -> bif::BifResult {
+    attempt(h, |p| bif::call_entry(p, entry, args)).await
+}
+
+async fn attempt(h: &mut Proc, mut f: impl FnMut(&mut crate::process::Process) -> bif::BifResult) -> bif::BifResult {
+    loop {
+        crate::account::unasked::anew();
+        match f(h.process()) {
+            Err(e) if e.is_trap() => suspend(h, crate::process::Y_YIELD).await,
+            Err(e) if e.class == bif::EXC_WAIT => suspend(h, crate::process::Y_WAIT).await,
+            answer => return answer,
+        }
+    }
+}
+
 fn play(h: &mut Proc, calls: &Calls, total: usize) {
+    use crate::asm_ctx::{drive, Step};
+    let ctx = h.process().ctx_ptr();
+    // Even allocation and destruction of the future happen inside a step.
+    let mut start = Some(h);
+    let mut state = None;
+    let step = |_| {
+        let task = state.get_or_insert_with(|| Box::pin(cases(start.take().unwrap(), calls, total)));
+        match task.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(()) => {
+                drop(state.take());
+                Step::Done(())
+            }
+            Poll::Pending => Step::Suspend,
+        }
+    };
+    unsafe { drive(ctx, None, step) }
+}
+
+/// Makes calls of one kind until all are made or the scope or the process ends.
+async fn cases(h: &mut Proc, calls: &Calls, total: usize) {
     let kind = KINDS.iter().position(|kind| kind.0 == calls.name).expect("a kind");
+    use std::os::unix::fs::FileExt;
+    let progress = CASES.get();
     let loud = std::env::var_os("FUZZ_TELL").is_some();
     for way in ["set", "ordered_set", "bag", "duplicate_bag"] {
         let options = h.list(&[atom(way), atom("public")]);
-        let table = call(h, builtin("ets:new/2"), &[atom("a"), options]).expect("a table");
+        let table = call(h, builtin("ets:new/2"), &[atom("a"), options]).await.expect("a table");
         h.push_root(table);
     }
     for signed in ["true", "false"] {
         let signed = pair(h, "signed", atom(signed));
         let options = h.list(&[signed]);
-        let array = call(h, builtin("atomics:new/2"), &[Eterm::small(4), options]).expect("an array");
+        let array = call(h, builtin("atomics:new/2"), &[Eterm::small(4), options]).await.expect("an array");
         h.push_root(array);
     }
     let known = h.process().roots.len();
@@ -1348,6 +1439,9 @@ fn play(h: &mut Proc, calls: &Calls, total: usize) {
         }
         let n = from + n;
         *calls.last.lock().unwrap() = vec![n];
+        if let Some(file) = progress {
+            file.write_all_at(&(n as u64 + 1).to_ne_bytes(), kind as u64 * 8).unwrap();
+        }
         if loud {
             eprintln!("{} {n}", calls.name);
         }
@@ -1368,7 +1462,7 @@ fn play(h: &mut Proc, calls: &Calls, total: usize) {
             }
         };
         let begun = std::time::Instant::now();
-        let act = KINDS[kind].2(h, &mut dice);
+        let act = generate(KINDS[kind].0, h, &mut dice).await;
         slow(begun);
         match act {
             Act::Did(answer, wrong) => {
@@ -1389,20 +1483,15 @@ fn play(h: &mut Proc, calls: &Calls, total: usize) {
                 let before = hash(&args);
                 let mut promise = Promise::of(entry.module, entry.name, entry.arity);
                 let given = promise.as_mut().map(|promise| promise.given(&args));
-                let answer = loop {
+                let answer = attempt(h, |p| {
                     if brief {
-                        h.process().ctx.reds_left = 1 + dice.below(200) as i64;
+                        p.ctx.reds_left = 1 + dice.below(200) as i64;
                     }
                     let begun = std::time::Instant::now();
-                    crate::account::unasked::anew();
-                    let answer = bif::call_entry(h.process(), entry, &args);
+                    let answer = bif::call_entry(p, entry, &args);
                     slow(begun);
-                    match answer {
-                        Err(e) if e.is_trap() => h.yield_now(),
-                        Err(e) if e.class == EXC_WAIT => h.wait_bif(),
-                        answer => break answer,
-                    }
-                };
+                    answer
+                }).await;
                 if h.process().trap.is_some() {
                     tell(format!("{name} leaves a turn behind"));
                 }
@@ -1430,7 +1519,10 @@ fn play(h: &mut Proc, calls: &Calls, total: usize) {
         h.process().roots.truncate(known);
         while h.receive_any(Some(std::time::Duration::ZERO)).is_some() {}
         if dice.once(50) { h.gc(dice.once(5)) } else { h.gc_if_needed() }
-        h.bump_reds(1);
+        h.process().ctx.reds_left -= 1;
+        if h.process().ctx.reds_left <= 0 {
+            suspend(h, crate::process::Y_YIELD).await;
+        }
     }
 }
 
@@ -1469,6 +1561,9 @@ fn nothing_that_is_nearly_right_does_harm() {
         return;
     }
     crate::account::unasked::WATCHES.store(true, Ordering::Relaxed);
+    if let Some(path) = std::env::var_os(PROGRESS) {
+        CASES.set(std::fs::OpenOptions::new().write(true).open(path).unwrap()).unwrap();
+    }
     let total = setting("FUZZ_CALLS", 3000);
     let only = std::env::var("FUZZ_ONLY").ok();
     let next = Arc::new(AtomicUsize::new(0));
@@ -1478,7 +1573,7 @@ fn nothing_that_is_nearly_right_does_harm() {
             let (next, all, only) = (next.clone(), all.clone(), only.clone());
             std::thread::spawn(move || {
                 owner(move |h| {
-                    while let Some(&(name, root, _)) = KINDS.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    while let Some(&(name, root)) = KINDS.get(next.fetch_add(1, Ordering::Relaxed)) {
                         if only.as_ref().is_some_and(|only| !name.contains(only.as_str())) {
                             continue;
                         }

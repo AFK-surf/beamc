@@ -486,7 +486,7 @@ mod tests {
         let told = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
         let tell = told.clone();
         let owner = move |h: &mut Proc| {
-            let entry = Entry::Rust(Some(Box::new(f)));
+            let entry = Entry::rust(Box::new(f));
             open_plain(h.process(), 16 << 20, entry, Eterm::NIL);
             let down = h.receive_any(Some(Duration::from_secs(30))).expect("the scope ends");
             *tell.lock().unwrap() = down.tuple_elems()[4].to_string();

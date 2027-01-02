@@ -783,7 +783,7 @@ pub unsafe extern "C" fn beamrt_yield(ctx: *mut ProcessCtx) {
         "mov qword ptr [rdi + {reason}], {y}",
         "mov rbx, rdi",
         "sub rsp, 8",
-        "call {out}",
+        crate::asm_ctx::call_out!(),
         "add rsp, 8",
         "mov rbp, [rbx + {cs} + 8]",
         "mov r12, [rbx + {cs} + 16]",
@@ -802,7 +802,6 @@ pub unsafe extern "C" fn beamrt_yield(ctx: *mut ProcessCtx) {
         reason = const crate::process::OFF_YIELD_REASON,
         rf = const crate::process::OFF_RESUME_FN,
         y = const Y_YIELD,
-        out = sym crate::asm_ctx::beamrt_ctx_switch_out,
         suspend = sym crate::asm_ctx::beamrt_t2_suspend,
     )
 }
@@ -832,7 +831,7 @@ pub unsafe extern "C" fn beamrt_yield(ctx: *mut ProcessCtx) {
         "stp x29, x30, [sp, #-16]!",
         "mov x29, sp",
         "mov x19, x0",
-        "bl {out}",
+        crate::asm_ctx::call_out!(),
         "add x9, x19, #{cs}",
         "ldp x20, x21, [x9, #8]",
         "ldp x22, x23, [x9, #24]",
@@ -853,7 +852,6 @@ pub unsafe extern "C" fn beamrt_yield(ctx: *mut ProcessCtx) {
         reason = const crate::process::OFF_YIELD_REASON,
         rf = const crate::process::OFF_RESUME_FN,
         y = const Y_YIELD,
-        out = sym crate::asm_ctx::beamrt_ctx_switch_out,
         suspend = sym crate::asm_ctx::beamrt_t2_suspend,
     )
 }
@@ -1036,26 +1034,37 @@ const XENTRY_FRAME: usize = 160;
 #[cfg(not(target_arch = "wasm32"))]
 #[inline(never)]
 pub unsafe fn call_xentry(ctx: *mut ProcessCtx, entry: usize) -> u64 {
+    if let Some(result) = prepare_xentry(ctx) {
+        return result;
+    }
+    unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, entry) }
+}
+
+// End every frame which could access TLS before entering compiled code.
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
+fn prepare_xentry(ctx: *mut ProcessCtx) -> Option<u64> {
     let p = unsafe { from_ctx(ctx) };
+    #[cfg(test)]
+    assert!(!p.in_bif, "a builtin entered compiled code");
     scheduler::fetch_signals(p);
     if p.pending_exit.is_some() {
-        return scheduler::exit_helper(p);
+        return Some(scheduler::exit_helper(p));
     }
-    // An address in a frame below this one: this function's own stack pointer, from which it
-    // calls `beamrt_call_xentry`, is above it.
+    // The adapter calls compiled code from the frame above this one.
     let sp = crate::asm_ctx::current_sp();
     if sp >= p.stack_lo() && sp < p.stack_hi() {
         let floor = sp.saturating_sub(XENTRY_FRAME) & !15;
         if p.ctx.stack_limit() as usize > floor {
             if floor < p.stack_lo().saturating_add(STACK_GUARD) {
                 stack_exhausted(p, Caller::Rust);
-                return NON_VALUE;
+                return Some(NON_VALUE);
             }
             lower_stack_limit(p, floor);
         }
         debug_assert!(p.ctx.stack_limit() as usize <= floor);
     }
-    unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, entry) }
+    None
 }
 
 // Only boot and stdio can suspend in Rust after an x-entry returns. Its
@@ -2326,6 +2335,7 @@ crate::os_thunk!(
 
 /// Prepares the root call of a spawned process. Arguments are staged in the
 /// x registers before handing the target to the platform resolver.
+#[inline(never)]
 fn prepare_apply_entry(p: &mut Process) -> (CallTarget, u64) {
     let what = p.x(0);
     if what.is_fun() {
@@ -2346,6 +2356,8 @@ fn prepare_apply_entry(p: &mut Process) -> (CallTarget, u64) {
 /// Entry of processes spawned through `spawn(Fun)` / `spawn(M, F, Args)`.
 #[cfg(not(target_arch = "wasm32"))]
 extern "C" fn apply_entry(ctx: *mut ProcessCtx) -> u64 {
+    // A terminal step: there is no Rust continuation to drive. Keep the
+    // tail call so a spawn enters directly from the process trampoline.
     match resolve_apply_entry(ctx) {
         0 | BLOCK => NON_VALUE,
         code => unsafe { call_xentry(ctx, code as usize) },
@@ -3047,16 +3059,15 @@ extern "C" fn boot_entry(ctx: *mut ProcessCtx) -> u64 {
         return NON_VALUE;
     };
     let mut boot = Boot::new(program);
-    let mut result = Eterm::OK.0;
-    loop {
-        match boot.advance(unsafe { from_ctx(ctx) }, result) {
-            BootAction::Call(entry) => {
-                result = unsafe { call_xentry(ctx, entry) };
-                discard_entry(unsafe { from_ctx(ctx) });
-            }
-            BootAction::Return(result) => return result,
+    use crate::asm_ctx::{drive, Step};
+    let step = |result: Option<u64>| {
+        if result.is_some() { discard_entry(unsafe { from_ctx(ctx) }); }
+        match boot.advance(unsafe { from_ctx(ctx) }, result.unwrap_or(Eterm::OK.0)) {
+            BootAction::Call(entry) => Step::Call(entry),
+            BootAction::Return(result) => Step::Done(result),
         }
-    }
+    };
+    unsafe { drive(ctx, Some(call_xentry), step) }
 }
 
 /// The process that runs the program's entry. OTP runs a program's entry (`erl -s`, `-run`) in
@@ -4218,13 +4229,13 @@ mod restart_sp_tests {
         // `apply_entry` with the resolution replaced by the probe.
         p.entry = Entry::Compiled(resume as *const () as usize);
         p.yield_reason = Y_HIBERNATE;
-        unsafe { crate::asm_ctx::beamrt_ctx_switch_out(ctx) };
-        unreachable!("hibernate discarded the old stack");
+        unsafe { crate::asm_ctx::discard(ctx) }
     }
 
     extern "C" fn resume(ctx: *mut ProcessCtx) -> u64 {
         assert!(unsafe { from_ctx(ctx) }.return_marks.is_none());
-        unsafe { call_xentry(ctx, probe as *const () as usize) };
+        use crate::asm_ctx::{drive, Step};
+        unsafe { drive(ctx, Some(call_xentry), |result| result.map_or(Step::Call(probe as *const () as usize), Step::Done)) };
         let p = unsafe { from_ctx(ctx) };
         for (seen, x) in SEEN.iter().zip(&mut p.ctx.x_regs[1..4]) {
             seen.store(*x as usize, Ordering::Release);

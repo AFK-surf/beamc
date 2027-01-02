@@ -121,11 +121,7 @@ fn park_nif(p: &mut Process, mut call: Box<NifCall>) -> u64 {
     match call.next_kind() {
         Some(kind) => {
             call.phase = NifPhase::ToDirty(kind);
-            p.dirty = Some(DirtyCall {
-                io: kind == DirtyKind::Io,
-                f: Box::new(|_| 0),
-                result: 0,
-            });
+            p.dirty = Some(DirtyCall::Nif { io: kind == DirtyKind::Io });
             p.yield_reason = Y_DIRTY;
         }
         None => {

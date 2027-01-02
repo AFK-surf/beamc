@@ -655,11 +655,22 @@ pub(crate) fn wasm_user_step(p: &mut Process, result: Option<u64>) -> Option<usi
 /// no request state when it yields or calls a compiled x-entry.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) extern "C" fn user_entry(ctx: *mut ProcessCtx) -> u64 {
-    let mut event = Event::Ready;
+    use crate::asm_ctx::drive;
+    let step = |result: Option<u64>| {
+        if result.is_some() { crate::exports::discard_entry(unsafe { crate::process::from_ctx(ctx) }); }
+        let event = result.map_or(Event::Ready, Event::Compiled);
+        user_step(ctx, event)
+    };
+    unsafe { drive(ctx, Some(crate::exports::call_xentry), step) }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn user_step(ctx: *mut ProcessCtx, mut event: Event) -> crate::asm_ctx::Step<u64> {
+    use crate::asm_ctx::Step;
     loop {
         let p = unsafe { process::from_ctx(ctx) };
         event = match user_action(p, event) {
-            Action::Exit => return Eterm::NORMAL.0,
+            Action::Exit => return Step::Done(Eterm::NORMAL.0),
             Action::Receive(port) => {
                 if port.is_none() && p.gc_wanted() {
                     p.ctx.set_saved_pc(beamc_wasm_abi::SITE_NONE as usize);
@@ -667,26 +678,18 @@ pub(crate) extern "C" fn user_entry(ctx: *mut ProcessCtx) -> u64 {
                 }
                 match poll_message(p, port) {
                     Some(message) => Event::Message(message),
-                    None if p.yield_reason == process::Y_EXIT => return Eterm::NORMAL.0,
-                    None => {
-                        unsafe { crate::asm_ctx::beamrt_ctx_switch_out(ctx) };
-                        Event::Ready
-                    }
+                    None if p.yield_reason == process::Y_EXIT => return Step::Done(Eterm::NORMAL.0),
+                    None => return Step::Suspend,
                 }
             }
             Action::CallBif { index, args_start } => {
                 let args = p.roots[args_start..].to_vec();
                 Event::Bif(bif::call(p, index, &args))
             }
-            Action::CallCompiled(entry) => {
-                let result = unsafe { crate::exports::call_xentry(ctx, entry) };
-                crate::exports::discard_entry(unsafe { crate::process::from_ctx(ctx) });
-                Event::Compiled(result)
-            }
+            Action::CallCompiled(entry) => return Step::Call(entry),
             Action::Yield => {
                 p.yield_reason = process::Y_YIELD;
-                unsafe { crate::asm_ctx::beamrt_ctx_switch_out(ctx) };
-                Event::Ready
+                return Step::Suspend;
             }
         };
     }
@@ -820,6 +823,28 @@ fn take_chars(buf: &[u8], n: usize, unicode: bool) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::scheduler::{spawn_and_wait, SpawnOpts};
+
+    #[test]
+    fn put_chars_dirty_callback_returns_to_the_user_server() {
+        bif::link_all_bif_families();
+        let result = spawn_and_wait(
+            |h| {
+                let user = user_pid();
+                let atom = crate::atom::atom;
+                // The worker asserts it is on another thread, outside the
+                // calling BIF. A thousand empty lists are valid chardata.
+                let args = h.list(&[atom("dirty_io"), atom("copy"), Eterm::NIL]);
+                let request = h.tuple(&[atom("put_chars"), atom("unicode"), atom("erts_debug"), atom("dirty"), args]);
+                let tag = Eterm::small(47);
+                let msg = h.tuple(&[atom("io_request"), h.pid(), tag, request]);
+                h.send(user, msg);
+                let reply = h.receive_any(None).unwrap();
+                assert_eq!(reply.tuple_elems(), &[atom("io_reply"), tag, Eterm::OK]);
+            },
+            SpawnOpts::default(),
+        );
+        assert_eq!(result.term, Eterm::NORMAL);
+    }
 
     #[test]
     fn nested_io_requests_use_rooted_cursors() {
