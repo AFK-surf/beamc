@@ -94,6 +94,7 @@ pub(crate) unsafe fn save_resume(
 
 extern "C" fn root_return(ctx: *mut ProcessCtx, _sp: u32, value: u64) -> i32 {
     let p = unsafe { from_ctx(ctx) };
+    p.return_marks = None;
     p.ret_val = value;
     p.ctx.set_saved_sp(0);
     p.ctx.set_saved_pc(SITE_NONE as usize);
@@ -115,6 +116,17 @@ unsafe fn start_compiled(ctx: *mut ProcessCtx, entry: usize) -> i32 {
 
 unsafe fn resume_compiled(ctx: *mut ProcessCtx) -> i32 {
     let p = unsafe { from_ctx(ctx) };
+    if let Some(marks) = &mut p.return_marks {
+        if let Some(ret) = marks.pending.take() {
+            type Restore = unsafe extern "C" fn(*mut ProcessCtx, u32, *const u64) -> i32;
+            let restore = unsafe { core::mem::transmute::<usize, Restore>(ret.resume as usize) };
+            let results = marks.results.as_ptr();
+            let sp = p.ctx.saved_sp() as u32;
+            // The typed adapter loads every value before calling the
+            // continuation, which may itself suspend on the next mark.
+            return unsafe { restore(ctx, sp, results) };
+        }
+    }
     let [a, b, c] = p.resume_args;
     let resume = p.resume_fn();
     let result = if resume == 0 {

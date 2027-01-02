@@ -33,6 +33,7 @@
    - In non-certified images normal and exceptional native returns MUST bound uninterrupted unwinding. Preserve return marks across tail calls and expose original PCs to all stack walkers. Save all ABI results before suspending and defer moving GC until the caller has consumed them. Discard marks with the stack. Certified images MUST keep the physical stack unchanged and cannot suspend at RET or while unwrapping apply.
    - Per-process isolated heaps + per-process generational copying GC driven by `StackMap[pc]` (zero global STW).
    - WebAssembly charges `ProcessCtx.reds_left`. Scheme S uses stackless CPS and per-process stack chunks in linear memory. A single scheduler drives bounded slices through `step`.
+   - Bound ordinary and exceptional Wasm returns with typed continuation marks. Keep unmarked returns unchanged. Skip chunk links and preserve the caller across tail calls. Map all saved term and raw heap results for moving GC, including while a return is suspended.
    - Native dual-stack execution: BEAM code runs on tiny growable per-process stacks (initial 2 KB); runtime BIF/NIF calls switch to the per-scheduler OS stack.
 6. **No Unbounded OS-Stack Recursion (Hard Rule Across All Crates)**:
    - **NEVER** recurse on the OS call stack over arbitrary-depth runtime terms (lists, left-nested cons spines, tuples, maps, iolists/chardata, sub-binary chains, match-specs, ETF streams) or untrusted compiler inputs.

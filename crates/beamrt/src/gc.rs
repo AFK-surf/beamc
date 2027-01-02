@@ -791,7 +791,6 @@ fn frame_in_bounds(sp: usize, frame_size: usize, lo: usize, hi: usize) -> bool {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod marks;
 
 #[inline]
@@ -2240,6 +2239,21 @@ fn scan_stack_roots(
         site_id, ROOT_BINARY_MATCH_BASE, ROOT_RAW_HEAP_PTR, ROOT_TAGGED_TERM, SITE_OLD_ROOTS,
     };
 
+    // Saved results are younger than any cached suffix. They are live
+    // even when the caller and all its ancestors can be skipped.
+    if let Some(marks) = &mut p.return_marks {
+        if let Some(ret) = marks.pending {
+            for root in crate::program::return_roots(ret) {
+                let kind = match root.kind {
+                    ROOT_TAGGED_TERM => GcRootKind::TaggedTerm,
+                    ROOT_RAW_HEAP_PTR => GcRootKind::RawHeapPtr,
+                    _ => unreachable!("validated return layout"),
+                };
+                let slot = &mut marks.results[root.byte_offset as usize / 8];
+                unsafe { scan_stack_root(c, slot, kind, rebase) };
+            }
+        }
+    }
     // An unchanged suffix of frames with exclusively old or immediate roots
     // cannot reference this minor collection's from-space. The compiler
     // clears the bit when publishing updated frame roots. A fullsweep

@@ -46,7 +46,7 @@ mod reflection;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use wasm::{site_desc, site_roots, xentry_at, xentry_ordinal};
+pub(crate) use wasm::{return_desc, return_roots, site_desc, site_roots, xentry_at, xentry_ordinal};
 use reflection::{ReflectionBytes, ReflectionData};
 
 pub use beamc_core::abi_names::PROGRAM_DESC_MAGIC;

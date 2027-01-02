@@ -20,6 +20,8 @@ const MAX_SPARE_BYTES: usize = 16 << 10;
 struct Chunk {
     ptr: NonNull<u8>,
     layout: Layout,
+    /// Frame bytes in all older chunks, excluding unused space and links.
+    below: usize,
 }
 
 // A chunk exclusively owns its allocation. Moving it between process owners
@@ -32,7 +34,7 @@ impl Chunk {
         let layout = Layout::from_size_align(bytes, ALIGN).ok()?;
         let ptr = NonNull::new(unsafe { alloc(layout) })
             .unwrap_or_else(|| crate::fatal::out_of_memory(bytes));
-        Some(Self { ptr, layout })
+        Some(Self { ptr, layout, below: 0 })
     }
 
     fn bytes(&self) -> usize {
@@ -96,20 +98,13 @@ impl Stack {
         self.active_bytes + self.spare.as_ref().map_or(0, Chunk::bytes)
     }
 
-    pub(crate) fn live_bytes(&self, mut sp: usize) -> usize {
-        let mut bytes = 0;
-        for (index, chunk) in self.chunks.iter().enumerate().rev() {
-            let link_sp = chunk.link_sp();
-            if sp < chunk.bounds().start || sp > link_sp || !sp.is_multiple_of(ALIGN) {
-                break;
-            }
-            bytes += link_sp - sp;
-            if index == 0 {
-                break;
-            }
-            sp = unsafe { (*(link_sp as *const ChunkLink)).prev_sp as usize };
+    pub(crate) fn live_bytes(&self, sp: usize) -> usize {
+        let Some(chunk) = self.chunks.last() else { return 0 };
+        let end = chunk.link_sp();
+        if sp < chunk.bounds().start || sp > end || !sp.is_multiple_of(ALIGN) {
+            return 0;
         }
-        bytes
+        chunk.below + (end - sp)
     }
 
     pub(crate) fn chunk_bounds(&self) -> impl DoubleEndedIterator<Item = Range<usize>> + '_ {
@@ -184,10 +179,11 @@ impl Stack {
         } else {
             current.bytes().saturating_mul(2).max(min_size).min(limit)
         };
+        let below = if replacing { current.below } else { self.live_bytes(sp) };
         if !replacing {
             self.chunks.try_reserve(1).ok()?;
         }
-        let chunk = match self.spare.take() {
+        let mut chunk = match self.spare.take() {
             Some(chunk)
                 if chunk.bytes() >= min_size
                     && chunk.bytes() <= limit
@@ -203,6 +199,7 @@ impl Stack {
                 Chunk::allocate(preferred)?
             }
         };
+        chunk.below = below;
         // Preserve the old frame until allocation succeeds. Empty top chunks
         // never accumulate when unequal-size frames tail-call one another.
         if replacing {
@@ -361,6 +358,23 @@ mod tests {
 
         assert_eq!(stack.shrink(next_link), Some(root as u32));
         assert_eq!(stack.grow(root, next_frame, 17, true), Some(next_sp));
+    }
+
+    #[test]
+    fn replacing_empty_tail_chunk_returns_to_marked_caller() {
+        let mut stack = Stack::new(64 << 10);
+        let caller = stack.current().link_sp() - 32;
+        let header = caller as *mut FrameHeader;
+        unsafe { header.write(FrameHeader { continuation: 71, site: 1 }) };
+        let frame = STACK_INITIAL * 2;
+        let sp = stack.grow(caller, frame, 17, true).unwrap();
+        assert_eq!(stack.live_bytes(sp), frame + 32);
+        let tail = stack.grow(sp + frame, frame * 2, 17, true).unwrap();
+        assert_eq!(stack.chunks.len(), 2);
+        assert_eq!(stack.live_bytes(tail), frame * 2 + 32);
+        assert_eq!(stack.shrink(tail + frame * 2), Some(caller as u32));
+        assert_eq!(stack.live_bytes(caller), 32);
+        assert_eq!(unsafe { (*header).continuation }, 71);
     }
 
     #[test]

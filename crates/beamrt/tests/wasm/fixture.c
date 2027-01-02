@@ -13,6 +13,11 @@ typedef struct { u32 offset, len; } AtomTableEntry;
 typedef struct { _Alignas(8) byte abi[CTX_SIZE_BYTES]; } Context;
 typedef int (*Entry)(Context *, u32);
 typedef int (*Continuation)(Context *, u32, Term);
+typedef struct {
+    Continuation mark;
+    int (*resume)(Context *, u32, const u64 *);
+    u32 slots, first_root, root_count;
+} ReturnDesc;
 typedef struct { Continuation continuation; u32 site; } Frame;
 typedef struct { Frame frame; u32 prev_sp, reserved; } Link;
 typedef struct { u32 offset, kind; } RootDesc;
@@ -27,6 +32,7 @@ _Static_assert(sizeof(AtomTableEntry) == ATOM_ENTRY_SIZE, "atom row");
 _Static_assert(sizeof(Frame) == FRAME_HEADER_SIZE, "frame header");
 _Static_assert(sizeof(Link) == CHUNK_LINK_SIZE, "chunk link");
 _Static_assert(__builtin_offsetof(Link, prev_sp) == CHUNK_LINK_PREV_SP, "chunk link previous sp");
+_Static_assert(sizeof(ReturnDesc) == RETURN_DESC_SIZE, "return row");
 _Static_assert(sizeof(RootDesc) == ROOT_DESC_SIZE, "root row");
 _Static_assert(sizeof(SiteDesc) == SITE_DESC_SIZE, "site row");
 _Static_assert(sizeof(Export) == EXPORT_ENTRY_SIZE, "export row");
@@ -49,6 +55,7 @@ extern int beamrt_entry_main(int, const char *const *, const Program *);
 extern int beamrt_wasm_set_stress(u32);
 extern u64 beamrt_ensure_x_extra(Context *);
 extern u32 beamrt_wasm_stack_grow(Context *, u32, u32, Continuation);
+extern u64 *(*const beamrt_wasm_return_mark)(Context *, u32);
 extern u32 beamrt_wasm_stack_shrink(Context *, u32);
 extern Term beamrt_gc_alloc(Context *, u64);
 extern Term beamrt_yield(Context *);
@@ -619,12 +626,31 @@ static int deep_resume(Context *ctx, u32 sp, Term value) {
     MUSTTAIL return deep_down(ctx, after_pop(ctx, sp + SMALL_FRAME), remaining);
 }
 
+// The deep chain returns a raw i64 count, with no GC roots.
+static u32 deep_restores;
+
+static int mark_count(Context *ctx, u32 sp, Term count) {
+    u64 *saved = beamrt_wasm_return_mark(ctx, sp);
+    if (saved) {
+        *saved = count;
+        return EXEC_SUSPENDED;
+    }
+    MUSTTAIL return forward_term(ctx, sp, count);
+}
+
+static int restore_count(Context *ctx, u32 sp, const u64 *saved) {
+    ++deep_restores;
+    return forward_term(ctx, sp, *saved);
+}
+
 static int deep_up(Context *ctx, u32 sp, Term count) {
     MUSTTAIL return forward_term(ctx, sp + DEEP_FRAME, count + 1);
 }
 
 static NOINLINE int deep_down(Context *ctx, u32 sp, Term remaining) {
     if (!remaining) {
+        // Force the first marked return to suspend with a live count.
+        *reds(ctx) = 0;
         MUSTTAIL return forward_term(ctx, sp, 0);
     }
     if (--*reds(ctx) <= 0) {
@@ -730,7 +756,7 @@ static int shutdown_mail(Context *ctx, u32 sp, Term value) {
 }
 
 static int deep_done(Context *ctx, u32 sp, Term count) {
-    CHECK(count == 4096 && deep_links > 2);
+    CHECK(count == 4096 && deep_links > 2 && deep_restores > 0);
     save(ctx, sp, S_SHUTDOWN, shutdown_mail);
     reserve(ctx, 2);
     overflow_child = spawn(ctx, ATOM(DIE), cons(ctx, ATOM(SYSTEM_LIMIT), TERM_NIL), TERM_NIL);
@@ -865,13 +891,13 @@ _Alignas(8) const struct {
         [S_TAIL_BIF_OUTER - 1] = { .frame_bytes = SMALL_FRAME },
         [S_TAIL_RESOLVER - 1] = { .frame_bytes = LARGE_FRAME, .flags = SITE_TAIL_FLAG },
         [S_TAIL_DIRECT - 1] = { .frame_bytes = LARGE_FRAME, .flags = SITE_TAIL_FLAG },
-        [S_DEEP - 1] = { .frame_bytes = DEEP_FRAME },
+        [S_DEEP - 1] = { .frame_bytes = DEEP_FRAME, .flags = SITE_COUNT_CALLER },
         [S_HIBERNATE - 1] = { .frame_bytes = LARGE_FRAME },
         [S_KILL - 1] = { .frame_bytes = LARGE_FRAME },
         [S_SHUTDOWN - 1] = { .frame_bytes = SMALL_FRAME },
         [S_IO - 1] = { .frame_bytes = SMALL_FRAME },
         [S_GC_OUTER_INIT - 1] = { .frame_bytes = GC_OUTER_FRAME },
-        [S_DEEP_ENTER - 1] = { .frame_bytes = SMALL_FRAME },
+        [S_DEEP_ENTER - 1] = { .frame_bytes = SMALL_FRAME, .flags = SITE_COUNT_CALLER },
         [S_ROOT_TRAP - 1] = { .frame_bytes = SMALL_FRAME },
     },
     { A_FIXTURE },
@@ -880,13 +906,15 @@ _Alignas(8) const struct {
 _Alignas(8) const struct {
     TableHeader header;
     RootDesc rows[3];
+    ReturnDesc returns[1];
 } beamc_root_table = {
-    { 3, 0 },
+    { 3, 1 },
     {
         { __builtin_offsetof(GcOuter, tagged), ROOT_TAGGED_TERM },
         { __builtin_offsetof(GcOuter, raw), ROOT_RAW_HEAP_PTR },
         { __builtin_offsetof(GcOuter, match), ROOT_BINARY_MATCH_BASE },
     },
+    { { mark_count, restore_count, 1, 0, 0 } },
 };
 
 static const struct {

@@ -2667,7 +2667,6 @@ fn check_stack_overflow(p: &Process) {
 fn refill_reductions(p: &mut Process, quantum: i64) -> i64 {
     p.ctx.reds_left = p.ctx.reds_left.min(0) + quantum;
     // Includes solo continuations and Runner::step. Debt-only turns never run.
-    #[cfg(not(target_arch = "wasm32"))]
     crate::gc::marks::on_resume(p);
     p.ctx.reds_left
 }
@@ -2820,9 +2819,9 @@ fn reset_hibernating_process(p: &mut Process) {
     let Entry::Compiled(entry) = p.entry else {
         unreachable!("a native process cannot hibernate");
     };
+    p.return_marks = None;
     #[cfg(not(target_arch = "wasm32"))]
     {
-        p.return_marks = None;
         let ctx = p.ctx_ptr();
         let before = p.stack_pages();
         if let Some(stack) = &p.stack {
@@ -5359,8 +5358,7 @@ fn finish_exit(pr: ProcRef, reason: OwnedTerm) {
     // SAFETY: the process has switched out for good.
     #[cfg(not(target_arch = "wasm32"))]
     unsafe { p.release_deep_stack() };
-    #[cfg(not(target_arch = "wasm32"))]
-    { p.return_marks = None; }
+    p.return_marks = None;
     account::process_ended(p.stack_pages());
     if let Some(s) = p.stack.take() {
         asm_ctx::free_stack(s);

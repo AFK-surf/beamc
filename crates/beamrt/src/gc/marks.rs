@@ -1,8 +1,16 @@
-//! Sparse native return safepoints. A mark belongs to a caller's SP (CFA),
+//! Sparse return safepoints. A mark belongs to a caller's SP (CFA),
 //! so replacing the callee by a tail call cannot invalidate it. Both normal
-//! and exceptional exits use the same ABI return slot, at CFA - 8.
+//! and exceptional exits use the same slot: CFA - 8 on native stacks,
+//! or the continuation index in a Wasm frame header.
 
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use wasm::on_resume;
+
+#[cfg(not(target_arch = "wasm32"))]
 use super::{frame_in_bounds, stack_map_for, with_code};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::asm_ctx::beamrt_return_mark;
 use crate::process::{Process, ProcessCtx, Y_YIELD};
 use crate::work::reds_for_ns;
@@ -12,7 +20,7 @@ use crate::work::reds_for_ns;
 const M: usize = 32 * 1024;
 const D: usize = 256 * 1024;
 const K: usize = 128;
-const MIN_FRAME: usize = 16;
+const MIN_FRAME: usize = if cfg!(target_arch = "wasm32") { 8 } else { 16 };
 // Worst cold unwind in the calibration runs was 47.47 ns per 32-byte
 // list-building frame, rounded up per minimum (16-byte) frame.
 const RETURN_NS: u64 = 24;
@@ -28,15 +36,23 @@ struct Mark {
 #[derive(Default)]
 pub(crate) struct Marks {
     // At offset zero for the assembly stub. Excess results already occupy
-    // X registers. None of these words are roots until the result moves.
+    // X registers. Only Wasm has root descriptors for suspended results.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) results: [u64; 8],
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) results: Vec<u64>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) pending: Option<&'static beamc_wasm_abi::ReturnDesc>,
     stack: Vec<Mark>,
     unwind_from: usize,
 }
 
 impl Marks {
     pub(crate) fn allocated_bytes(&self) -> usize {
-        size_of::<Self>() + self.stack.capacity() * size_of::<Mark>()
+        let bytes = size_of::<Self>() + self.stack.capacity() * size_of::<Mark>();
+        #[cfg(target_arch = "wasm32")]
+        let bytes = bytes + self.results.capacity() * size_of::<u64>();
+        bytes
     }
 
     // Charge only net upward movement. Any return hidden by intervening
@@ -52,15 +68,18 @@ impl Marks {
 }
 
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn caller_sp(sp: usize, size: usize) -> usize {
     sp + size + if cfg!(target_arch = "x86_64") { 8 } else { 0 }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn stub() -> usize {
     beamrt_return_mark as *const () as usize
 }
 
 #[inline]
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn original_pc(p: &Process, cfa: usize, pc: usize) -> usize {
     if pc != stub() {
         return pc;
@@ -73,22 +92,43 @@ pub(super) fn original_pc(p: &Process, cfa: usize, pc: usize) -> usize {
 
 #[inline]
 fn boundary(p: &Process) -> usize {
-    p.return_marks.as_ref().and_then(|m| m.stack.last()).map_or(p.stack_hi(), |m| m.cfa)
+    #[cfg(target_arch = "wasm32")]
+    let end = usize::MAX;
+    #[cfg(not(target_arch = "wasm32"))]
+    let end = p.stack_hi();
+    p.return_marks.as_ref().and_then(|m| m.stack.last()).map_or(end, |m| m.cfa)
 }
 
-fn install(p: &mut Process, mark: Mark) {
-    assert!(mark.cfa < boundary(p) && mark.pc != stub());
+fn account(p: &mut Process, sp: usize) {
+    if let Some(marks) = &mut p.return_marks {
+        // The scheduler uses the remaining credit as its starting budget.
+        // Attribute work since the previous mark here, exactly once.
+        let charge = marks.settle(sp);
+        p.reductions = p.reductions.saturating_add(charge as u64);
+        p.ctx.reds_left -= charge;
+    }
+}
+
+fn register(p: &mut Process, mark: Mark, pos: usize) {
+    assert!(mark.cfa < boundary(p));
     let marks = p.return_marks.get_or_insert_with(Box::default);
     if marks.unwind_from == 0 {
-        marks.unwind_from = p.ctx.saved_sp();
+        marks.unwind_from = pos;
     }
     marks.stack.push(mark);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn install(p: &mut Process, mark: Mark) {
+    assert_ne!(mark.pc, stub());
+    register(p, mark, p.ctx.saved_sp());
     // SAFETY: frame_in_bounds checked the entire frame, and the process
     // is exclusively owned by this scheduler, with its stack suspended.
     unsafe { *((mark.cfa - 8) as *mut usize) = stub() };
 }
 
 #[inline(always)]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn on_resume(p: &mut Process) {
     // Zero means no stack anchor yet. A live mark is at least M bytes
     // below the stack bottom. Keep the last settlement point through
@@ -103,19 +143,14 @@ pub(crate) fn on_resume(p: &mut Process) {
 
 #[cold]
 #[inline(never)]
+#[cfg(not(target_arch = "wasm32"))]
 fn resume_deep(p: &mut Process, sp: usize) {
     // Certified RET does not admit a suspension, and RtWritable compares
     // physical stack words. The descriptor fixes this before any process runs.
     if p.ctx.reds_left <= 0 || crate::certified::enabled() {
         return;
     }
-    if let Some(marks) = &mut p.return_marks {
-        // The scheduler uses the remaining credit as its starting budget.
-        // Attribute work since the previous mark here, exactly once.
-        let charge = marks.settle(sp);
-        p.reductions = p.reductions.saturating_add(charge as u64);
-        p.ctx.reds_left -= charge;
-    }
+    account(p, sp);
     if boundary(p).saturating_sub(sp) >= M {
         mark_top(p, sp, M);
     }
@@ -124,6 +159,7 @@ fn resume_deep(p: &mut Process, sp: usize) {
 }
 
 #[cold]
+#[cfg(not(target_arch = "wasm32"))]
 fn mark_top(p: &mut Process, sp: usize, min: usize) {
     with_code(|generation, mods| {
         let Some(frame) = stack_map_for(generation, mods, p.ctx.saved_pc()) else {
@@ -150,12 +186,13 @@ fn mark_top(p: &mut Process, sp: usize, min: usize) {
     });
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 thread_local! { static MISSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 /// A helper can repeatedly suspend on a short-lived frame above a growing
 /// stack. Never discard its mark across a large gap: advance towards the
 /// caller by at most K frames, stopping at the next short gap or Rust entry.
+#[cfg(not(target_arch = "wasm32"))]
 fn advance<const LIMIT: usize, const STEPS: usize>(p: &mut Process, mark: Mark, end: usize) -> usize {
     if end - mark.cfa <= LIMIT {
         return 0;
@@ -182,11 +219,13 @@ fn advance<const LIMIT: usize, const STEPS: usize>(p: &mut Process, mark: Mark, 
 }
 
 /// Called on the scheduler stack with all live registers already saved.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) unsafe extern "C" fn hit(ctx: *mut ProcessCtx) -> bool {
     let p = unsafe { crate::process::from_ctx(ctx) };
     settle_return::<D, K>(p)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn settle_return<const LIMIT: usize, const STEPS: usize>(p: &mut Process) -> bool {
     let marks = p.return_marks.as_mut().unwrap();
     let mark = marks.stack.pop().expect("return mark");
@@ -209,7 +248,7 @@ fn settle_return<const LIMIT: usize, const STEPS: usize>(p: &mut Process) -> boo
 
 // Check both physical slots and the logical chain. Include the bounded
 // K-frame walk when it ends at a short unmarked suffix of length <= D.
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 fn check(p: &Process) {
     let Some(marks) = &p.return_marks else { return };
     let mut previous = p.stack_hi();
@@ -237,7 +276,7 @@ fn check(p: &Process) {
     assert!(it.next().is_none());
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod tests {
     use super::*;
     use crate::asm_ctx::{beamrt_ctx_switch_in, init_stack};
