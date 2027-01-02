@@ -485,7 +485,7 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
       simp only [MachEv.AbiTable.calleeAt, opOf] at hcal1 ho'
       rw [ho'] at hcal1
       rcases op' with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ <;>
-        first | (simp at hcal1) | (have := hs.2.2.2.2.2 _ _ rfl; rcases this with rfl | rfl <;> simp_all [ResolverCallee])
+        first | (simp at hcal1) | (have := hs.2.2.2.2.2 _ _ rfl; rcases this with rfl | rfl <;> simp_all [ResolverCallee]) | (simp_all [ResolverCallee])
     · obtain ⟨⟨c1, hcal1, _⟩, -⟩ := hr1
       simp only [MachEv.AbiTable.calleeAt, opOf] at hcal1 hop
       rw [hop] at hcal1; simp at hcal1
@@ -504,8 +504,11 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
       obtain ⟨hcmp0, l_rerr, l_chk, h1l, lp_rerr, d_nv, imm_nv, _,
         hj1, hlp_rerr, hlbl_rerr, hd_nv, hmov, _, hjmp, _, -, -, -⟩ :=
         MacroWindow.resolver_tramp_spec hsh1 hlp1 hbelow1
-      obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, hnoStub_rerr, -⟩ :=
-        BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hsh1
+      obtain ⟨l_rerr', -, hj1', -, hnoStub_rerr, -, -⟩ :=
+        BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_not_cut_stub hsh1
+      have hlr_eq : l_rerr = l_rerr' := by
+        have := Option.some.inj (hj1.symm.trans hj1')
+        injection this
       have at_ : ∀ m, P.prog.opAt (τ.st i1).func m = (P.W (τ.st i1).func).mf.ops.val[m]? := by
         intro m; simp [MachEv.Prog.opAt, hops1]
       have ho1 : P.prog.opAt (τ.st (i1 + 1)).func (τ.st (i1 + 1)).m.pc =
@@ -523,9 +526,9 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
       rcases Nat.lt_or_ge i0 (i1 + 3) with h3 | h3
       · obtain rfl : i0 = i1 + 2 := by omega
         change P.prog.opAt _ _ = _ at hop; rw [ho2] at hop; cases hop
-        rw [f2, hnoStub_rerr] at hst; cases Result.ok_injective hst
+        rw [f2, hlr_eq, hnoStub_rerr] at hst; cases Result.ok_injective hst
       have hcond2 : (τ.st (i1 + 2)).m.condition .Eq = some true := by
-        rw [e2]; simp only [MState.condition, MState.setFlags, MState.adv, MacroWindow.cmpCond]
+        rw [e2]; simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
         rw [hP.cret, hz1]; simp
       obtain ⟨q3, hq3_lbl, e3⟩ := MacroWindow.local_step_jccTaken (by rw [f2]; exact hops1) ho2 hcond2
         (τ.step (i1 + 2) (hin.le (by omega)))
@@ -553,7 +556,7 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
         change P.prog.opAt _ _ = _ at hop; rw [ho4] at hop; cases hop
       have e5 := MacroWindow.local_step_movRI (by rw [f4]; exact hops1) ho4 (τ.step (i1 + 4) (hin.le (by omega)))
       have f5 : (τ.st (i1 + 5)).func = (τ.st i1).func := by rw [e5]; exact f4
-      have p5 : (τ.st (i1 + 5)).m.pc = lp_rerr.val + 2 := by rw [e5]; simp [MState.adv, MState.set]
+      have p5 : (τ.st (i1 + 5)).m.pc = lp_rerr.val + 2 := by rw [e5]; simp [MState.adv, MState.set, p4]
       have ho5 : P.prog.opAt (τ.st (i1 + 5)).func (τ.st (i1 + 5)).m.pc = some (.Jmp l_chk) := by
         rw [f5, p5, at_]; exact hjmp
       obtain rfl : i0 = i1 + 5 := by omega
