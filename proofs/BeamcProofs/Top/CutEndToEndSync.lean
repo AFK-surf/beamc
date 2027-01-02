@@ -15316,7 +15316,7 @@ theorem isSyncCallSite_project_hblock
     (hnoExtCaught : match p.fetch s.frame.point with
       | some (.reference (.ext (.caughtCall _ _))) => False
       | some (.caughtCall (.recvWait _ _) _)
-      | some (.caughtCall (.recvWaitForever) _) => False
+      | some (.caughtCall (.recvWaitForever _) _) => False
       | _ => True) :
     match p.fetch s.frame.point with
     | some (.reference (.prim pb)) => isNonMailboxPrim pb.op
@@ -15335,9 +15335,9 @@ theorem isSyncCallSite_project_hblock
   unfold RouteB.Checker.CutWhole.isSyncCallSite at hcall
   cases p with
   | reference code =>
-    simp only [LiftVertical.project] at hcall
-    simp only [LiftSsaExt.Program.fetch] at hnoExtCaught ⊢
-    cases hb : (code.blocks s.currentModule)[s.frame.point.pc]? with
+    simp only [LiftVertical.project, FullMachine.State.currentModule] at hcall
+    simp only [LiftSsaExt.Program.fetch, FullMachine.State.currentModule] at hnoExtCaught ⊢
+    cases hb : (code.blocks s.frame.point.modAtom)[s.frame.point.pc]? with
     | none => rw [hb] at hcall; exact absurd hcall id
     | some blk =>
       rw [hb] at hcall hnoExtCaught
@@ -15349,9 +15349,9 @@ theorem isSyncCallSite_project_hblock
       | ext e =>
         cases e <;> simp_all
   | extended tables blocks =>
-    simp only [LiftVertical.project, Array.getElem?_mapIdx] at hcall
-    simp only [LiftSsaExt.Program.fetch] at hnoExtCaught ⊢
-    cases hb : (blocks s.currentModule)[s.frame.point.pc]? with
+    simp only [LiftVertical.project, Array.getElem?_mapIdx, FullMachine.State.currentModule] at hcall
+    simp only [LiftSsaExt.Program.fetch, FullMachine.State.currentModule] at hnoExtCaught ⊢
+    cases hb : (blocks s.frame.point.modAtom)[s.frame.point.pc]? with
     | none => rw [hb] at hcall; exact absurd hcall id
     | some raw =>
       simp only [hb, Option.map_some] at hcall hnoExtCaught ⊢
@@ -15377,14 +15377,12 @@ theorem isSyncCallSite_project_hblock
             Option.getD_some] at hcall
           split at hcall <;> simp_all
         | _ =>
-          simp_all [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt,
-            isNonMailboxLiftPrim]
+          simp_all [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt]
       | caughtPrimitive op args writes handler =>
         simp_all [LiftVertical.lowerBlock, LiftVertical.extRow]
       | caughtCall call handler =>
         cases call <;> simp_all
       | select kind operand cases fallback =>
-        simp only [LiftVertical.lowerBlock, CoreToFullSsa.lowerSelect, Option.getD_some] at hcall
         simp
       | landing _ _ =>
         simp_all [LiftVertical.lowerBlock, LiftVertical.extRow]
@@ -15407,7 +15405,7 @@ theorem isSyncCallSite_project_drain_of_quiet
     (hnoExtCaught : match p.fetch s.frame.point with
       | some (.reference (.ext (.caughtCall _ _))) => False
       | some (.caughtCall (.recvWait _ _) _)
-      | some (.caughtCall (.recvWaitForever) _) => False
+      | some (.caughtCall (.recvWaitForever _) _) => False
       | _ => True)
     (hq : eraseInternalEvents ev = [])
     (hnext : LiftSsaExt.step runtime p s = .next ev s') :
