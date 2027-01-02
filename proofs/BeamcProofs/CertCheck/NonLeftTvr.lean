@@ -741,7 +741,7 @@ theorem iter_terms_val (R : BeamcProofs.SsaSym.W.Reads)
   split at hi
   · have e := Result.ok_injective hi
     simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-    rw [← e.2.1]; exact hw
+    exact hw
   obtain ⟨stp, -, hi⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi
   split at hi
   case h_1 hk =>
@@ -757,8 +757,8 @@ theorem iter_terms_val (R : BeamcProofs.SsaSym.W.Reads)
       change (if p = ssa_sym.sym.NONE then _ else _) = _ at hi
       split at hi
       · exact bad hi ⟨_, rfl⟩
-      have ht1 := (BeamcProofs.CertCheck.Walk.substS R hs).1.1
-      have htm1 : st1.terms = st.terms := (BeamcProofs.CertCheck.TagsWalk.step_facts ht1).1.symm
+      have ht1 := (BeamcProofs.CertCheck.SubstState.substS R hs).1.1
+      have htm1 : st1.terms = st.terms := ht1.2.2.2.2.2.2.2.2.1
       by_cases h81 : i8 = 1#u32
       · simp only [h81, ↓reduceIte] at hi
         have e := Result.ok_injective hi
@@ -837,9 +837,11 @@ theorem iter_terms_val (R : BeamcProofs.SsaSym.W.Reads)
     obtain ⟨⟨b, ar1, st1⟩, happ, hi⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi
     change (if b = true then _ else _) = _ at hi
     split at hi
-    · have e := Result.ok_injective hi
+    · rename_i hb
+      have e := Result.ok_injective hi
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, -, -⟩ := e
+      rw [hb] at happ
       exact terms_val_of_applyGc R happ hMvY bm hno2 hw hval
     · exact bad hi ⟨_, rfl⟩
   case h_5 cond th el hk =>
@@ -855,7 +857,8 @@ theorem iter_terms_val (R : BeamcProofs.SsaSym.W.Reads)
     split at hi
     · exact bad hi ⟨_, rfl⟩
     obtain ⟨⟨ar2, st2⟩, hbf, hi⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi
-    have ht1 := (BeamcProofs.CertCheck.TagsWalk.step_facts (BeamcProofs.CertCheck.Walk.substS R hs).1.1).1.symm
+    have ht1 : st1.terms = st.terms :=
+      (BeamcProofs.CertCheck.SubstState.substS R hs).1.1.2.2.2.2.2.2.2.2.1
     by_cases h80 : i8 = 0#u32 <;> simp only [h80, ↓reduceIte] at hi <;>
     · have e := Result.ok_injective hi
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
@@ -880,11 +883,11 @@ theorem iter_terms_val (R : BeamcProofs.SsaSym.W.Reads)
     · exact bad hi ⟨_, rfl⟩
     obtain ⟨_, -, hi⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi
     split at hi
-    · have e := Result.ok_injective hi
-      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-      have hst1 : st1.terms = st.terms :=
-        (BeamcProofs.CertCheck.TagsWalk.step_facts (BeamcProofs.CertCheck.Walk.resolve_step R hr).1).1.symm
-      rw [← e.2.1, hst1] at hw; exact hw
     · exact bad hi ⟨_, rfl⟩
+    have e := Result.ok_injective hi
+    simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+    have hst1 : st1.terms = st.terms :=
+      (BeamcProofs.CertCheck.Walk.chain_resolveEnd (lits := ⟨alloc.vec.Vec.new _⟩) R hr).1.2.2.2.2.2.2.2.1
+    rw [← e.2.1, hst1] at hw; exact hw
 
 end BeamcProofs.CertCheck.CutWalk
