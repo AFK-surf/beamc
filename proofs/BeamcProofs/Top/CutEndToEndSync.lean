@@ -7003,7 +7003,7 @@ theorem canSyncOfSyncWeak_of_drain_cases_no_blocked
       (.post span hjk hk pref tail)).2.2
   | @stop _ _ atEnd setup r0 noNext prelude hq hmatch =>
     obtain ⟨noNextD, hnb, hss, hst, hds, hdt, hpe, hwe⟩ := hstop noNext
-    exact ⟨r0, (relR_stop_drain_of_no_blocked prefixSteps quiet covered prelude hq noNext noNextD
+    exact ⟨_, (relR_stop_drain_of_no_blocked prefixSteps quiet covered prelude hq noNext noNextD
       htgt hmatch hnb hss hst hds hdt hpe hwe hsync).2.2⟩
   | @erased _ s' _ events pair hsrc0 hq pair' hrank =>
     obtain ⟨pD, _, _⟩ := hpair pair
