@@ -1741,7 +1741,7 @@ theorem enter_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : R
       exact evs_at R.T lo (by omega) hin' (fun q a b => (K.pass q a b).call)
         fun q a b => (mid q a (by omega)).quiet
   obtain ⟨_, hopj, resj⟩ := K.op
-  obtain ⟨l1, l2, -⟩ := land_of (j := j + 4) br lo (by omega) K.out K.pass K.res.1 hopj resj mid
+  obtain ⟨l1, l2, -⟩ := land_of (j := j + 4) br lo (by omega) K.out K.pass K.res.1 K.res.2 hopj resj mid
     (fun _ _ h' => by cases hop3.symm.trans h') (fun h' => by omega) (by
       rintro ⟨-, q, _, _, -, h', -⟩
       rw [E.pc] at h'
