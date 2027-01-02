@@ -2794,9 +2794,8 @@ theorem src_row_next_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
         have h1 : NotStartRd ps1 v := by
           simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp1] using h0
-        exact prim_bo_row_notStartRd hbo (fun r hr => by
-          have := hres_ne _ _ _ _ _ _ _ _ _ hpb r
-          simpa [BeamcProofs.Ssa.deref_val] using this hr) h1
+        exact prim_bo_row_notStartRd hbo (by
+          simpa [BeamcProofs.Ssa.deref_val] using hres_ne _ _ _ _ _ _ _ _ _ hpb) h1
     · exact callBifApply_notStartRd hcb hne_res hlen_res (hdefs_lt dst) h0
   · push_neg at hpair
     rcases BeamcProofs.SsaSym.Ext.src_row_tail h with ⟨ins, args, ar1, hst⟩ |
