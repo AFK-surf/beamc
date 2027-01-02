@@ -1543,7 +1543,10 @@ theorem out_nifStart (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
             obtain ⟨_, _, _, -, -, -, hpk', -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
             have h1' := prim_key_head hpk'
             rw [← hii', h11] at h1'
-            cases h1'))
+            cases h1')
+          (by
+            have hopB := (BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H'.iter ha2 B2.kind).1
+            intro h; rw [hopB] at h; exact absurd h (by unfold certcheck_mach.path_check.B_BS_START; decide)))
         r' hr' q hq)
     land1 ⟨.bool false, val, .inl ⟨hret, rfl⟩⟩
 
