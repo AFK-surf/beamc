@@ -259,17 +259,15 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
           exact ⟨hg, ci, hs, _, c1, I.lt hc, hc, hp, fun l h => hl ⟨l, h⟩⟩
         by_cases hnh : AtHandlerResolver P (τ.st i) ∧ (τ.st (i + 1)).m.regs P.arch.retReg = 0
         · exfalso
-          rcases Nat.lt_or_ge n (i + 9) with hn9 | hn9
-          · exact nH ⟨i, by omega, hn9, hnh.1, hnh.2⟩
-          · have hj := ((MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hnh.1 hnh.2).2.2 rfl).1
-            exact no (i + 9) (by omega) hn9 (b_of_handler hj)
+          rcases Nat.lt_or_ge n (i + 6) with hn6 | hn6
+          · exact nH ⟨i, by omega, hn6, hnh.1, hnh.2⟩
+          · exact no (i + 6) (by omega) hn6 (b_of_handlerChk hnh.1 hnh.2)
         · by_cases hinh : InHandler P τ.st (i + 1)
           · exfalso
             obtain ⟨i0, h1', h2', hr, hz⟩ := hinh
-            rcases Nat.lt_or_ge n (i0 + 9) with hn9 | hn9
-            · exact nH ⟨i0, by omega, hn9, hr, hz⟩
-            · have hj := ((MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hr hz).2.2 rfl).1
-              exact no (i0 + 9) (by omega) hn9 (b_of_handler hj)
+            rcases Nat.lt_or_ge n (i0 + 6) with hn6 | hn6
+            · exact nH ⟨i0, by omega, hn6, hr, hz⟩
+            · exact no (i0 + 6) (by omega) hn6 (b_of_handlerChk hr hz)
           · exact noB (b_of_produced hprod (outS _ (by omega) hi) (outW _ (by omega) hi) hnh hinh)
     · have hop : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some ca.op := call_opAt ca hfn hp.symm
       rcases goto_op ca hr with ⟨l, hl⟩ | ⟨l, hl⟩ | ⟨cc, l, hl⟩ | ⟨reg, m, hl⟩ | ⟨reg, imm, hl⟩
@@ -329,10 +327,9 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
                   exact hbv0
                 have hr0 : AtHandlerResolver P (τ.st i0) :=
                   ⟨⟨c', by rw [f0, p0]; exact hcal', hcr'⟩, q', p0, by rw [f0]; exact hres'⟩
-                rcases Nat.lt_or_ge n (i0 + 9) with hn9 | hn9
-                · exact nH ⟨i0, by omega, hn9, hr0, hreg0⟩
-                · have hj8 := ((MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hr0 hreg0).2.2 rfl).1
-                  exact no (i0 + 9) (by omega) hn9 (b_of_handler hj8)
+                rcases Nat.lt_or_ge n (i0 + 6) with hn6 | hn6
+                · exact nH ⟨i0, by omega, hn6, hr0, hreg0⟩
+                · exact no (i0 + 6) (by omega) hn6 (b_of_handlerChk hr0 hreg0)
               · exact (noB (b_of_handler ⟨q', c', l, hpc6, hcal', hcr', hres', hop, hcond⟩)).elim
             · exact (noB (b_of_unwind (.inl ⟨l, hop, not_produced_of_fold T hf hp.symm hr np' lp hl, hj, hcond⟩))).elim
       · exact (outW i hki (by omega) (callInd_window hP h0 hz thunk T hin' hf hp.symm hr lp hl)).elim
@@ -340,10 +337,9 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
         obtain ⟨j, rfl, res⟩ := cmpRI_after h0 hz thunk T hin' hf hp.symm hr lp hl
         by_cases z : (τ.st (j + 1)).m.regs P.arch.retReg = 0
         · by_cases hh : AtHandlerResolver P (τ.st j)
-          · rcases Nat.lt_or_ge n (j + 9) with hn9 | hn9
-            · exact nH ⟨j, by omega, hn9, hh, z⟩
-            · have hj := ((MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hh z).2.2 rfl).1
-              exact no (j + 9) (by omega) hn9 (b_of_handler hj)
+          · rcases Nat.lt_or_ge n (j + 6) with hn6 | hn6
+            · exact nH ⟨j, by omega, hn6, hh, z⟩
+            · exact no (j + 6) (by omega) hn6 (b_of_handlerChk hh z)
           · have hip : InProp P τ.st (j + 1) := .inr ⟨j, by omega, by omega, res, hh, z⟩
             rcases Nat.lt_or_ge k (j + 1) with hlt | hge
             · exact no (j + 1) hlt (by omega) (.inr (.inr (.inr (.inl hip))))

@@ -644,12 +644,22 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
         rw [hop] at h1
         cases h1
         exact ResolverOp.notEnd ho h2
-    · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hij) with h' | rfl
-      · exact (mid i0 h' (by omega)).noHandler h
-      · obtain ⟨_, _, l, _, -, -, -, h1, -⟩ := h
-        rw [hop] at h1
-        cases h1
-        cases ho <;> simp_all
+    · rcases h with h | ⟨i0, heq, hr, hz⟩
+      · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hij) with h' | rfl
+        · exact (mid i0 h' (by omega)).noHandler h
+        · obtain ⟨_, _, l, _, -, -, -, h1, -⟩ := h
+          rw [hop] at h1
+          cases h1
+          cases ho <;> simp_all
+      · rcases Nat.lt_or_ge i i0 with hlt | hge
+        · obtain ⟨⟨_, hc', -⟩, -⟩ := hr
+          cases hc'.symm.trans (mid i0 hlt (by omega)).quiet
+        · rcases Nat.eq_or_lt_of_le hge with rfl | hlt'
+          · omega
+          · rcases Nat.lt_or_ge i0 k with hik | hik
+            · exact R.inh ⟨i0, hik, by omega, hr, hz⟩
+            · obtain ⟨⟨_, hc', -⟩, -⟩ := hr
+              cases hc'.symm.trans (pass i0 hik hlt').call
 
 /-- **The walk stays in a tail call's resolver**: its `Barrier` is the call's own step and the walk goes on at its
 `Float`. -/
