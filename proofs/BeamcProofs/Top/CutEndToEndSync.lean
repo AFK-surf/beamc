@@ -5634,10 +5634,10 @@ theorem relR_drain_of_commute_closed
     obtain ⟨p0D, hpid0, hworld0⟩ := hpairD pair0
     obtain ⟨p'D, _, _⟩ := hpairD pair'
     obtain ⟨hsrcD, _, _⟩ := hsrcComm s0 s' events span.sourceStep
-    have hdet' := hdet_of_commute_segment span.segment (fun x => drainState x pending w')
-      (fun x y ev h => (htgtComm x y ev h).1)
     obtain ⟨hpid, hworld, hR⟩ := relR_pre_drain_of_commute p0D p'D span hk pref hsrcD htgtComm
-      hdet' hpid0 hworld0
+      (hdet_of_commute_segment span.segment (fun x => drainState x pending w')
+        (fun x y ev h => (htgtComm x y ev h).1))
+      hpid0 hworld0
     exact ⟨hpid, hworld, j - k, hR⟩
   | @post s0 t0 s' t' t events raw pre n j k r0 span hjk hk pref tail ih =>
     obtain ⟨ihPid, ihWorld, r0', tailD⟩ := ih
@@ -5645,10 +5645,10 @@ theorem relR_drain_of_commute_closed
     obtain ⟨_, hsegPid, hsegWorld⟩ := segment_drain_of_commute span.segment htgtComm
     have ht0p : t0.process.pid = s0.process.pid := by rw [← hsegPid, ihPid, hsrcPid]
     have ht0w : t0.process.world = s0.process.world := by rw [← hsegWorld, ihWorld, hsrcWorld]
-    have hdet' := hdet_of_commute_segment span.segment (fun x => drainState x pending w')
-      (fun x y ev h => (htgtComm x y ev h).1)
     obtain ⟨hpid, hworld, hR⟩ := relR_post_drain_of_commute span hjk hk pref tailD hsrcD htgtComm
-      hdet' ht0p ht0w hsrcPid hsrcWorld
+      (hdet_of_commute_segment span.segment (fun x => drainState x pending w')
+        (fun x y ev h => (htgtComm x y ev h).1))
+      ht0p ht0w hsrcPid hsrcWorld
     exact ⟨hpid, hworld, n - k + r0', hR⟩
   | @stop s t atEnd setup r noNext prelude quiet hmatch =>
     obtain ⟨preludeD, _, _⟩ := segment_drain_of_commute prelude htgtComm
