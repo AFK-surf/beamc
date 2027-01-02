@@ -2679,7 +2679,6 @@ theorem prim_bo_row_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         rw [← e.2.2.1]; exact h1
       | some _ =>
         obtain ⟨⟨_, ar3, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        dsimp only at h
         split at h
         · simp at h
         · obtain ⟨ps2, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
