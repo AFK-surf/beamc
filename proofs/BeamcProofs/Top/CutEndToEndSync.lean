@@ -12981,8 +12981,9 @@ theorem liftGuard_sourceStep_nonquiet_drain_bif
         (fun mm ff xs next md _ => hcont mm ff xs next md)
         (fun op args dsts fail h => by
           have ⟨hbo, hdst, hfail⟩ := hbifExec op args dsts fail (by
-            cases ins <;> first | exact hfetch | exact h.elim)
-          exact fullBeam_exec_bif_nonquiet_drain hbo hne hdst hfail h) hnext
+            cases ins <;> first | (rw [← h]; exact hfetch) | cases h)
+          rw [h] at hnext ⊢
+          exact fullBeam_exec_bif_nonquiet_drain hbo hne hdst hfail hnext) hnext
   | extended tables code =>
     dsimp only at hstep hbifExec
     cases hfetch : (code s.currentModule)[s.frame.point.pc]? with
@@ -12999,8 +13000,9 @@ theorem liftGuard_sourceStep_nonquiet_drain_bif
           (fun mm ff xs next md _ => hcont mm ff xs next md)
           (fun op args dsts fail h => by
             have ⟨hbo, hdst, hfail⟩ := hbifExec op args dsts fail (by
-              cases ins <;> first | exact hfetch | exact h.elim)
-            exact fullBeam_exec_bif_nonquiet_drain hbo hne hdst hfail h) hnext
+              cases ins <;> first | (rw [← h]; exact hfetch) | cases h)
+            rw [h] at hnext ⊢
+            exact fullBeam_exec_bif_nonquiet_drain hbo hne hdst hfail hnext) hnext
       | guard _ =>
         obtain ⟨hD, _, _⟩ := liftGuard_guard_select_drain (pending := pending) (w' := w')
           (by rw [hfetch]; trivial) hnext
