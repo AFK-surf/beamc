@@ -8957,8 +8957,7 @@ theorem fullSsa_execPrim_drain_of_quiet
     (hq : eraseInternalEvents ev = [])
     (hnext : FullSsa.execPrim runtime s block = .next ev s') :
     FullSsa.execPrim runtime (drainState s pending w') block =
-      .next ev { s' with process := { s'.process with world := w',
-        mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } } ∧
+      .next ev { s' with process := { pid := s'.process.pid, reds := s'.process.reds, heap := s'.process.heap, mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending, world := w' } } ∧
     s'.process.pid = s.process.pid ∧
     s'.process.world = s.process.world := by
   unfold FullSsa.execPrim at hnext ⊢
@@ -9019,13 +9018,12 @@ theorem fullSsa_execPrim_drain_of_quiet
           hf, FullMachine.State.raise, drainState, drainProc]
         have huD' : FullMachine.unwind
             { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending }
-            exc s.frame s.stack = .next b { s' with process := { s'.process with world := w',
-              mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } } := by
+            exc s.frame s.stack = .next b { s' with process := { pid := s'.process.pid, reds := s'.process.reds, heap := s'.process.heap, mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending, world := w' } } := by
           have hgen : ∀ (stk : List FullMachine.Continuation) (fr : FullMachine.Frame)
               (mb : Mailbox),
               FullMachine.unwind proc exc fr stk = .next b s' →
               FullMachine.unwind { proc with world := w', mailbox := mb } exc fr stk =
-                .next b { s' with process := { s'.process with world := w', mailbox := mb } } := by
+                .next b { s' with process := { pid := s'.process.pid, reds := s'.process.reds, heap := s'.process.heap, mailbox := mb, world := w' } } := by
             intro stk
             induction stk with
             | nil =>
