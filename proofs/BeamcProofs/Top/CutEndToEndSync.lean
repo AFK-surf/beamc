@@ -7824,4 +7824,64 @@ theorem fullSsa_execPrim_done_drain_of_eval
           rw [hresD]
           exact hdone
 
+/-- `FullSsa.execPrim` returning `.stuck` is preserved identically under `drainState` whenever
+`block.op.eval` commutes with `drainProc`. -/
+theorem fullSsa_execPrim_stuck_drain_of_eval
+    {runtime : Runtime World} {s : FullMachine.State World}
+    {block : FullSsa.PrimBlock}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (heval : ∀ args,
+      match block.op.eval runtime s.currentModule s.process args with
+      | .values defs proc tr =>
+        block.op.eval runtime s.currentModule (drainState s pending w').process args =
+        .values defs (drainProc proc pending w') tr
+      | .failed exc proc tr =>
+        block.op.eval runtime s.currentModule (drainState s pending w').process args =
+        .failed exc (drainProc proc pending w') tr
+      | .malformed =>
+        block.op.eval runtime s.currentModule (drainState s pending w').process args = .malformed)
+    (hstuck : FullSsa.execPrim runtime s block = .stuck) :
+    FullSsa.execPrim runtime (drainState s pending w') block = .stuck := by
+  unfold FullSsa.execPrim at hstuck ⊢
+  cases hargs : block.args.mapM (FullSsa.Operand.read s.frame.regs) with
+  | none =>
+    simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hargs]
+  | some args =>
+    have hsp := heval args
+    simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hargs] at hstuck ⊢
+    cases he : block.op.eval runtime s.currentModule s.process args with
+    | malformed =>
+      rw [he] at hsp hstuck
+      rw [show (drainState s pending w').currentModule = s.currentModule from rfl, hsp]
+    | values defs proc tr =>
+      rw [he] at hsp hstuck
+      rw [show (drainState s pending w').currentModule = s.currentModule from rfl, hsp]
+      dsimp only at hstuck ⊢
+      cases hbr : FullSsa.bindResults s.frame.regs block.replacements defs with
+      | none =>
+        rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hbr]
+      | some params =>
+        rw [hbr] at hstuck
+        simp [FullMachine.State.advance, TracedStep.prepend] at hstuck
+    | failed exc proc tr =>
+      rw [he] at hsp hstuck
+      rw [show (drainState s pending w').currentModule = s.currentModule from rfl, hsp]
+      cases hfb : block.failBlock with
+      | some fb =>
+        simp only [hfb, FullMachine.jump, FullMachine.State.charge,
+          FullMachine.State.atPc, TracedStep.prepend] at hstuck
+        by_cases hle : fb ≤ s.frame.point.pc <;>
+          simp [hle, TracedStep.prepend] at hstuck
+      | none =>
+        simp only [hfb, FullMachine.State.raise, TracedStep.prepend] at hstuck ⊢
+        cases hres : FullMachine.unwind proc exc s.frame s.stack with
+        | next _ _ => simp [hres] at hstuck
+        | blocked _ _ => simp [hres] at hstuck
+        | done _ _ => simp [hres] at hstuck
+        | stuck =>
+          have hresD := unwind_stuck_drain (pending := pending) (w' := w') hres
+          rw [hres] at hstuck
+          dsimp only [drainState]
+          rw [hresD]
+
 end BeamcProofs.Top.CutEndToEndSync
