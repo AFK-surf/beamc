@@ -2072,7 +2072,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           · refine h1.move.congr fun i0 x0 _ _ => ?_
             cases hloc : Callee.lvlLoc P.arch P.prog K0.call 0 i0 x0 with
             | reg r => rfl
-            | mem a => simp only [entryWord, MachEv.State.read, hmem9])
+            | slot a => simp only [entryWord, MachEv.State.read, hmem9])
     · exact stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [Ks.terms]; nofun) (by rw [Ks.terms]; rfl) sat_k
         ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩
         (fun a sa ka => ka) stack pk hst' (fun _ => hhd') free (.of_eq rfl) (fun _ _ => by exact ⟨rfl, rfl, rfl⟩)
