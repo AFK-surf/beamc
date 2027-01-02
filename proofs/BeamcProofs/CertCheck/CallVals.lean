@@ -604,7 +604,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
         unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_TAIL_FUN; decide)
   · -- a raised row: a `CallBif` is impossible; a `CallDirect` with `some edge` is a caught direct call (U1)
     have hre := raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais
-    rcases hre with ⟨_, _, _, _, _, hbif⟩ | ⟨ds0, fn0, xs0, t0, hcd, hd1⟩ | ⟨_, _, _, hmp⟩
+    rcases hre with ⟨_, _, _, _, _, hbif⟩ | ⟨ds0, fn0, xs0, t0, hcd, hd1⟩ | ⟨_, _, _, hmp⟩ | ⟨_, _, _, hbs⟩
     · exfalso
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais
       rcases tk with ⟨-, -, key, _, _, _, _, _, hkey, hp, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hp, -⟩ <;>
@@ -790,6 +790,13 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
         rw [hbz] at hb1; cases hb1
         obtain ⟨_, _, _, _, _, rfl, -, -, -, -⟩ := key_callDirect hkey (h.symm.trans hopE)
         rw [hmp] at hins; cases hins
+    · exfalso
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais
+      rcases tk with ⟨-, -, key, _, _, _, _, _, hkey, hp, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hp, -⟩ <;>
+      · obtain ⟨bar, hb1, h, -⟩ := pair_barrier_op hp
+        rw [hbz] at hb1; cases hb1
+        obtain ⟨_, _, _, _, _, rfl, -, -, -, -⟩ := key_callDirect hkey (h.symm.trans hopE)
+        rw [hbs] at hins; cases hins
   have r' : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z' :=
     ⟨h2.going, h2.blk, h2.hbu, h2.hsb, h2.harm, h2.rows.tail hstep, hl⟩
   have fF := endFacts_sync hA hs (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 r')

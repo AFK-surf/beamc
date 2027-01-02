@@ -678,12 +678,12 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := er
   have hnas : BeamcProofs.SsaSym.Ext.addSub ins = false := by
     rcases raised_call_exc (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with
-      ⟨_, _, _, _, _, hcbR⟩ | ⟨_, _, _, _, hcdR, -⟩ | ⟨_, _, _, hcbR⟩ <;>
+      ⟨_, _, _, _, _, hcbR⟩ | ⟨_, _, _, _, hcdR, -⟩ | ⟨_, _, _, hcbR⟩ | ⟨_, _, _, hcbR⟩ <;>
     · obtain rfl := Option.some.inj (hins.symm.trans (by first | exact hcbR | exact hcdR))
       rfl
   have hnfs : BeamcProofs.SsaSym.Ext.funArityPrim ins = false := by
     rcases raised_call_exc (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with
-      ⟨_, _, _, _, _, hcbR⟩ | ⟨_, _, _, _, hcdR, -⟩ | ⟨_, _, _, hcbR⟩ <;>
+      ⟨_, _, _, _, _, hcbR⟩ | ⟨_, _, _, _, hcdR, -⟩ | ⟨_, _, _, hcbR⟩ | ⟨_, _, _, hcbR⟩ <;>
     · obtain rfl := Option.some.inj (hins.symm.trans (by first | exact hcbR | exact hcdR))
       rfl
   have hkey0 : ∃ key, certcheck_mach.path_check.barrier_key ins = ok (some key) := by
@@ -752,9 +752,10 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       have e1 := Option.some.inj h'
       have hd : ds.val.length = 1 := by
         rcases raised_call_exc (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with
-          ⟨_, _, _, _, _, hcb⟩ | ⟨_, _, _, _, hcd, hd⟩ | ⟨_, _, _, hpr⟩
+          ⟨_, _, _, _, _, hcb⟩ | ⟨_, _, _, _, hcd, hd⟩ | ⟨_, _, _, hpr⟩ | ⟨_, _, _, hpr⟩
         · have := Option.some.inj (hins.symm.trans hcb); rw [← e1] at this; cases this
         · have := Option.some.inj (hins.symm.trans hcd); rw [← e1] at this; cases this; exact hd
+        · have := Option.some.inj (hins.symm.trans hpr); rw [← e1] at this; cases this
         · have := Option.some.inj (hins.symm.trans hpr); rw [← e1] at this; cases this
       have htt' : t = t' := by
         rw [← e1] at hsym
@@ -854,9 +855,10 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       subst e1
       have hd : ds.val.length = 1 := by
         rcases raised_call_exc (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with
-          ⟨_, _, _, _, _, hcb⟩ | ⟨_, _, _, _, hcd, hd⟩ | ⟨_, _, _, hpr⟩
+          ⟨_, _, _, _, _, hcb⟩ | ⟨_, _, _, _, hcd, hd⟩ | ⟨_, _, _, hpr⟩ | ⟨_, _, _, hpr⟩
         · cases (Option.some.inj (hins.symm.trans hcb))
         · have := Option.some.inj (hins.symm.trans hcd); cases this; exact hd
+        · cases (Option.some.inj (hins.symm.trans hpr))
         · cases (Option.some.inj (hins.symm.trans hpr))
       have htt' : t = t' := Option.some.inj ((callDirect_sym_exit hsym hd).symm.trans hx)
       rw [htt'] at pc'

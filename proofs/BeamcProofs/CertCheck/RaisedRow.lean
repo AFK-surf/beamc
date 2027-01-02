@@ -716,6 +716,7 @@ def RaisedOff (X : CutCtx World) : Prop :=
       RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z →
       RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z → z.2.1.next_pair.val = psT.bars.val.length →
       (∀ ds pa t, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds .MapGetElements pa (some t))) →
+      (∀ ds pa t, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds .BsStartMatch pa (some t))) →
       SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin
 
 end BeamcProofs.CertCheck.CutWalk
