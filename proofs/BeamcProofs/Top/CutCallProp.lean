@@ -536,8 +536,64 @@ theorem callFunc_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool
         · rename_i e
           rw [e] at hb4
           exact .inr (.inr (.inr hb4))
-        · exact absurd h (arithChecked_callFunc (by rw [deref_val]; exact hop'))
+        · rename_i e
+          rw [e] at hb4
+          exact .inr (.inr (.inr hb4))
+        · intro hx
+          obtain ⟨b5, hb5, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          cases b5 with
+          | true => exact arithChecked_callFunc (by rw [deref_val]; exact hop') hb5
+          | false => exact not_handlerChecked_of (by rw [deref_val]; exact hop') (by rintro _ ⟨⟩) (by rintro _ _ ⟨⟩) hx
     · simp at h
+
+private theorem not_handlerChecked_of {ops : Slice beamc_core.mach.MachOp} {labels : Slice Std.Usize}
+    {nb : Std.Usize} {cret : Std.U8} {k : Std.Usize} {op : beamc_core.mach.MachOp}
+    (hop : ops.val[k.val]? = some op)
+    (na : ∀ n, op ≠ .CallRt .ApplyMfa n) (ni : ∀ r n, op ≠ .CallInd r n) :
+    mach_verify.segprod.handler_checked ops labels nb cret k ≠ ok true := by
+  intro h
+  unfold mach_verify.segprod.handler_checked at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  have htr : ∀ pos, mach_verify.segprod.handler_tramp_at ops labels nb cret pos = ok true →
+      ∃ n, ops.val[pos.val]? = some (.CallRt .ApplyMfa n) := by
+    intro pos ht
+    unfold mach_verify.segprod.handler_tramp_at at ht
+    dsimp only at ht
+    obtain ⟨i, -, ht⟩ := (bind_eq_ok _ _ _).mp ht
+    split at ht; · cases Result.ok_injective ht
+    obtain ⟨mo, hmo, ht⟩ := (bind_eq_ok _ _ _).mp ht
+    obtain ⟨b0, hb0, ht⟩ := (bind_eq_ok _ _ _).mp ht
+    split at ht
+    · rename_i hb0t
+      have hb0e : b0 = true := by simpa using hb0t
+      rw [hb0e] at hb0
+      have hget : ops.val[pos.val]? = some mo := sget hmo
+      cases mo with
+      | CallRt sym n =>
+        cases sym with
+        | ApplyMfa => exact ⟨n, hget⟩
+        | _ => simp [mach_verify.segprod.is_apply_mfa] at hb0
+      | _ => simp [mach_verify.segprod.is_apply_mfa] at hb0
+    · cases Result.ok_injective ht
+  cases b with
+  | true =>
+    obtain ⟨n, hn⟩ := htr k hb
+    rw [hop] at hn
+    exact na n (Option.some.inj hn)
+  | false =>
+    split at h; swap; · cases Result.ok_injective h
+    obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h; swap; · cases Result.ok_injective h
+    rename_i hb1t
+    have hb1e : b1 = true := by simpa using hb1t
+    rw [hb1e] at hb1
+    have hget : ops.val[k.val]? = some mo := sget hmo
+    rw [hop] at hget
+    cases Option.some.inj hget
+    cases op with
+    | CallInd r n => exact ni r n rfl
+    | _ => simp [mach_verify.segprod.is_call_ind_of] at hb1
 
 /-- **A `send` that passes**: the folded check against the non-value follows. -/
 theorem send_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
@@ -580,6 +636,7 @@ theorem send_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
   | false =>
     unfold mach_verify.segprod.own_checked mach_verify.segprod.arith_checked at h
     simp [hats, mach_verify.segprod.is_bif_direct, mach_verify.segprod.is_arith_call] at h
+    exact not_handlerChecked_of (by rw [deref_val]; exact hop) (by rintro _ ⟨⟩) (by rintro _ _ ⟨⟩) h
 
 /-- From op `a` the function leaves with the return register as it is. -/
 def Leaves (ops : List beamc_core.mach.MachOp) (frame : Std.U32) (a : Nat) : Prop :=
@@ -785,8 +842,9 @@ theorem indirect_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool
     (h : mach_verify.segprod.call_checked low nt mf labels nb arg1 arg2 cret frame k = ok true)
     (hop : mf.ops.val[k.val]? = some op)
     (hc : (∃ r n, op = .CallInd r n) ∨ (∃ n, op = .CallRt .ApplyMfa n) ∨ ∃ n, op = .CallRt .ApplyFun n) :
-    ∃ v, mach_verify.segprod.exc_value op = ok (some v) ∧
-      mach_verify.segprod.check_follows (alloc.vec.Vec.deref mf.ops) labels nb cret frame v k = ok true := by
+    (∃ v, mach_verify.segprod.exc_value op = ok (some v) ∧
+      mach_verify.segprod.check_follows (alloc.vec.Vec.deref mf.ops) labels nb cret frame v k = ok true) ∨
+      mach_verify.segprod.handler_checked (alloc.vec.Vec.deref mf.ops) labels nb cret k = ok true := by
   unfold mach_verify.segprod.call_checked at h
   obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hl, em⟩ := vidx_ok _ _ _ hmo
@@ -833,50 +891,31 @@ theorem indirect_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool
     split at h
     · rename_i e
       rw [e] at hb3
-      exact ⟨v, ho, hb3⟩
+      exact .inl ⟨v, ho, hb3⟩
     · obtain ⟨b4, hb4, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
       · rename_i e
         rw [e] at hb4
         obtain ⟨⟨f, n, e, -⟩, -⟩ := ownChecked_inv hb4
         exact (nd f n (by rw [← deref_val]; exact e)).elim
-      · unfold mach_verify.segprod.arith_checked at h
-        obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
-        have hmo' : mf.ops.val[k.val]? = some mo := by
-          have := sget hmo
-          rw [deref_val] at this
-          exact this
-        have heq_mo : mo = op := Option.some.inj (hmo'.symm.trans hop)
-        subst heq_mo
-        obtain ⟨b5, hb5, h⟩ := (bind_eq_ok _ _ _).mp h
-        rcases hc with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
-          (have hb5t : b5 = true := by
-             simp only [mach_verify.segprod.term_result] at hb5
-             exact (Result.ok_injective hb5).symm
-           subst hb5t
-           simp only [↓reduceIte] at h
-           obtain ⟨b6, hb6, h⟩ := (bind_eq_ok _ _ _).mp h
-           split at h
-           · rename_i e
-             rw [e] at hb6
-             exact ⟨v, ho, hb6⟩
-           · obtain ⟨b7, hb7, h⟩ := (bind_eq_ok _ _ _).mp h
-             split at h
-             · rename_i e
-               rw [e] at hb7
-               obtain ⟨⟨f, n, e, -⟩, -⟩ := ownChecked_inv hb7
-               exact (nd f n (by rw [← deref_val]; exact e)).elim
-             · unfold mach_verify.segprod.arith_checked at h
-               obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
-               have hmo1' : mf.ops.val[k.val]? = some mo1 := by
-                 have := sget hmo1; rw [deref_val] at this; exact this
-               obtain rfl : mo1 = _ := Option.some.inj (hmo1'.symm.trans hop)
-               obtain ⟨b8, hb8, h⟩ := (bind_eq_ok _ _ _).mp h
-               have hb8f : b8 = false := by
-                 simp only [mach_verify.segprod.is_arith_call] at hb8
-                 exact (Result.ok_injective hb8).symm
-               subst hb8f
-               exact absurd (Result.ok_injective h) (by simp))
+      · obtain ⟨b5_ac, hb5_ac, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · rename_i e
+          rw [e] at hb5_ac
+          unfold mach_verify.segprod.arith_checked at hb5_ac
+          obtain ⟨mo, hmo, hb5_ac⟩ := (bind_eq_ok _ _ _).mp hb5_ac
+          have hmo' : mf.ops.val[k.val]? = some mo := by
+            have := sget hmo; rw [deref_val] at this; exact this
+          have heq_mo : mo = op := Option.some.inj (hmo'.symm.trans hop)
+          subst heq_mo
+          obtain ⟨b5, hb5, hb5_ac⟩ := (bind_eq_ok _ _ _).mp hb5_ac
+          rcases hc with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
+            (have hb5f : b5 = false := by
+               simp only [mach_verify.segprod.is_arith_call] at hb5
+               exact (Result.ok_injective hb5).symm
+             subst hb5f
+             cases Result.ok_injective hb5_ac)
+        · exact .inr h
   · simp at h
 
 private theorem comparedNext_of {ops : Slice beamc_core.mach.MachOp} {cret : Std.U8} {v : Std.U64}
