@@ -292,11 +292,12 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
   obtain ⟨imm5, rfl⟩ := hmo5
   -- helper: `state = 4#u8` exits `prop_from_loop` with `4#u8`
   have loop_four : ∀ (ix : Usize) (hp' : Bool),
-      mach_verify.segprod.prop_from_loop p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp
-        p.ri.ctx p.ri.reds p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame p.steps
-        p.ends p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret 4#u8 ix hp' = ok 4#u8 := by
+      loop (fun (state1, i11, hopped1) => mach_verify.segprod.prop_from_loop.body
+        p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.reds
+        p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame p.steps p.ends
+        p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret state1 i11 hopped1)
+      (4#u8, ix, hp') = ok 4#u8 := by
     intro ix hp'
-    unfold mach_verify.segprod.prop_from_loop
     rw [loop.eq_1]
     unfold mach_verify.segprod.prop_from_loop.body
     simp
@@ -304,67 +305,69 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp) mf.ops j = ok op := by
     intro j op hj
     simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, alloc.vec.Vec.getElem?_Nat_eq, hj]
-  -- unfold step 1 (`at_ + 1`)
+  -- unfold step 1 (`at_ + 1`: `MovRI r0 TNV`)
   unfold mach_verify.segprod.prop_from_loop at hst
   rw [loop.eq_1] at hst
-  unfold mach_verify.segprod.prop_from_loop.body at hst
-  dsimp only at hst
+  obtain ⟨cf1, hcf1, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
+  dsimp only at hcf1
+  unfold mach_verify.segprod.prop_from_loop.body at hcf1
   have hlt1 : i1 < alloc.vec.Vec.len mf.ops := by change i1.val < mf.ops.val.length; omega
   rw [if_pos (by decide : (0#u8 : U8) < 3#u8), if_pos hlt1,
-    idx_eq (by rw [hi1v]; exact hop7)] at hst
-  simp only [Std.bind_ok, ite_true] at hst
+    idx_eq (by rw [hi1v]; exact hop7)] at hcf1
+  simp only [Std.bind_ok, ite_true] at hcf1
   by_cases hrc : r0 = p.ri.cret
   swap
-  · rw [if_neg hrc] at hst
-    simp only [Std.bind_ok] at hst
-    obtain ⟨i2, -, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
-    have h4eq : loop (fun (state1, i11, hopped1) => mach_verify.segprod.prop_from_loop.body
-        p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.reds
-        p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame p.steps p.ends
-        p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret state1 i11 hopped1)
-      (4#u8, i2, false) = ok 4#u8 := loop_four i2 false
-    rw [h4eq] at hst
+  · rw [if_neg hrc] at hcf1
+    simp only [Std.bind_ok] at hcf1
+    obtain ⟨i2, -, hcf1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcf1
+    have hcf1' := Result.ok_injective hcf1
+    subst hcf1'
+    dsimp only at hst
+    rw [loop_four i2 false] at hst
     cases Result.ok_injective hst
-  rw [if_pos hrc] at hst
+  rw [if_pos hrc] at hcf1
   have hst1 : ∃ s1 : U8, (s1 = 1#u8 ∨ s1 = 2#u8) ∧
       ∃ i2 : Usize, i2.val = at_.val + 2 ∧
-        mach_verify.segprod.prop_from_loop p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp
-          p.ri.ctx p.ri.reds p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame p.steps
-          p.ends p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret s1 i2 false = ok 3#u8 := by
+        loop (fun (state1, i11, hopped1) => mach_verify.segprod.prop_from_loop.body
+          p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.reds
+          p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame p.steps p.ends
+          p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret state1 i11 hopped1)
+        (s1, i2, false) = ok 3#u8 := by
     cases hso : core.option.Option.is_some p.frame with
     | true =>
-      rw [hso, if_pos rfl] at hst
-      simp only [Std.bind_ok] at hst
-      obtain ⟨i2, hi2, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
+      rw [hso, if_pos rfl] at hcf1
+      simp only [Std.bind_ok] at hcf1
+      obtain ⟨i2, hi2, hcf1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcf1
+      have hcf1' := Result.ok_injective hcf1
+      subst hcf1'
       have hv2 : i2.val = at_.val + 2 := by
-        have e := UScalar.add_equiv i1 1#usize; rw [hi2] at e; exact (by omega : i2.val = at_.val + 2)
-      exact ⟨1#u8, .inl rfl, i2, hv2, by unfold mach_verify.segprod.prop_from_loop; exact hst⟩
+        have e := UScalar.add_equiv i1 1#usize; rw [hi2] at e; dsimp only at e; omega
+      exact ⟨1#u8, .inl rfl, i2, hv2, hst⟩
     | false =>
-      rw [hso, if_neg (by decide)] at hst
-      simp only [Std.bind_ok] at hst
-      obtain ⟨i2, hi2, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
+      rw [hso, if_neg (by decide)] at hcf1
+      simp only [Std.bind_ok] at hcf1
+      obtain ⟨i2, hi2, hcf1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcf1
+      have hcf1' := Result.ok_injective hcf1
+      subst hcf1'
       have hv2 : i2.val = at_.val + 2 := by
-        have e := UScalar.add_equiv i1 1#usize; rw [hi2] at e; exact (by omega : i2.val = at_.val + 2)
-      exact ⟨2#u8, .inr rfl, i2, hv2, by unfold mach_verify.segprod.prop_from_loop; exact hst⟩
+        have e := UScalar.add_equiv i1 1#usize; rw [hi2] at e; dsimp only at e; omega
+      exact ⟨2#u8, .inr rfl, i2, hv2, hst⟩
   obtain ⟨s1, hs1, i2, hi2v, hst⟩ := hst1
   have hs1_lt : s1 < 3#u8 := by rcases hs1 with rfl | rfl <;> decide
   have hs1_gt : s1 > 0#u8 := by rcases hs1 with rfl | rfl <;> decide
-  have hloop4 : ∀ (ix : Usize) (hp' : Bool),
-      loop (fun (state1, i11, hopped1) => mach_verify.segprod.prop_from_loop.body
-        p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.reds
-        p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame p.steps p.ends
-        p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret state1 i11 hopped1)
-      (4#u8, ix, hp') = ok 4#u8 := fun ix hp' => loop_four ix hp'
   -- unfold step 2 (`at_ + 2`: `Jmp l_chk`)
-  unfold mach_verify.segprod.prop_from_loop at hst
   rw [loop.eq_1] at hst
-  unfold mach_verify.segprod.prop_from_loop.body at hst
-  dsimp only at hst
+  obtain ⟨cf2, hcf2, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
+  dsimp only at hcf2
+  unfold mach_verify.segprod.prop_from_loop.body at hcf2
   have hlt2 : i2 < alloc.vec.Vec.len mf.ops := by change i2.val < mf.ops.val.length; omega
-  rw [if_pos hs1_lt, if_pos hlt2, idx_eq (by rw [hi2v]; exact hop8)] at hst
-  simp only [Std.bind_ok, Bool.false_eq_true, ite_false, if_pos hs1_gt] at hst
-  obtain ⟨⟨s2, i12, hp2⟩, hjm, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
-  obtain ⟨i3, hi3, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
+  rw [if_pos hs1_lt, if_pos hlt2, idx_eq (by rw [hi2v]; exact hop8)] at hcf2
+  simp only [Std.bind_ok, Bool.false_eq_true, ite_false, if_pos hs1_gt] at hcf2
+  obtain ⟨⟨s2, i12, hp2⟩, hjm, hcf2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcf2
+  obtain ⟨i3, hi3, hcf2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcf2
+  have hcf2' := Result.ok_injective hcf2
+  subst hcf2'
+  dsimp only at hst
   obtain ⟨i13, hi13, hjm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hjm
   simp only [lift, Result.ok.injEq] at hi13
   subst hi13
@@ -375,7 +378,7 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
     have hjm_eq := Result.ok_injective hjm
     have hs2_4 : s2 = 4#u8 := (congrArg Prod.fst hjm_eq).symm
     have hhp2 : hp2 = false := (congrArg (fun p => p.2.2) hjm_eq).symm
-    rw [hs2_4, hhp2, hloop4 i3 false] at hst
+    rw [hs2_4, hhp2, loop_four i3 false] at hst
     cases Result.ok_injective hst
   rw [if_pos hne_t] at hjm
   have hpt : p.label_pos.val[l_chk.val]? = some tgt := by
@@ -396,27 +399,33 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
     have hjm_eq := Result.ok_injective hjm
     have hs2_4 : s2 = 4#u8 := (congrArg Prod.fst hjm_eq).symm
     have hhp2 : hp2 = false := (congrArg (fun p => p.2.2) hjm_eq).symm
-    rw [hs2_4, hhp2, hloop4 i3 false] at hst
+    rw [hs2_4, hhp2, loop_four i3 false] at hst
     cases Result.ok_injective hst
   rw [if_pos hne_i] at hjm
   have hlt4 : tgt < alloc.vec.Vec.len mf.ops := by
     change tgt.val < mf.ops.val.length; rw [htv]; exact (List.getElem?_eq_some_iff.mp h4).1
   rw [if_pos hlt4] at hjm
   have hjm_eq := Result.ok_injective hjm
-  obtain ⟨rfl, rfl, rfl⟩ : s2 = s1 ∧ i12 = tgt ∧ hp2 = true := by
-    exact ⟨congrArg Prod.fst hjm_eq, congrArg (fun p => p.2.1) hjm_eq, congrArg (fun p => p.2.2) hjm_eq⟩
+  have hs2_eq : s2 = s1 := (congrArg Prod.fst hjm_eq).symm
+  have hi12_eq : i12 = tgt := (congrArg (fun p => p.2.1) hjm_eq).symm
+  have hhp2_eq : hp2 = true := (congrArg (fun p => p.2.2) hjm_eq).symm
+  subst hs2_eq hi12_eq hhp2_eq
   -- unfold step 3 (`i3 = tgt + 1 = pos + 5`: `CmpRI r0 imm5`)
   have hi3v : i3.val = pos.val + 5 := by
-    have e := UScalar.add_equiv tgt 1#usize; rw [hi3] at e; omega
+    have e := UScalar.add_equiv tgt 1#usize; rw [hi3] at e; dsimp only at e; omega
   rw [loop.eq_1] at hst
-  unfold mach_verify.segprod.prop_from_loop.body at hst
-  dsimp only at hst
+  obtain ⟨cf3, hcf3, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
+  dsimp only at hcf3
+  unfold mach_verify.segprod.prop_from_loop.body at hcf3
   have hlt5 : i3 < alloc.vec.Vec.len mf.ops := by
     change i3.val < mf.ops.val.length; rw [hi3v]; exact (List.getElem?_eq_some_iff.mp hop5).1
-  rw [if_pos hs1_lt, if_pos hlt5, idx_eq (by rw [hi3v]; exact hop5)] at hst
-  simp only [Std.bind_ok] at hst
-  obtain ⟨i4, -, hst⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hst
-  rw [hloop4 i4 true] at hst
+  rw [if_pos hs1_lt, if_pos hlt5, idx_eq (by rw [hi3v]; exact hop5)] at hcf3
+  simp only [Std.bind_ok] at hcf3
+  obtain ⟨i4, -, hcf3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcf3
+  have hcf3' := Result.ok_injective hcf3
+  subst hcf3'
+  dsimp only at hst
+  rw [loop_four i4 true] at hst
   cases Result.ok_injective hst
 
 /-- **After a direct call** of an accepted program: the callee raises nothing (it is in `nt`); or it is
