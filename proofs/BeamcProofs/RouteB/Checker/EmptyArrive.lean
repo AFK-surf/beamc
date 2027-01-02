@@ -794,7 +794,7 @@ private theorem resolver_handler_call_ind3 {p : mach_verify.segprod.Prod}
     | CallInd reg n => exact ⟨reg, n, hmo2_get⟩
     | _ =>
       have hc := (Prod.mk.inj (Result.ok_injective hcall)).2
-      exact absurd (hc.symm.trans hct) (by decide)
+      rw [hct] at hc; cases hc
 
 omit h0 hz thunk hg F T CL hlt hin hB nB R in
 private theorem jcc_cut_ne_noEnd {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
