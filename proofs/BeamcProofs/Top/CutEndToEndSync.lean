@@ -8335,4 +8335,246 @@ theorem callBif_eq_self_of_quiet
     obtain ⟨-, -, rfl⟩ := hc
     simp [eraseInternalEvents, BifRequest.event] at hq
 
+private theorem eraseInternalEvents_prepend_left {a ev : Trace}
+    {x : TracedStep (FullMachine.State World)} {s : FullMachine.State World}
+    (h : TracedStep.prepend a x = .next ev s)
+    (hq : eraseInternalEvents ev = []) :
+    eraseInternalEvents a = [] ∧ ∃ b, x = .next b s ∧ eraseInternalEvents b = [] := by
+  cases x with
+  | next b s' =>
+    simp only [TracedStep.prepend, TracedStep.next.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rw [eraseInternalEvents_append] at hq
+    exact ⟨(List.append_eq_nil_iff.mp hq).1, b, rfl, (List.append_eq_nil_iff.mp hq).2⟩
+  | done _ _ => simp [TracedStep.prepend] at h
+  | blocked _ _ => simp [TracedStep.prepend] at h
+  | stuck => simp [TracedStep.prepend] at h
+
+/-- **Any quiet `FullMachine.invokeResolved` step commutes unconditionally with `drainState`.** -/
+theorem invokeResolved_drain_of_quiet
+    {runtime : Runtime World} {exports : FullMachine.Exports}
+    {s s' : FullMachine.State World} {modAtom funAtom : Nat}
+    {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hq : eraseInternalEvents ev = [])
+    (hnext : FullMachine.invokeResolved runtime exports s modAtom funAtom args mode = .next ev s') :
+    FullMachine.invokeResolved runtime exports (drainState s pending w')
+      modAtom funAtom args mode = .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  refine invokeResolved_drain_of_bif (fun out proc tr hexp hc => ?_) hnext
+  have hnext' := hnext
+  unfold FullMachine.invokeResolved at hnext'
+  rw [hexp, hc] at hnext'
+  dsimp only at hnext'
+  have ⟨htrQ, _⟩ := eraseInternalEvents_prepend_left hnext' hq
+  exact callBif_drain_of_quiet htrQ hc
+
+/-- **Any quiet `FullMachine.invokeExport` step commutes unconditionally with `drainState`.** -/
+theorem invokeExport_drain_of_quiet
+    {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
+    {s s' : FullMachine.State World} {modAtom funAtom : Nat}
+    {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hq : eraseInternalEvents ev = [])
+    (hnext : FullMachine.invokeExport runtime exports funs s modAtom funAtom args mode = .next ev s') :
+    FullMachine.invokeExport runtime exports funs (drainState s pending w')
+      modAtom funAtom args mode = .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  have hcharge : ∀ cost,
+      ((drainState s pending w').charge runtime cost).1 = (s.charge runtime cost).1 ∧
+      ((drainState s pending w').charge runtime cost).2 =
+        drainState (s.charge runtime cost).2 pending w' := by
+    intro cost
+    exact ⟨rfl, by simp [FullMachine.State.charge, drainState, drainProc]⟩
+  unfold FullMachine.invokeExport at hnext ⊢
+  by_cases ha : runtime.isApply modAtom funAtom args.length = true
+  · simp only [ha, ↓reduceIte] at hnext ⊢
+    cases hu : FullMachine.unwrapApply runtime modAtom funAtom args with
+    | call m f xs evs cost =>
+      rw [hu] at hnext
+      dsimp only at hnext ⊢
+      obtain ⟨h1, h2⟩ := hcharge cost
+      rw [h1, h2]
+      obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
+      obtain ⟨_, b2, hb2, hb2Q⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
+      have ⟨hiD, hpid, hworld⟩ := invokeResolved_drain_of_quiet (pending := pending) (w' := w') hb2Q hb2
+      rw [hb2] at hb1
+      simp only [TracedStep.prepend, TracedStep.next.injEq] at hb1 hnext
+      rw [hiD]
+      exact ⟨by simpa [TracedStep.prepend] using hnext, hpid, hworld⟩
+    | localFun funVal m index arity captures xs evs cost =>
+      rw [hu] at hnext
+      dsimp only at hnext ⊢
+      obtain ⟨h1, h2⟩ := hcharge cost
+      rw [h1, h2]
+      obtain ⟨_, b1, hb1, _⟩ := eraseInternalEvents_prepend_left hnext hq
+      obtain ⟨_, b2, hb2, _⟩ := eraseInternalEvents_prepend_left hb1 (by
+        simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
+        rw [← hnext.1, eraseInternalEvents_append] at hq
+        exact (List.append_eq_nil_iff.mp hq).2)
+      have ⟨heD, hpid, hworld⟩ := enterLocalFun_drain (pending := pending) (w' := w') hb2
+      rw [hb2] at hb1
+      simp only [TracedStep.prepend, TracedStep.next.injEq] at hb1 hnext
+      rw [heD]
+      exact ⟨by simpa [TracedStep.prepend] using hnext, hpid, hworld⟩
+    | raise exc evs cost =>
+      rw [hu] at hnext
+      dsimp only at hnext ⊢
+      obtain ⟨h1, h2⟩ := hcharge cost
+      rw [h1, h2]
+      obtain ⟨_, b1, hb1, _⟩ := eraseInternalEvents_prepend_left hnext hq
+      obtain ⟨_, b2, hb2, _⟩ := eraseInternalEvents_prepend_left hb1 (by
+        simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
+        rw [← hnext.1, eraseInternalEvents_append] at hq
+        exact (List.append_eq_nil_iff.mp hq).2)
+      have ⟨hrD, hpid, hworld⟩ := unwind_drain (pending := pending) (w' := w') hb2
+      rw [hb2] at hb1
+      simp only [TracedStep.prepend, TracedStep.next.injEq] at hb1 hnext
+      dsimp only [FullMachine.State.raise, drainState] at hrD ⊢
+      rw [hrD]
+      exact ⟨by simpa [TracedStep.prepend] using hnext, hpid, hworld⟩
+  · simp only [ha, Bool.false_eq_true, ↓reduceIte] at hnext ⊢
+    exact invokeResolved_drain_of_quiet hq hnext
+
+/-- **Any quiet `FullMachine.callExt` step commutes unconditionally with `drainState`.** -/
+theorem callExt_drain_of_quiet
+    {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
+    {s s' : FullMachine.State World} {modAtom funAtom : Nat}
+    {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hq : eraseInternalEvents ev = [])
+    (hnext : FullMachine.callExt runtime exports funs s modAtom funAtom args mode = .next ev s') :
+    FullMachine.callExt runtime exports funs (drainState s pending w')
+      modAtom funAtom args mode = .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  have hcd1 : ((drainState s pending w').charge runtime 1).1 = (s.charge runtime 1).1 := rfl
+  have hcd2 : ((drainState s pending w').charge runtime 1).2 =
+      drainState (s.charge runtime 1).2 pending w' := by
+    simp [FullMachine.State.charge, drainState, drainProc]
+  unfold FullMachine.callExt at hnext ⊢
+  dsimp only at hnext ⊢
+  rw [hcd1, hcd2]
+  obtain ⟨_, b, hb, hbQ⟩ := eraseInternalEvents_prepend_left hnext hq
+  have ⟨hiD, hpid, hworld⟩ := invokeExport_drain_of_quiet (pending := pending) (w' := w') hbQ hb
+  rw [hiD]
+  exact ⟨hnext, hpid, hworld⟩
+
+/-- **Any quiet `FullMachine.apply` step commutes unconditionally with `drainState`.** -/
+theorem apply_drain_of_quiet
+    {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
+    {s s' : FullMachine.State World} {modVal funVal : FullVal}
+    {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hq : eraseInternalEvents ev = [])
+    (hnext : FullMachine.apply runtime exports funs s modVal funVal args mode = .next ev s') :
+    FullMachine.apply runtime exports funs (drainState s pending w')
+      modVal funVal args mode = .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  have hcd1 : ((drainState s pending w').charge runtime 1).1 = (s.charge runtime 1).1 := rfl
+  have hcd2 : ((drainState s pending w').charge runtime 1).2 =
+      drainState (s.charge runtime 1).2 pending w' := by
+    simp [FullMachine.State.charge, drainState, drainProc]
+  unfold FullMachine.apply at hnext ⊢
+  dsimp only at hnext ⊢
+  rw [hcd1, hcd2]
+  cases modVal <;> cases funVal
+  case atom.atom modAtom funAtom =>
+    dsimp only at hnext ⊢
+    obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
+    obtain ⟨_, b2, hb2, hb2Q⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
+    have ⟨hiD, hpid, hworld⟩ := invokeExport_drain_of_quiet (pending := pending) (w' := w') hb2Q hb2
+    rw [hiD]
+    rw [hb2] at hb1
+    simp only [TracedStep.prepend, TracedStep.next.injEq] at hb1 hnext
+    exact ⟨by simpa [TracedStep.prepend] using hnext, hpid, hworld⟩
+  all_goals
+    obtain ⟨_, b1, hb1, _⟩ := eraseInternalEvents_prepend_left hnext hq
+    have ⟨hrD, hpid, hworld⟩ := unwind_drain (pending := pending) (w' := w') hb1
+    dsimp only [FullMachine.State.raise, drainState, drainProc] at hrD ⊢
+    rw [hrD]
+    exact ⟨hnext, hpid, hworld⟩
+
+/-- **Any quiet `FullMachine.callFun` step commutes unconditionally with `drainState`.** -/
+theorem callFun_drain_of_quiet
+    {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
+    {s s' : FullMachine.State World} {funVal : FullVal}
+    {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hq : eraseInternalEvents ev = [])
+    (hnext : FullMachine.callFun runtime exports funs s funVal args mode = .next ev s') :
+    FullMachine.callFun runtime exports funs (drainState s pending w')
+      funVal args mode = .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  have hcd1 : ((drainState s pending w').charge runtime 1).1 = (s.charge runtime 1).1 := rfl
+  have hcd2 : ((drainState s pending w').charge runtime 1).2 =
+      drainState (s.charge runtime 1).2 pending w' := by
+    simp [FullMachine.State.charge, drainState, drainProc]
+  have hra : ∀ (exc : Exception) (evs : Trace),
+      TracedStep.prepend (s.charge runtime 1).1
+        (TracedStep.prepend evs ((s.charge runtime 1).2.raise exc)) = .next ev s' →
+      TracedStep.prepend (s.charge runtime 1).1
+        (TracedStep.prepend evs ((drainState (s.charge runtime 1).2 pending w').raise exc)) =
+          .next ev (drainState s' pending w') ∧
+      s'.process.pid = s.process.pid ∧ s'.process.world = s.process.world := by
+    intro exc evs hr
+    obtain ⟨_, b1, hb1, _⟩ := eraseInternalEvents_prepend_left hr hq
+    obtain ⟨_, b2, hb2, _⟩ := eraseInternalEvents_prepend_left hb1 (by
+      simp only [TracedStep.prepend, TracedStep.next.injEq] at hr
+      rw [← hr.1, eraseInternalEvents_append] at hq
+      exact (List.append_eq_nil_iff.mp hq).2)
+    have ⟨huD, hpid, hworld⟩ := unwind_drain (pending := pending) (w' := w') hb2
+    rw [hb2] at hb1
+    simp only [TracedStep.prepend, TracedStep.next.injEq] at hb1 hr
+    dsimp only [FullMachine.State.raise, drainState, drainProc] at huD ⊢
+    rw [huD]
+    exact ⟨by simpa [TracedStep.prepend] using hr, hpid, hworld⟩
+  unfold FullMachine.callFun at hnext ⊢
+  dsimp only at hnext ⊢
+  rw [hcd1, hcd2]
+  cases funVal with
+  | fn target captures =>
+    dsimp only at hnext ⊢
+    cases target with
+    | «local» modAtom index arity =>
+      dsimp only at hnext ⊢
+      by_cases hlen : args.length ≠ arity
+      · rw [if_pos hlen] at hnext ⊢; exact hra _ _ hnext
+      · rw [if_neg hlen] at hnext ⊢
+        cases hf : funs modAtom index with
+        | none => simp only [hf] at hnext ⊢; exact hra _ _ hnext
+        | some entry =>
+          simp only [hf] at hnext ⊢
+          by_cases hsig : entry.signature = ⟨arity, captures.length⟩
+          · rw [if_pos hsig] at hnext ⊢
+            simp only [FullMachine.enterCall, drainState, TracedStep.prepend] at hnext ⊢
+            cases mode <;> simp only [TracedStep.next.injEq] at hnext ⊢ <;>
+              obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+          · rw [if_neg hsig] at hnext ⊢; exact hra _ _ hnext
+    | exported modAtom funAtom arity =>
+      dsimp only at hnext ⊢
+      by_cases hlen : args.length = arity
+      · rw [if_pos hlen] at hnext ⊢
+        obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
+        obtain ⟨_, b2, hb2, hb2Q⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
+        have ⟨hiD, hpid, hworld⟩ := invokeExport_drain_of_quiet (pending := pending) (w' := w') hb2Q hb2
+        rw [hiD]
+        rw [hb2] at hb1
+        simp only [TracedStep.prepend, TracedStep.next.injEq] at hb1 hnext
+        exact ⟨by simpa [TracedStep.prepend] using hnext, hpid, hworld⟩
+      · rw [if_neg hlen] at hnext ⊢; exact hra _ _ hnext
+    | legacy _ =>
+      dsimp only at hnext ⊢; exact hra _ _ hnext
+  | _ =>
+    dsimp only at hnext ⊢
+    obtain ⟨_, b1, hb1, _⟩ := eraseInternalEvents_prepend_left hnext hq
+    have ⟨hrD, hpid, hworld⟩ := unwind_drain (pending := pending) (w' := w') hb1
+    dsimp only [FullMachine.State.raise, drainState, drainProc] at hrD ⊢
+    rw [hrD]
+    exact ⟨hnext, hpid, hworld⟩
+
 end BeamcProofs.Top.CutEndToEndSync
