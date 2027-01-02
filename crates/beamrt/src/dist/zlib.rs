@@ -93,12 +93,16 @@ pub(crate) struct Deflater {
     out: Vec<u8>,
 }
 
+/// What the state of a `Deflate` takes, at most.
+const DEFLATE_BYTES: usize = 384 << 10;
+
 impl Deflater {
-    pub(crate) fn new(prefix: &[u8]) -> Self {
-        Self {
+    /// `None` where the scope has no room for it.
+    pub(crate) fn new(prefix: &[u8]) -> Option<Self> {
+        crate::scope::has_room(DEFLATE_BYTES).then(|| Self {
             stream: zlib_rs::Deflate::new_with_config(DeflateConfig::default()),
             out: prefix.to_vec(),
-        }
+        })
     }
 
     pub(crate) fn step(&mut self, input: &[u8]) -> Result<bool, ZError> {

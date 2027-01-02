@@ -216,7 +216,7 @@ impl HashShard {
         match &s.state {
             State::Live(o) => o.as_slice()[0]
                 .tuple_elem(self.keypos - 1)
-                .expect("ETS object holds its key"),
+                .unwrap_or(heap::NIL),
             State::Dead(k) => k.term(),
         }
     }
@@ -251,9 +251,7 @@ impl HashShard {
                 let found = if e.root != 0 {
                     // SAFETY: a cached root is the live object of slot `e.slot`, a tuple
                     // holding its key at `keypos`.
-                    let k = heap::tuple_elems(e.root)
-                        .and_then(|el| el.get(self.keypos - 1).copied())
-                        .expect("ETS object holds its key");
+                    let k = heap::tuple_elems(e.root).and_then(|el| el.get(self.keypos - 1).copied()).unwrap_or(heap::NIL);
                     k == key
                         || (!(key_immed && crate::term::Eterm(k).is_immed())
                             && heap::eq_exact(k, key))

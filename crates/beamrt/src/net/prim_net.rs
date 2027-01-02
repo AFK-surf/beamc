@@ -34,8 +34,10 @@ fn gethostname(env: &mut ErlNifEnv, _: &[Term]) -> NifResult {
 }
 
 fn string(t: Term) -> Result<CString, Failure> {
-    let list = nh::list_to_vec(t).ok_or(Failure::Badarg)?;
-    let bytes: Vec<u8> = list.into_iter().map(int).collect::<Result<_, _>>()?;
+    let mut bytes = Vec::new();
+    for byte in nh::list_elems(t).ok_or(Failure::Badarg)? {
+        crate::scope::push(&mut bytes, int(byte)?)?;
+    }
     CString::new(bytes).map_err(|_| Failure::Badarg)
 }
 
@@ -116,7 +118,7 @@ fn getnameinfo(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
     let addr = Address::from_term(a[0])?.encode()?;
     let mut flags = 0;
     if a[1] != atom("undefined") {
-        for flag in nh::list_to_vec(a[1]).ok_or(Failure::Badarg)? {
+        for flag in nh::list_elems(a[1]).ok_or(Failure::Badarg)? {
             flags |= match nh::atom_text(flag) {
                 Some("namereqd") => libc::NI_NAMEREQD,
                 Some("dgram") => libc::NI_DGRAM,

@@ -2,6 +2,7 @@
 //! limbs. The process keeps operand storage live and fixed across a trap.
 
 use super::{Int, IntRef};
+use crate::scope::keep;
 use crate::bif::{budget_chunk, charge, set_trap, take_trap, BifResult, Exc, ELEMS_PER_RED};
 use crate::heap::{self, BignumBuilder};
 use crate::process::Process;
@@ -285,7 +286,7 @@ impl Multiply {
         }
         let index = self.row + self.col;
         if index == out.len() {
-            out.push(0);
+            keep(out, 0);
         }
         let x = a[self.row];
         if x == 0 {
@@ -365,11 +366,11 @@ impl Divide {
         if b.len() == 1 {
             if self.index == a.len() {
                 if self.want_remainder {
-                    result.push(self.carry as u64);
+                    keep(result, self.carry as u64);
                     return true;
                 }
                 if let Some(limb) = self.q.pop() {
-                    result.push(limb);
+                    keep(result, limb);
                     return false;
                 }
                 return true;
@@ -378,7 +379,7 @@ impl Divide {
             let divisor = u128::from(b[0]);
             self.carry = cur % divisor;
             if !self.want_remainder {
-                self.q.push((cur / divisor) as u64);
+                keep(&mut self.q, (cur / divisor) as u64);
             }
             self.index += 1;
             return false;
@@ -388,10 +389,12 @@ impl Divide {
         match self.phase {
             DivPhase::Prepare => {
                 if self.u.len() <= a.len() {
-                    self.u.push(normalized(a, self.u.len(), self.shift));
+                    let limb = normalized(a, self.u.len(), self.shift);
+                    keep(&mut self.u, limb);
                 }
                 if self.v.len() < n {
-                    self.v.push(normalized(b, self.v.len(), self.shift));
+                    let limb = normalized(b, self.v.len(), self.shift);
+                    keep(&mut self.v, limb);
                 }
                 if self.u.len() > a.len() {
                     self.phase = DivPhase::Estimate;
@@ -443,11 +446,12 @@ impl Divide {
             DivPhase::Unnormalize => {
                 if self.index < n {
                     let i = self.index;
-                    result.push(if self.shift == 0 {
+                    let limb = if self.shift == 0 {
                         self.u[i]
                     } else {
                         self.u[i] >> self.shift | self.u[i + 1] << (64 - self.shift)
-                    });
+                    };
+                    keep(result, limb);
                     self.index += 1;
                 } else {
                     self.phase = DivPhase::Done;
@@ -455,7 +459,7 @@ impl Divide {
             }
             DivPhase::Done => {
                 if let Some(limb) = self.q.pop() {
-                    result.push(limb);
+                    keep(result, limb);
                 } else {
                     return true;
                 }
@@ -466,7 +470,7 @@ impl Divide {
 
     fn next_digit(&mut self) {
         if !self.want_remainder {
-            self.q.push(self.quotient as u64);
+            keep(&mut self.q, self.quotient as u64);
         }
         if self.digit > 0 {
             self.digit -= 1;
@@ -494,9 +498,9 @@ impl Shift {
     fn step(&mut self, a: &[u64], negative: bool, out: &mut Vec<u64>) -> bool {
         if self.left {
             if out.len() < self.words {
-                out.push(0);
+                keep(out, 0);
             } else if self.index <= a.len() {
-                out.push(normalized(a, self.index, self.bits));
+                keep(out, normalized(a, self.index, self.bits));
                 self.index += 1;
             } else {
                 return true;
@@ -514,7 +518,7 @@ impl Shift {
             } else {
                 a.get(self.index + 1).copied().unwrap_or(0) << (64 - self.bits)
             };
-            out.push(low >> self.bits | high);
+            keep(out, low >> self.bits | high);
             self.index += 1;
         } else if negative && (self.lost || self.carry) {
             self.lost = false;
@@ -522,7 +526,7 @@ impl Shift {
                 (*limb, self.carry) = limb.overflowing_add(1);
                 self.round += 1;
             } else {
-                out.push(1);
+                keep(out, 1);
                 self.carry = false;
             }
         } else {
@@ -569,7 +573,7 @@ pub(crate) fn to_list(p: &mut Process, term: Eterm, radix: u32) -> BifResult {
     loop {
         if !state.prepared {
             if let Some(&limb) = state.input.mag().get(state.mag.len()) {
-                state.mag.push(limb);
+                keep(&mut state.mag, limb);
             } else {
                 state.prepared = true;
                 state.index = state.mag.len();
@@ -613,12 +617,12 @@ pub(crate) fn to_binary(p: &mut Process, term: Eterm, radix: u32) -> BifResult {
     let mut text = if let Some(text) = take_trap::<super::RadixText>(p, BIF_BIGNUM_TO_LIST) {
         *text
     } else {
-        super::RadixText::new(&super::Int::from_term(term).ok_or_else(Exc::badarg)?, radix)
+        super::RadixText::new(super::Int::from_term(term).ok_or_else(Exc::badarg)?, radix)
     };
     loop {
         let limbs = text.limbs();
         if !text.row() {
-            return Ok(heap::make_binary_from_vec(p, text.finish()));
+            return Ok(heap::make_binary_from_vec(p, text.finish()?));
         }
         charge(p, (limbs / ELEMS_PER_RED) as i64);
         if p.ctx.reds_left <= 0 {
@@ -713,7 +717,7 @@ pub(crate) fn parse_list(p: &mut Process, list: Eterm, radix: u32) -> BifResult 
                 state.digit = Some(value >> 64);
                 state.limb += 1;
             } else if carry != 0 {
-                state.output.limbs.push(carry as u64);
+                keep(&mut state.output.limbs, carry as u64);
             }
         } else if state.list.is_cons() {
             let digit = state
@@ -859,7 +863,7 @@ pub(crate) fn parse_binary(p: &mut Process, bin: Eterm, radix: u32) -> BifResult
                         state.carry = Some(v >> 64);
                         state.limb += 1;
                     } else if carry != 0 {
-                        state.output.limbs.push(carry as u64);
+                        keep(&mut state.output.limbs, carry as u64);
                     }
                 } else if state.pos < state.len {
                     let end = state.pos + state.take;

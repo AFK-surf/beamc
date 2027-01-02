@@ -8,15 +8,15 @@ use crate::bif::Exc;
 use crate::binary::BadArg;
 use crate::heap::{LiteralSnapshot, TermAlloc};
 use crate::scheduler::BadDest;
-use crate::term::Eterm;
+use crate::term::{Eterm, MapOrders};
 use std::cmp;
 
 pub(crate) struct Confined {
     // How builtins go through terms, within the scope's memory ([`meter`]).
     pub(super) pass: fn(usize) -> bool,
     pub(super) admit: fn(&mut dyn Iterator<Item = Eterm>) -> bool,
-    /// For equality alone if the last argument says so.
-    pub(crate) compare: fn(Eterm, Eterm, bool, bool) -> cmp::Ordering,
+    /// For equality alone if the second flag says so; the first is for `=:=`.
+    pub(crate) compare: fn(Eterm, Eterm, bool, bool, Option<&MapOrders>) -> cmp::Ordering,
     pub(crate) hash: fn(Eterm, &'static [u64], u64, u64) -> u64,
     pub(crate) size: fn(Eterm, &'static [u64], usize, &LiteralSnapshot) -> usize,
     pub(crate) stub: fn(Eterm, &mut dyn TermAlloc) -> Eterm,

@@ -596,6 +596,8 @@ unsafe fn allocate<const ZERO: bool>(account: Option<&Account>, layout: core::al
         else { unsafe { Backing::<true>.alloc(layout) } };
     if let Some(account) = account {
         account.allocated(ptr, layout.size());
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        crate::account::unasked::taken(layout.size());
     }
     ptr
 }
@@ -624,6 +626,8 @@ unsafe fn resize(account: Option<&Account>, ptr: *mut u8, layout: core::alloc::L
         }
     } else {
         account.allocated(new, size);
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        crate::account::unasked::taken(size.saturating_sub(old));
     }
     new
 }

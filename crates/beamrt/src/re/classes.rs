@@ -5,9 +5,10 @@ use super::chars::{self, LAST, LAST_BYTE};
 use super::pcre::{Error, Zero, TOO_LARGE};
 use super::program::{One, Op, Program, Text};
 use super::vec_size;
+use crate::scope::{has_place, has_room_for, keep};
 use std::cmp::Reverse;
 use std::collections::hash_map::{HashMap, RandomState};
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::BinaryHeap;
 use std::hash::BuildHasher;
 
 /// What an assertion asks of a character next to it.
@@ -117,7 +118,7 @@ pub(super) struct Making {
     last: u32,
     asked: u8,
     /// Characters and sets that were seen.
-    known: HashSet<One>,
+    known: HashMap<One, ()>,
     sets: Vec<(u128, Of)>,
     /// Where sets begin and end next, the first first: where, which set, and for which time.
     next: BinaryHeap<Reverse<(u32, u32, u32)>>,
@@ -150,7 +151,7 @@ impl Making {
             phase: Phase::Ops(0),
             last: if unicode { LAST } else { LAST_BYTE },
             asked: 0,
-            known: HashSet::new(),
+            known: HashMap::new(),
             sets: Vec::new(),
             next: BinaryHeap::new(),
             hashes: [RandomState::new(), RandomState::new()],
@@ -228,7 +229,7 @@ impl Making {
     }
 
     fn add(&mut self, one: One, program: &Program) {
-        if one == One::Any || !self.known.insert(one) {
+        if one == One::Any || !has_place(&self.known) || self.known.insert(one, ()).is_some() {
             return;
         }
         self.begin(
@@ -244,17 +245,21 @@ impl Making {
     fn begin(&mut self, of: Of, program: &Program) {
         let n = self.sets.len() as u32;
         let half = |i: usize| u128::from(self.hashes[i].hash_one(n));
-        self.sets.push((half(0) << 64 | half(1), of));
+        keep(&mut self.sets, (half(0) << 64 | half(1), of));
         self.push(n, 0, program);
     }
 
-    /// Where `set` begins, or ends if `turn` is odd.
+    /// Where `set` begins, or ends if `turn` is odd. (Nowhere if the scope has no room for that, and ends.)
     fn push(&mut self, set: u32, turn: u32, program: &Program) {
         let ranges = match &self.sets[set as usize].1 {
             Of::Char(c) => &[(*c, *c)][..],
             Of::Set(set) => &program.sets[*set as usize].ranges,
             Of::Newlines => program.newlines,
         };
+        let places = self.next.len();
+        if places == self.next.capacity() && !has_room_for::<[(u32, u32, u32); 2]>(places) {
+            return;
+        }
         if let Some(&(from, to)) = ranges.get(turn as usize / 2) {
             self.next.push(Reverse((if turn.is_multiple_of(2) { from } else { to + 1 }, set, turn)));
         }
@@ -262,6 +267,9 @@ impl Making {
 
     /// The characters from `from` up to `to` are in the same sets.
     fn class(&mut self, to: u32, program: &Program) -> Result<(), Error> {
+        if !has_place(&self.classes) {
+            return Err(Error { msg: TOO_LARGE.into(), offset: 0 });
+        }
         let next = self.classes.len();
         let from = self.from;
         let class = *self.classes.entry(self.key).or_insert(next as u16);
@@ -270,8 +278,9 @@ impl Making {
             if next + 2 + 2 * program.newlines.len() >= usize::from(SAME) {
                 return Err(Error { msg: TOO_LARGE.into(), offset: 0 });
             }
-            self.made.sample.push(from);
-            self.made.about.push(self.about(from, program));
+            keep(&mut self.made.sample, from);
+            let about = self.about(from, program);
+            keep(&mut self.made.about, about);
         }
         let made = &mut self.made;
         let bytes = if self.last == LAST { 0x80 } else { 0x100 };

@@ -850,6 +850,12 @@ pub(super) enum Failure {
     Invalid(&'static str),
 }
 
+impl From<crate::term::Refused> for Failure {
+    fn from(_: crate::term::Refused) -> Self {
+        Self::Badarg
+    }
+}
+
 impl From<io::Error> for Failure {
     fn from(err: io::Error) -> Self {
         Self::Error(errno(&err))

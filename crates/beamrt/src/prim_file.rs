@@ -283,11 +283,9 @@ fn with_handle<T>(
 }
 
 /// Opens a file of the executable's tree: for reading only.
-fn open_embedded(relative: &str, modes: &[Term]) -> io::Result<Open> {
+fn open_embedded(relative: &str, modes: Term) -> io::Result<Open> {
     let has = |name| {
-        modes
-            .iter()
-            .any(|&mode| heap::atom_text(mode) == Some(name))
+        Eterm(modes).list_iter().any(|mode| heap::atom_text(mode.0) == Some(name))
     };
     if has("write") || has("append") || has("exclusive") {
         return Err(raw_error(errno::EROFS));
@@ -301,11 +299,9 @@ fn open_embedded(relative: &str, modes: &[Term]) -> io::Result<Open> {
     }
 }
 
-fn open_path(path: &Path, modes: &[Term]) -> io::Result<File> {
+fn open_path(path: &Path, modes: Term) -> io::Result<File> {
     let has = |name| {
-        modes
-            .iter()
-            .any(|&mode| heap::atom_text(mode) == Some(name))
+        Eterm(modes).list_iter().any(|mode| heap::atom_text(mode.0) == Some(name))
     };
     let exclusive = has("exclusive");
     let append = has("append");
@@ -353,10 +349,11 @@ fn open_path(path: &Path, modes: &[Term]) -> io::Result<File> {
 }
 
 fn open(env: &mut ErlNifEnv, args: &[Term]) -> Result {
-    let modes = heap::list_to_vec(args[1]).ok_or("badarg")?;
+    let modes = args[1];
+    let _ = heap::list_elems(modes).ok_or("badarg")?;
     let file = path(&args[0]).and_then(|p| match embedded(p) {
-        Some(relative) => open_embedded(&relative, &modes),
-        None => open_path(os_path(p)?, &modes).map(Open::Host),
+        Some(relative) => open_embedded(&relative, modes),
+        None => open_path(os_path(p)?, modes).map(Open::Host),
     });
     new_open(env, file)
 }
@@ -796,7 +793,7 @@ fn read_file(env: &mut ErlNifEnv, args: &[Term]) -> Result {
                 Embedded::Directory => Err(raw_error(errno::EISDIR)),
             };
         }
-        let mut file = open_path(os_path(p)?, &[])?;
+        let mut file = open_path(os_path(p)?, Eterm::NIL.0)?;
         let size = file.metadata()?.len();
         read_up_to(
             |out| file.read(out),

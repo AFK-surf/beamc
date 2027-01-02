@@ -1353,11 +1353,7 @@ impl PgScope {
     fn set_remote(&mut self, peer: Term, data: Term) {
         let mut groups = Vec::new();
         for (k, v) in crate::map::Entries::new(Eterm(data)) {
-            let pids = heap::list_to_vec(v.0)
-                .unwrap_or_default()
-                .into_iter()
-                .map(OwnedTerm::new)
-                .collect();
+            let pids = heap::list_elems(v.0).into_iter().flatten().map(OwnedTerm::new).collect();
             groups.push((OwnedTerm::new(k.0), pids));
         }
         self.remote
@@ -1370,12 +1366,12 @@ impl PgScope {
             .remote
             .entry(key)
             .or_insert_with(|| (OwnedTerm::new(peer), Vec::new()));
-        for u in heap::list_to_vec(updates).unwrap_or_default() {
+        for u in heap::list_elems(updates).into_iter().flatten() {
             let Some([g, add, remove]) = heap::tuple_elems(u) else {
                 continue;
             };
-            let add = heap::list_to_vec(*add).unwrap_or_default();
-            let remove = heap::list_to_vec(*remove).unwrap_or_default();
+            let add = heap::list_elems(*add).into_iter().flatten();
+            let remove = heap::list_elems(*remove).into_iter().flatten();
             let idx = match entry
                 .1
                 .iter()
@@ -1388,8 +1384,8 @@ impl PgScope {
                 }
             };
             let pids = &mut entry.1[idx].1;
-            pids.retain(|p| !remove.iter().any(|r| heap::eq_exact(p.term(), *r)));
-            pids.extend(add.into_iter().map(OwnedTerm::new));
+            pids.retain(|p| !remove.clone().any(|r| heap::eq_exact(p.term(), r)));
+            pids.extend(add.map(OwnedTerm::new));
         }
     }
 
@@ -1436,9 +1432,9 @@ impl PgScope {
             (Some("sync"), 3) => {
                 // Legacy (version 0) peers send `{sync, Peer, [{Group, Pids}]}`.
                 let mut h = Heap::new();
-                let pairs: Vec<(Term, Term)> = heap::list_to_vec(e[2])
-                    .unwrap_or_default()
+                let pairs: Vec<(Term, Term)> = heap::list_elems(e[2])
                     .into_iter()
+                    .flatten()
                     .filter_map(|gp| match heap::tuple_elems(gp) {
                         Some([g, p]) => Some((*g, *p)),
                         _ => None,

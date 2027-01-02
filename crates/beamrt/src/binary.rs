@@ -154,6 +154,12 @@ fn free_inline_slab(class: usize, ptr: *mut u8) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BadArg;
 
+impl From<crate::term::Refused> for BadArg {
+    fn from(_: crate::term::Refused) -> Self {
+        Self
+    }
+}
+
 /// Who owns an [`RcBinary`]'s backing bytes.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -976,30 +982,37 @@ pub(crate) fn read_bytes_range_into(t: Eterm, start: usize, out: &mut [u8]) {
     }
 }
 
-#[inline]
-fn get_bit(base: *const u8, bit: u64) -> u8 {
-    unsafe { (*base.add((bit / 8) as usize) >> (7 - (bit % 8))) & 1 }
-}
-
 /// Reads `n <= 64` bits MSB-first starting at absolute bit `off`.
 ///
 /// `base` must cover the bits read (binary data pointers come from live binary terms).
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn read_bits(base: *const u8, off: u64, n: u32) -> u64 {
-    let mut v = 0u64;
-    let mut i = 0u32;
-    // Byte-at-a-time fast path when aligned.
-    if off.is_multiple_of(8) {
-        while i + 8 <= n {
-            v = (v << 8) | unsafe { *base.add(((off + i as u64) / 8) as usize) } as u64;
-            i += 8;
-        }
+    if n == 0 {
+        return 0;
     }
-    while i < n {
-        v = (v << 1) | get_bit(base, off + i as u64) as u64;
-        i += 1;
+    let unused = 64 - n;
+    // SAFETY: as above, for every byte that has one of the bits.
+    let base = unsafe { base.add((off / 8) as usize) };
+    let byte = |i: u32| u64::from(unsafe { *base.add(i as usize) });
+    // The bits of the first byte that come before them go out at the top.
+    let before = (off % 8) as u32;
+    let end = before + n;
+    if end <= 8 {
+        return byte(0) << (56 + before) >> unused;
     }
-    v
+    let (mut v, whole) = match end {
+        64.. => (u64::from_be_bytes(unsafe { *base.cast() }), 8),
+        32.. => (u64::from(u32::from_be_bytes(unsafe { *base.cast() })), 4),
+        _ => (0, 0),
+    };
+    for i in whole..end / 8 {
+        v = v << 8 | byte(i);
+    }
+    let rest = end % 8;
+    if rest > 0 {
+        v = v << rest | byte(end / 8) >> (8 - rest);
+    }
+    v << unused >> unused
 }
 
 /// Bytes of the bitstring; trailing partial bits are left-aligned in the last byte. None at all if
@@ -1062,21 +1075,31 @@ pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
             i = n as u64 * 8;
         }
     }
-    let n = sa.min(sb);
-    // Bit by bit, a byte takes the time of a word.
-    if n - i > 8 * scope::WIDE as u64 && !scope::pass(((n - i) / 8) as usize) {
+    if i < sa.min(sb) {
+        let o = cmp_shifted((ba, oa + i), (bb, ob + i), sa.min(sb) - i);
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+    sa.cmp(&sb)
+}
+
+/// The order of `n` bits that are not all on whole bytes.
+#[inline(never)]
+fn cmp_shifted((ba, oa): (*const u8, u64), (bb, ob): (*const u8, u64), n: u64) -> Ordering {
+    // They take much longer than what is compared as it is, so whole words of them always count.
+    let words = (n / 64) as usize;
+    if words > 0 && !scope::pass(words) {
         return Ordering::Less;
     }
-    while i < n {
+    for i in (0..n).step_by(64) {
         let k = (n - i).min(64) as u32;
-        let x = read_bits(ba, oa + i, k);
-        let y = read_bits(bb, ob + i, k);
+        let (x, y) = (read_bits(ba, oa + i, k), read_bits(bb, ob + i, k));
         if x != y {
             return x.cmp(&y);
         }
-        i += k as u64;
     }
-    sa.cmp(&sb)
+    Ordering::Equal
 }
 
 #[inline]
@@ -1109,6 +1132,12 @@ pub(crate) enum IolistSizeError {
     Overflow,
     /// More than the allowed list cells: measure preemptibly instead.
     Long,
+}
+
+impl From<crate::term::Refused> for IolistSizeError {
+    fn from(_: crate::term::Refused) -> Self {
+        Self::BadArg
+    }
 }
 
 /// Validate iodata of at most `max_cells` list cells and measure its byte length without
@@ -1163,7 +1192,7 @@ pub(crate) fn iolist_size(t: Eterm, max_cells: usize) -> Result<(u128, usize), I
     ) -> Result<(u128, usize), IolistSizeError> {
         let mut tails = crate::term::InlineStack::new();
         if !first_tail.is_nil() {
-            tails.push(first_tail);
+            tails.push(first_tail)?;
         }
         loop {
             while cur.is_cons() {
@@ -1180,7 +1209,7 @@ pub(crate) fn iolist_size(t: Eterm, max_cells: usize) -> Result<(u128, usize), I
                     add_bytes(&mut size, &mut overflow_hi, 1)?;
                 } else if head.is_cons() {
                     if !cur.is_nil() {
-                        tails.push(cur);
+                        tails.push(cur)?;
                     }
                     cur = head;
                 } else if !head.is_nil() {
@@ -1289,7 +1318,7 @@ fn flatten_walk<W: Walk>(t: Eterm, out: &mut Vec<u8>, mut walk: W) -> Result<(),
                 out.push(byte);
             } else if !h.is_nil() {
                 if !cur.is_nil() {
-                    tails.push(cur);
+                    tails.push(cur)?;
                 }
                 cur = h;
             }
@@ -2530,7 +2559,7 @@ fn read_integer<A: TermAlloc + ?Sized>(
     }
     // General path: gather little-endian bytes of the value.
     let full = (n / 8) as usize;
-    if full > scope::WIDE_BYTES && !(scope::pass_bytes(full) && scope::has_room(2 * full)) {
+    if full > scope::WIDE_BYTES && !(scope::pass_bytes(full) && scope::has_room(full)) {
         return None;
     }
     let r = (n % 8) as u32;

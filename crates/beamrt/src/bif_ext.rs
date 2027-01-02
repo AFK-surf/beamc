@@ -78,9 +78,8 @@ fn big_i128(t: Eterm) -> Result<i128, Exc> {
     Ok(if i.neg { -(m as i128) } else { m as i128 })
 }
 
-fn list_vec(t: Eterm) -> Result<Vec<Eterm>, Exc> {
-    t.proper_list_len().ok_or_else(Exc::badarg)?;
-    Ok(t.list_iter().collect())
+pub(crate) fn proper_list(t: Eterm) -> Result<crate::term::ListIter, Exc> {
+    t.proper_list().ok_or_else(Exc::badarg)
 }
 
 // ------------------------------------------------------------------------------------------
@@ -210,6 +209,10 @@ fn with_objects<R>(x: Eterm, use_objects: impl FnOnce(&[nh::Term]) -> R) -> Resu
         return Ok(use_objects(core::slice::from_ref(&x.0)));
     }
     let len = x.proper_list_len().ok_or_else(Exc::badarg)?;
+    // (`Table::insert_impl` makes two more of them: the keys and the hashes.)
+    if len > scope::WIDE && !scope::has_room_for::<[u64; 3]>(len) {
+        return Err(Exc::system_limit());
+    }
     let mut items = Vec::with_capacity(len);
     items.extend(x.list_iter().map(|o| o.0));
     Ok(use_objects(&items))
@@ -341,20 +344,9 @@ pub fn ets_update_element(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
     let mut h = Scratch::take();
     let key = to_nif(x[1], &mut h);
-    let pairs = if x[2].is_tuple() { Ok(vec![x[2]]) } else { list_vec(x[2]) };
-    let ups = pairs.and_then(|pairs| {
-        pairs
-            .into_iter()
-            .map(|pair| match if pair.is_tuple() { pair.tuple_elems() } else { &[] } {
-                // (Copied once, with the object: many pairs can have the same value.)
-                &[pos, value] => Ok((small_usize(pos)?, value.0)),
-                _ => Err(Exc::badarg()),
-            })
-            .collect::<Result<Vec<_>, _>>()
-    });
     let default = x.get(3).map(|d| to_nif(*d, &mut h));
     Ok(bool_term(
-        tab.update_element(caller(p), key, ups.as_deref().ok(), default)
+        tab.update_element(caller(p), key, x[2].0, default)
             .map_err(ets_err)?,
     ))
 }
@@ -1160,7 +1152,7 @@ fn int_out(p: &mut Process, v: i128) -> Eterm {
 pub fn atomics_new(p: &mut Process, x: &[Eterm]) -> BifResult {
     let n = small_usize(x[0])?;
     let mut signed = true;
-    for o in list_vec(x[1])? {
+    for o in proper_list(x[1])? {
         let e = if o.is_tuple() { o.tuple_elems() } else { &[] };
         match e {
             [k, v] if *k == a("signed") && (*v == Eterm::TRUE || *v == Eterm::FALSE) => {
@@ -1248,7 +1240,7 @@ pub fn atomics_info(p: &mut Process, x: &[Eterm]) -> BifResult {
 pub fn counters_new(p: &mut Process, x: &[Eterm]) -> BifResult {
     let n = small_usize(x[0])?;
     let mut wc = false;
-    for o in list_vec(x[1])? {
+    for o in proper_list(x[1])? {
         if o == a("write_concurrency") {
             wc = true;
         } else if o == a("atomics") {
@@ -1307,7 +1299,7 @@ pub fn counters_info(p: &mut Process, x: &[Eterm]) -> BifResult {
 fn etf_options(x: &[Eterm]) -> Result<etf::EncodeOpts, Exc> {
     let mut opts = etf::EncodeOpts::default();
     if let Some(&o) = x.get(1) {
-        for opt in list_vec(o)? {
+        for opt in proper_list(o)? {
             if opt == a("compressed") {
                 opts.compressed = true;
             } else if opt == a("local") {
@@ -1365,7 +1357,7 @@ struct EtfDecode {
 fn etf_decode_options(options: Option<&Eterm>) -> Result<(bool, bool), Exc> {
     let (mut safe, mut used) = (false, false);
     if let Some(&options) = options {
-        for opt in list_vec(options)? {
+        for opt in proper_list(options)? {
             if opt == a("safe") {
                 safe = true;
             } else if opt == a("used") {
@@ -1399,16 +1391,12 @@ pub fn binary_to_term(p: &mut Process, x: &[Eterm]) -> BifResult {
         bytes
     } else {
         let size = binary::byte_size(x[0]) as usize;
-        let mut chunk = [0; 256];
-        while state.packed.len() < size {
-            let start = state.packed.len();
-            let chunk = &mut chunk[..(size - start).min(256)];
-            binary::read_bytes_range_into(x[0], start, chunk);
-            state.packed.extend_from_slice(chunk);
-            crate::bif::charge(p, 1);
-            if p.ctx.reds_left <= 0 {
-                return Err(set_trap(p, BIF_ETF_DECODE, state));
-            }
+        if state.packed.capacity() == 0 {
+            state.packed = crate::bulk::exact_vec(size)?;
+        }
+        let mut from = state.packed.len();
+        if !crate::bulk::copy_range(p, &mut state.packed, x[0], &mut from, size) {
+            return Err(set_trap(p, BIF_ETF_DECODE, state));
         }
         &state.packed
     };
@@ -1516,8 +1504,10 @@ fn search_opts(t: Option<Eterm>, n: usize) -> Result<SearchOpts, Exc> {
         }
     }
     if let Some(places) = places {
-        let places = if places.as_small().is_some() { vec![places] } else { list_vec(places)? };
-        o.insert_at = places.into_iter().map(small_usize).collect::<Result<_, _>>()?;
+        let (one, all) = if places.as_small().is_some() { (Some(places), Eterm::NIL) } else { (None, places) };
+        for place in one.into_iter().chain(proper_list(all)?) {
+            scope::push(&mut o.insert_at, small_usize(place)?)?;
+        }
     }
     Ok(o)
 }
@@ -1629,13 +1619,13 @@ pub fn binary_compile_pattern(p: &mut Process, x: &[Eterm]) -> BifResult {
     if binary::exact_byte_len(src).is_some() {
         let bytes = copy_pattern_bytes(src)?;
         owned_bytes = owned_bytes.saturating_add(bytes.len());
-        patterns.push(bytes);
+        scope::push(&mut patterns, bytes)?;
     } else {
         let mut cur = src;
         while cur.is_cons() {
             let bytes = copy_pattern_bytes(cur.head())?;
             owned_bytes = owned_bytes.saturating_add(bytes.len());
-            patterns.push(bytes);
+            scope::push(&mut patterns, bytes)?;
             cur = cur.tail();
         }
         if patterns.is_empty() || !cur.is_nil() {
@@ -1697,11 +1687,13 @@ pub fn binary_encode_unsigned(p: &mut Process, x: &[Eterm]) -> BifResult {
         }
         (v as u64).to_le_bytes().to_vec()
     } else {
-        let i = Int::from_term(x[0]).ok_or_else(Exc::badarg)?;
-        if i.neg {
+        if !x[0].is_bignum() || x[0].subtag() == abi::HDR_BIGNUM_NEG {
             return Err(Exc::badarg());
         }
-        i.mag.iter().flat_map(|l| l.to_le_bytes()).collect()
+        let limbs = x[0].payload();
+        let mut le = crate::bulk::exact_vec(8 * limbs.len())?;
+        limbs.iter().for_each(|limb| le.extend_from_slice(&limb.to_le_bytes()));
+        le
     };
     while le.len() > 1 && le.last() == Some(&0) {
         le.pop();
@@ -2287,7 +2279,7 @@ impl Chardata {
     }
 
     /// Append one decoded character in the same text encoding.
-    pub(crate) fn copy_text_step(&mut self, out: &mut Vec<u8>) -> Result<bool, Exc> {
+    pub(crate) fn copy_text_step(&mut self, out: &mut scope::Out) -> Result<bool, Exc> {
         match self.step()? {
             CharStep::Codepoint(cp) => {
                 encode_cp(out, cp, self.encoding);
@@ -2489,7 +2481,7 @@ impl Chardata {
             }
             if head.is_binary() || head.is_cons() {
                 // An empty tail is kept too: it is a level of the rest of a refused input.
-                self.tails.push(tail);
+                scope::push(&mut self.tails, tail)?;
                 self.current = head;
                 self.element = head.is_binary();
             } else if head.is_nil() {
@@ -2521,7 +2513,7 @@ fn sub_bytes(p: &mut Process, bin: Eterm, from: usize, to: usize) -> Eterm {
 }
 
 /// `cp` is a character of `enc`: a decoder of a `limit` for it gave it.
-fn encode_cp(out: &mut Vec<u8>, cp: u32, enc: Enc) {
+fn encode_cp(out: &mut scope::Out, cp: u32, enc: Enc) {
     match enc {
         Enc::Latin1 => out.push(cp as u8),
         Enc::Utf8 => {
@@ -2596,10 +2588,11 @@ fn chardata_walk<W: scope::Walk>(t: Eterm, out: &mut Vec<u8>, mut walk: W) -> Re
         }
         match cursor.step()? {
             CharStep::Codepoint(cp) => {
-                if !walk.room(binary::growth(out, char::from_u32(cp).map_or(0, char::len_utf8))) {
+                let c = char::from_u32(cp).expect("decoder validated the code point");
+                if !walk.room(binary::growth(out, c.len_utf8())) {
                     return Err(Exc::badarg());
                 }
-                encode_cp(out, cp, Enc::Utf8);
+                out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
             }
             CharStep::Pending => {}
             CharStep::Done => return Ok(()),
@@ -2633,12 +2626,12 @@ impl UnicodeOutput {
         }
     }
 
-    fn finish(self, p: &mut Process, stop: Option<(Eterm, bool)>) -> Eterm {
+    fn finish(self, p: &mut Process, stop: Option<(Eterm, bool)>) -> BifResult {
         let output = match self {
             Self::List(list) => list.finish(Eterm::NIL),
-            Self::Binary { bytes, .. } => heap::make_binary_from_vec(p, bytes.into_vec()),
+            Self::Binary { bytes, .. } => heap::make_binary_from_vec(p, bytes.into_vec()?),
         };
-        if let Some((tail, incomplete)) = stop {
+        Ok(if let Some((tail, incomplete)) = stop {
             let tag = if incomplete {
                 a("incomplete")
             } else {
@@ -2647,7 +2640,7 @@ impl UnicodeOutput {
             heap::make_tuple(p, &[tag, output, tail])
         } else {
             output
-        }
+        })
     }
 }
 
@@ -2766,7 +2759,7 @@ fn convert_unicode(p: &mut Process, x: &[Eterm], out: Option<Enc>) -> BifResult 
                 if at.is_cons() && !at.head().is_bignum() {
                     let (head, tail) = (at.head(), at.tail());
                     if head.is_cons() {
-                        tails.push(tail);
+                        scope::push(tails, tail)?;
                         *at = head;
                     } else if head.is_small() || head.is_nil() || head.is_binary() {
                         *at = tail;
@@ -2797,7 +2790,7 @@ fn convert_unicode(p: &mut Process, x: &[Eterm], out: Option<Enc>) -> BifResult 
                 if !state.output.flatten(p)? {
                     return Err(set_trap(p, BIF_UNICODE, state));
                 }
-                return Ok(state.output.finish(p, rest));
+                return state.output.finish(p, rest);
             }
         }
         if budget_chunk(p, &mut steps) {
@@ -3079,7 +3072,7 @@ mod tests {
             crate::asm_ctx::alloc_stack(64 * 1024),
         );
         // Nest left-heavy `{nested, i}` 48 levels deep so reverse pushing puts all 48 sibling
-        // `i` frames on `InlineStack<EncodeOp, 32>` at once, exercising spill to `Vec`,
+        // `i` frames on `InlineStack<EncodeOp>` at once, exercising spill to `Vec`,
         // plus UTF-8 atom, heap binary, and refc (> 64 B) binary.
         let big_bin = heap::make_binary(&mut p, &[b'z'; 128]);
         let small_bin = heap::make_binary(&mut p, b"raft");

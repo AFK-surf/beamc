@@ -97,7 +97,7 @@ impl<'a> Iodata<'a> {
                     out.pack(scratch, &mut initialized, &[u8::try_from(byte).ok()?])?;
                 } else if !head.is_nil() {
                     if !term.is_nil() {
-                        tails.push(term);
+                        tails.push(term).ok()?;
                     }
                     term = head;
                 }

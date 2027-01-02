@@ -688,9 +688,8 @@ pub unsafe extern "C" fn enif_make_string_len(
 }
 
 fn string_bytes(list: Term, enc: c_int) -> Option<Vec<u8>> {
-    let items = heap::list_to_vec(list)?;
-    let mut out = Vec::with_capacity(items.len());
-    for i in items {
+    let mut out = crate::scope::Out::default();
+    for i in heap::list_elems(list)? {
         if !heap::is_small(i) {
             return None;
         }
@@ -705,7 +704,7 @@ fn string_bytes(list: Term, enc: c_int) -> Option<Vec<u8>> {
             _ => return None,
         }
     }
-    Some(out)
+    out.into_vec().ok()
 }
 
 #[no_mangle]

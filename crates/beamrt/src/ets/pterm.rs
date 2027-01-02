@@ -493,11 +493,8 @@ pub(crate) fn put_term(caller: Option<&mut Process>, key: Eterm, value: Eterm, o
         }
         let slab = Arc::new(PersistentSlab::new(key, value));
         let new_entry = SnapshotEntry::new(term::hash_term(slab.key, cur.seed), slab);
-        let mut entries: Vec<SnapshotEntry> = cur
-            .entries()
-            .filter(|e| prev.is_none_or(|old| !Arc::ptr_eq(&e.slab, &old.slab)))
-            .cloned()
-            .collect();
+        let mut entries = Vec::with_capacity(cur.len + 1);
+        entries.extend(cur.entries().filter(|e| prev.is_none_or(|old| !Arc::ptr_eq(&e.slab, &old.slab))).cloned());
         entries.push(new_entry);
         let next = Snapshot::from_entries(cur.seed, entries);
         Some((next, prev.map(|e| Arc::clone(&e.slab)).into_iter().collect()))
@@ -526,11 +523,8 @@ pub(crate) fn erase_term(caller: Option<&mut Process>, key: Eterm) -> bool {
         if !Snapshot::fits(cur.len - 1) {
             return None;
         }
-        let entries: Vec<SnapshotEntry> = cur
-            .entries()
-            .filter(|e| !Arc::ptr_eq(&e.slab, &old.slab))
-            .cloned()
-            .collect();
+        let mut entries = Vec::with_capacity(cur.len);
+        entries.extend(cur.entries().filter(|e| !Arc::ptr_eq(&e.slab, &old.slab)).cloned());
         let next = Snapshot::from_entries(cur.seed, entries);
         Some((next, vec![Arc::clone(&old.slab)]))
     })

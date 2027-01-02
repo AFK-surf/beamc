@@ -181,7 +181,7 @@ impl TermAlloc for HeapArena {
     }
 
     fn track_offheap(&mut self, obj: *mut u64) {
-        self.mso.push(obj);
+        crate::scope::keep(&mut self.mso, obj);
     }
 }
 
@@ -854,16 +854,9 @@ pub fn is_fun(t: Term) -> bool {
     Eterm(t).is_fun()
 }
 
-/// Proper-list elements (`None` for improper lists). They take less room than the list, which its
-/// scope has paid for.
-pub fn list_to_vec(mut t: Term) -> Option<Vec<Term>> {
-    let mut out = Vec::new();
-    while is_list(t) {
-        let (h, tl) = cons_parts(t);
-        out.push(h);
-        t = tl;
-    }
-    (t == NIL).then_some(out)
+/// Proper-list elements (`None` for improper lists).
+pub fn list_elems(t: Term) -> Option<impl Iterator<Item = Term> + Clone> {
+    Some(Eterm(t).proper_list()?.map(|t| t.0))
 }
 
 /// Atom text of an atom term.
@@ -974,12 +967,15 @@ impl OwnedTerm {
         // writes to `.rodata`.
         if e.is_tuple() && rt_heap::is_literal(e.ptr_addr()) {
             let elems = e.tuple_elems();
-            let mut frag = rt_heap::HeapFrag::with_capacity(1 + elems.len());
-            let root = rt_heap::make_tuple(&mut frag, elems).0;
-            return OwnedTerm {
-                backing: OwnedBacking::Frag(frag),
-                root,
-            };
+            let (mut frag, root);
+            if elems.len() <= scope::WIDE || scope::has_room_for::<Term>(elems.len()) {
+                frag = rt_heap::HeapFrag::with_capacity(1 + elems.len());
+                root = rt_heap::make_tuple(&mut frag, elems).0;
+            } else {
+                frag = rt_heap::HeapFrag::new();
+                root = rt_heap::stub(e, &mut frag).0;
+            }
+            return OwnedTerm { backing: OwnedBacking::Frag(frag), root };
         }
         let Some(size) = rt_heap::copy_words(e, 0) else {
             let mut frag = rt_heap::HeapFrag::new();
@@ -999,7 +995,9 @@ impl OwnedTerm {
     pub fn tuple(arity: usize, elem: impl Fn(usize) -> Term) -> Self {
         let words = (0..arity).try_fold(1 + arity, |sum, i| Some(rt_heap::copy_words(Eterm(elem(i)), usize::MAX)?.saturating_add(sum)));
         let words = words.filter(|&words| words <= scope::WIDE || scope::has_room_for::<Term>(words));
-        let (roomy, words) = (words.is_some(), words.unwrap_or(1 + arity));
+        let roomy = words.is_some();
+        let arity = if roomy { arity } else { arity.min(scope::WIDE) };
+        let words = words.unwrap_or(1 + arity);
         let mut frag = rt_heap::HeapFrag::with_capacity(words);
         let mut tuple = rt_heap::TupleBuilder::new(&mut frag, arity);
         for i in 0..arity {

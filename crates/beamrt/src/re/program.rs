@@ -6,7 +6,8 @@ use super::chars::{self, SharedRanges};
 use super::classes::Classes;
 use super::literals::Lead;
 use super::pcre::{Cond, Error, Extent, Id, Look, Newline, Node, Parsed, RepeatKind, Zero, TOO_LARGE, UNLIMITED};
-use super::{arc_size, grow, vec_size};
+use super::{arc_size, vec_size};
+use crate::scope::{gather, grow, has_place, keep};
 use std::collections::HashMap;
 
 /// Matches one character.
@@ -256,11 +257,16 @@ fn too_large<T>() -> Result<T, Error> {
 }
 
 impl Making {
-    pub(super) fn new(mut parsed: Parsed) -> Self {
-        let sets = core::mem::take(&mut parsed.sets).into_iter().map(Set::new).collect();
+    /// `None` where the scope has no room for it.
+    pub(super) fn new(mut parsed: Parsed) -> Option<Self> {
+        let sets = gather(core::mem::take(&mut parsed.sets).into_iter().map(Set::new)).ok()?;
+        let mut ops = Vec::new();
+        if !grow(&mut ops, parsed.nodes.len() + 1) {
+            return None;
+        }
         let root = parsed.root;
         let mut program = Program {
-            ops: Vec::with_capacity(parsed.nodes.len() + 1),
+            ops,
             sets,
             bodies: vec![0; parsed.groups + 1],
             regs: 0,
@@ -283,7 +289,7 @@ impl Making {
             program.ops.push(Op::Assert(Zero::Attempt));
             program.bodies[0] = 1;
         }
-        Self { parsed, program, tasks, phase: Phase::Write, loops: 0, lengths: HashMap::new() }
+        Some(Self { parsed, program, tasks, phase: Phase::Write, loops: 0, lengths: HashMap::new() })
     }
 
     /// Goes on for `steps`, which it counts down; `None` when they are not enough.
@@ -320,6 +326,10 @@ impl Making {
                 },
                 Phase::Sources => {
                     *steps = steps.saturating_sub(self.program.ops.len() / 4);
+                    let ops = self.program.ops.len();
+                    if ops > crate::scope::WIDE && !crate::scope::has_room_for::<[u32; 3]>(ops) {
+                        return Some(too_large());
+                    }
                     self.sources();
                     return Some(Ok(self.take()));
                 }
@@ -339,7 +349,7 @@ impl Making {
     }
 
     fn add(&mut self, op: Op) -> u32 {
-        self.program.ops.push(op);
+        keep(&mut self.program.ops, op);
         self.at() - 1
     }
 
@@ -408,8 +418,8 @@ impl Making {
                     Op::IfSet { no, .. } => *no = at,
                     op => *op = Op::Split(from + 1, at),
                 }
-                self.tasks.push(Task::Ends(end));
-                self.tasks.push(Task::Node(id));
+                keep(&mut self.tasks, Task::Ends(end));
+                keep(&mut self.tasks, Task::Node(id));
             }
             Task::Ends(mut last) => {
                 let at = self.at();
@@ -424,30 +434,30 @@ impl Making {
                 let ends = self.next_alternative(split, ends);
                 let (part, last) = self.alternative(of, next);
                 if last {
-                    self.tasks.push(Task::Ends(ends));
+                    keep(&mut self.tasks, Task::Ends(ends));
                 } else {
                     let split = self.add(Op::Fail);
-                    self.tasks.push(Task::Next { of, next: next + 1, split, ends });
+                    keep(&mut self.tasks, Task::Next { of, next: next + 1, split, ends });
                 }
-                self.tasks.push(Task::Node(part));
+                keep(&mut self.tasks, Task::Node(part));
             }
             Task::Behind { of, next, split, ends, here } => {
                 let ends = self.next_alternative(split, ends);
                 let (part, last) = self.alternative(of, next);
                 let (min, max) = self.length(part)?;
                 if last {
-                    self.tasks.push(Task::Ends(ends));
+                    keep(&mut self.tasks, Task::Ends(ends));
                 } else {
                     let split = self.add(Op::Fail);
-                    self.tasks.push(Task::Behind { of, next: next + 1, split, ends, here });
+                    keep(&mut self.tasks, Task::Behind { of, next: next + 1, split, ends, here });
                 }
                 if max > 0 {
                     self.add(Op::Back { min, max });
                 }
                 if min != max {
-                    self.tasks.push(Task::Put(Op::AtReg(here)));
+                    keep(&mut self.tasks, Task::Put(Op::AtReg(here)));
                 }
-                self.tasks.push(Task::Node(part));
+                keep(&mut self.tasks, Task::Node(part));
             }
             Task::Copies(copies) => self.copies(copies)?,
         }
@@ -496,16 +506,18 @@ impl Making {
                 self.add(Op::One(One::Char(0x0A)));
                 let end = self.next_alternative(split, NONE);
                 let breaks = if self.parsed.opts.bsr_anycrlf { &[(0x0A, 0x0A), (0x0D, 0x0D)][..] } else { chars::VERTICAL };
-                self.program.sets.push(Set::new(breaks.into()));
+                keep(&mut self.program.sets, Set::new(breaks.into()));
                 self.add(Op::One(One::Set(self.program.sets.len() as u32 - 1)));
                 self.program.ops[end as usize] = Op::Jump(self.at());
                 self.add(Op::Cut(mark));
             }
             Node::Seq(ref items) => {
-                let items = items.iter().rev().map(|&id| Task::Node(id));
-                self.tasks.extend(items);
+                if !grow(&mut self.tasks, items.len()) {
+                    return too_large();
+                }
+                items.iter().rev().for_each(|&id| keep(&mut self.tasks, Task::Node(id)));
             }
-            Node::Alt(_) => self.tasks.push(Task::Next { of: id, next: 0, split: NONE, ends: NONE }),
+            Node::Alt(_) => keep(&mut self.tasks, Task::Next { of: id, next: 0, split: NONE, ends: NONE }),
             Node::Capture(group, body) => {
                 let group = group as u32;
                 let at = self.add(Op::Open(group));
@@ -515,10 +527,10 @@ impl Making {
                     *first = at + 1;
                 }
                 if self.parsed.calls {
-                    self.tasks.push(Task::Put(Op::Return(group)));
+                    keep(&mut self.tasks, Task::Put(Op::Return(group)));
                 }
-                self.tasks.push(Task::Put(Op::Close(group)));
-                self.tasks.push(Task::Node(body));
+                keep(&mut self.tasks, Task::Put(Op::Close(group)));
+                keep(&mut self.tasks, Task::Node(body));
             }
             Node::Atomic(body) => self.atomic(Task::Node(body)),
             Node::Repeat { body, min, max, kind } => {
@@ -550,7 +562,7 @@ impl Making {
                     debug_assert_eq!(end, test + 2);
                 }
                 self.add(same(*last));
-                self.tasks.push(Task::Ends(end));
+                keep(&mut self.tasks, Task::Ends(end));
             }
             Node::Call(group) => {
                 self.add(Op::Call(group as u32));
@@ -559,8 +571,8 @@ impl Making {
                 Cond::Define => {
                     // It is there for its groups to be called.
                     let skip = self.add(Op::Fail);
-                    self.tasks.push(Task::Land(skip));
-                    self.tasks.push(Task::Node(yes));
+                    keep(&mut self.tasks, Task::Land(skip));
+                    keep(&mut self.tasks, Task::Node(yes));
                 }
                 Cond::Group(ref groups) => {
                     let groups = groups.clone();
@@ -572,8 +584,8 @@ impl Making {
                         self.add(Op::Jump(yes_at));
                     }
                     let from = self.add(Op::IfSet { group: last as u32, no: NONE });
-                    self.tasks.push(Task::Second { from, id: no });
-                    self.tasks.push(Task::Node(yes));
+                    keep(&mut self.tasks, Task::Second { from, id: no });
+                    keep(&mut self.tasks, Task::Node(yes));
                 }
                 Cond::Assert(look, body) => self.look(look, body, Some((yes, no)))?,
             },
@@ -584,8 +596,8 @@ impl Making {
     fn atomic(&mut self, body: Task) {
         let mark = self.reg();
         self.add(Op::Mark(mark, Marked::Atomic));
-        self.tasks.push(Task::Put(Op::Cut(mark)));
-        self.tasks.push(body);
+        keep(&mut self.tasks, Task::Put(Op::Cut(mark)));
+        keep(&mut self.tasks, body);
     }
 
     /// A look around, or the condition of two branches.
@@ -602,27 +614,28 @@ impl Making {
         if let Some((yes, no)) = branches {
             let from = self.add(Op::Fail);
             let (first, second) = if negative { (no, yes) } else { (yes, no) };
-            self.tasks.push(Task::Second { from, id: second });
-            self.tasks.push(Task::Node(first));
-            self.tasks.push(Task::Put(Op::GoTo(here)));
+            keep(&mut self.tasks, Task::Second { from, id: second });
+            keep(&mut self.tasks, Task::Node(first));
+            keep(&mut self.tasks, Task::Put(Op::GoTo(here)));
         } else {
             if behind {
-                self.tasks.push(Task::Land(begun));
+                keep(&mut self.tasks, Task::Land(begun));
             }
             if negative {
                 let split = self.add(Op::Fail);
-                self.tasks.push(Task::Else(split));
-                self.tasks.push(Task::Put(Op::Fail));
+                keep(&mut self.tasks, Task::Else(split));
+                keep(&mut self.tasks, Task::Put(Op::Fail));
             } else {
-                self.tasks.push(Task::Put(Op::GoTo(here)));
+                keep(&mut self.tasks, Task::Put(Op::GoTo(here)));
             }
         }
-        self.tasks.push(Task::Put(Op::Cut(mark)));
-        self.tasks.push(if behind {
+        keep(&mut self.tasks, Task::Put(Op::Cut(mark)));
+        let first = if behind {
             Task::Behind { of: body, next: 0, split: NONE, ends: NONE, here }
         } else {
             Task::Node(body)
-        });
+        };
+        keep(&mut self.tasks, first);
         Ok(())
     }
 
@@ -631,8 +644,8 @@ impl Making {
         if max == Some(0) {
             if own.captures && self.parsed.calls {
                 let skip = self.add(Op::Fail);
-                self.tasks.push(Task::Land(skip));
-                self.tasks.push(Task::Node(body));
+                keep(&mut self.tasks, Task::Land(skip));
+                keep(&mut self.tasks, Task::Node(body));
             }
             return Ok(());
         }
@@ -655,8 +668,8 @@ impl Making {
         } else {
             NONE
         };
-        self.tasks.push(Task::Copies(Copies { from, length: 0, skip, min, max, greedy, reg, done: 1, end: 0 }));
-        self.tasks.push(Task::Node(body));
+        keep(&mut self.tasks, Task::Copies(Copies { from, length: 0, skip, min, max, greedy, reg, done: 1, end: 0 }));
+        keep(&mut self.tasks, Task::Node(body));
         Ok(())
     }
 
@@ -694,7 +707,7 @@ impl Making {
             return Ok(());
         }
         own.done += 1;
-        self.tasks.push(Task::Copies(own));
+        keep(&mut self.tasks, Task::Copies(own));
         Ok(())
     }
 
@@ -743,8 +756,11 @@ impl Making {
                 Some(length) if open.is_empty() => return Ok(length),
                 Some(_) => {}
                 None => {
+                    if !has_place(&self.lengths) {
+                        return too_large();
+                    }
                     self.lengths.insert(id, None);
-                    open.push((id, self.parts(id)?, 0));
+                    keep(&mut open, (id, self.parts(id)?, 0));
                 }
             }
             let (last, parts, seen) = open.last_mut().expect("one that is not known yet");
@@ -781,9 +797,9 @@ impl Making {
 
     /// What the length of `id` depends on.
     fn parts(&self, id: Id) -> Result<Vec<Id>, Error> {
-        let body = |group: &usize| self.parsed.bodies.get(group).copied().unwrap_or(self.parsed.root);
+        let body = |group: &usize| self.parsed.bodies.get(*group).copied().flatten().unwrap_or(self.parsed.root);
         Ok(match self.parsed.nodes[id as usize] {
-            Node::Seq(ref items) | Node::Alt(ref items) => items.clone(),
+            Node::Seq(ref items) | Node::Alt(ref items) => gather(items.iter().copied())?,
             // To PCRE one without another branch always takes this one.
             Node::Conditional { yes, no, .. } if self.parsed.nodes[no as usize] == Node::Empty => vec![yes],
             Node::Conditional { yes, no, .. } => vec![yes, no],
@@ -796,17 +812,18 @@ impl Making {
 
     /// The length of `id` by those of its `parts`.
     fn length_by(&self, id: Id, parts: &[Id]) -> Result<(u32, u32), Error> {
-        let mut lengths = Vec::with_capacity(parts.len());
+        let node = &self.parsed.nodes[id as usize];
+        let mut all: (u32, u32) = if matches!(node, Node::Look(..) | Node::Seq(_) | Node::Repeat { .. }) { (0, 0) } else { (UNLIMITED, 0) };
         for &part in parts {
-            lengths.extend(self.known_length(part)?);
+            let Some(own) = self.known_length(part)? else { continue };
+            all = match *node {
+                Node::Look(..) => all,
+                Node::Seq(_) => (all.0.saturating_add(own.0), all.1.saturating_add(own.1)),
+                Node::Repeat { min, max: Some(max), .. } => (own.0.saturating_mul(min), own.1.saturating_mul(max)),
+                _ => (all.0.min(own.0), all.1.max(own.1)),
+            };
         }
-        let lengths = lengths.into_iter();
-        Ok(match self.parsed.nodes[id as usize] {
-            Node::Look(..) => (0, 0),
-            Node::Seq(_) => lengths.fold((0, 0), |sum: (u32, u32), own| (sum.0.saturating_add(own.0), sum.1.saturating_add(own.1))),
-            Node::Repeat { min, max: Some(max), .. } => lengths.fold((0, 0), |_, own| (own.0.saturating_mul(min), own.1.saturating_mul(max))),
-            _ => lengths.fold((UNLIMITED, 0), |all, own| (all.0.min(own.0), all.1.max(own.1))),
-        })
+        Ok(all)
     }
 
     // ---- when it is written ----
@@ -900,21 +917,26 @@ impl Program {
     /// Whether every way through the program begins with a look at the start, or with one for that of
     /// a `line` or all that is left of one.
     fn begins_with(&self, line: bool) -> bool {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = vec![0u64; self.ops.len() / 64 + 1];
         let mut work = vec![0];
         while let Some(pc) = work.pop() {
             let pc = self.settle(pc);
-            if !seen.insert(pc) {
+            let (word, bit) = (&mut seen[pc as usize / 64], 1 << (pc % 64));
+            if *word & bit != 0 {
                 continue;
             }
+            *word |= bit;
             match self.ops[pc as usize] {
                 Op::Assert(Zero::Start) => {}
                 Op::Assert(Zero::LineStart { .. }) if line => {}
                 Op::Run { one: One::Any, lo: 0, hi: MANY, .. } if line => {}
-                Op::Split(a, b) => work.extend([a, b]),
-                Op::Assert(Zero::Attempt) => work.push(pc + 1),
+                Op::Split(a, b) => {
+                    keep(&mut work, a);
+                    keep(&mut work, b);
+                }
+                Op::Assert(Zero::Attempt) => keep(&mut work, pc + 1),
                 _ if line => return false,
-                Op::Assert(_) | Op::Mark(_, Marked::Atomic) => work.push(pc + 1),
+                Op::Assert(_) | Op::Mark(_, Marked::Atomic) => keep(&mut work, pc + 1),
                 _ => return false,
             }
         }

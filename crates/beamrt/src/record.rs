@@ -145,6 +145,12 @@ pub fn value(rec: Eterm, i: usize) -> Eterm {
     rec.word_term(FIXED + field_count(rec) + i)
 }
 
+/// The values of the fields (definition order).
+#[inline]
+pub(crate) fn values(rec: Eterm) -> &'static [u64] {
+    &rec.payload()[FIXED + field_count(rec)..]
+}
+
 /// Definition index of `field` (a linear scan, as OTP's own field lookups).
 pub fn field_index(rec: Eterm, field: Eterm) -> Option<usize> {
     field_atoms(rec).iter().position(|&w| w == field.0)
@@ -217,17 +223,13 @@ pub fn update<A: TermAlloc + ?Sized>(
     {
         return Ok(rec);
     }
-    let mut idx = Vec::with_capacity(updates.len());
-    for (f, _) in updates {
-        idx.push(field_index(rec, *f).ok_or(RecordError::BadField(*f))?);
-    }
     let nf = field_count(rec);
     let p = a.alloc_words(1 + words);
-    unsafe {
-        std::ptr::copy_nonoverlapping(rec.boxed_ptr(), p, 1 + words);
-        for (i, (_, v)) in idx.iter().zip(updates) {
-            *p.add(1 + FIXED + nf + i) = v.0;
-        }
+    // SAFETY: `p` has room for a copy of the record, which is whole from here on, and `i` is one of its fields.
+    unsafe { std::ptr::copy_nonoverlapping(rec.boxed_ptr(), p, 1 + words) };
+    for &(f, v) in updates {
+        let i = field_index(rec, f).ok_or(RecordError::BadField(f))?;
+        unsafe { *p.add(1 + FIXED + nf + i) = v.0 };
     }
     Ok(Eterm::make_boxed(p))
 }

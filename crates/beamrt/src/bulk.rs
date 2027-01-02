@@ -32,6 +32,7 @@ use crate::bif::{budget_chunk, charge, BifResult, Exc};
 use crate::binary;
 use crate::heap;
 use crate::process::Process;
+use crate::scope::Out;
 use crate::term::Eterm;
 
 /// Bytes copied or compared per reduction: a 4000-reduction slice moves 4 MiB.
@@ -76,7 +77,7 @@ pub(crate) const OUT_CHUNK: usize = 1 << 20;
 /// `Vec` it costs no more than one.
 #[derive(Default)]
 pub(crate) struct OutBuf {
-    head: Vec<u8>,
+    head: Out,
     chunks: Option<Box<Chunks>>,
 }
 
@@ -97,7 +98,7 @@ struct Join {
 
 impl OutBuf {
     pub(crate) fn new(head: Vec<u8>) -> Self {
-        Self { head, chunks: None }
+        Self { head: head.into(), chunks: None }
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -108,7 +109,7 @@ impl OutBuf {
     /// without room for them is sealed first, so a large chunk never reallocates.
     /// `system_limit` when a new chunk's size is beyond what a `Vec` can hold.
     #[inline(always)]
-    pub(crate) fn tail(&mut self, additional: usize) -> Result<&mut Vec<u8>, Exc> {
+    pub(crate) fn tail(&mut self, additional: usize) -> Result<&mut Out, Exc> {
         if self.head.capacity() - self.head.len() < additional
             && (self.chunks.is_some() || self.head.len() + additional > LARGE_OUTPUT)
         {
@@ -128,15 +129,15 @@ impl OutBuf {
     }
 
     /// The buffer being written, never sealed here: for writes that patch earlier bytes.
-    pub(crate) fn head(&mut self) -> &mut Vec<u8> {
+    pub(crate) fn head(&mut self) -> &mut Out {
         &mut self.head
     }
 
     #[cold]
     #[inline(never)]
     fn seal(&mut self, additional: usize) -> Result<(), Exc> {
-        let next = exact_vec(OUT_CHUNK.max(additional))?;
-        let full = core::mem::replace(&mut self.head, next);
+        let full = core::mem::take(&mut self.head).into_vec()?;
+        self.head = exact_vec(OUT_CHUNK.max(additional))?.into();
         let chunks = self.chunks.get_or_insert_with(Box::default);
         if !full.is_empty() {
             chunks.sealed_len += full.len();
@@ -152,9 +153,10 @@ impl OutBuf {
     pub(crate) fn join(&mut self, budget: &mut usize) -> Result<Option<Vec<u8>>, Exc> {
         let total = self.len();
         let Some(chunks) = self.chunks.as_deref_mut() else {
-            return Ok(Some(core::mem::take(&mut self.head)));
+            return Ok(Some(core::mem::take(&mut self.head).into_vec()?));
         };
         if chunks.join.is_none() {
+            chunks.sealed.push(core::mem::take(&mut self.head).into_vec()?);
             chunks.join = Some(Join {
                 out: exact_vec(total)?,
                 chunk: 0,
@@ -162,21 +164,18 @@ impl OutBuf {
             });
         }
         let join = chunks.join.as_mut().expect("join started");
-        while join.chunk <= chunks.sealed.len() {
-            let src = chunks.sealed.get(join.chunk).unwrap_or(&self.head);
+        while let Some(src) = chunks.sealed.get_mut(join.chunk) {
             let n = (src.len() - join.offset).min(CHUNK);
             join.out
                 .extend_from_slice(&src[join.offset..join.offset + n]);
             join.offset += n;
             if join.offset == src.len() {
-                if let Some(done) = chunks.sealed.get_mut(join.chunk) {
-                    *done = Vec::new();
-                }
+                *src = Vec::new();
                 join.chunk += 1;
                 join.offset = 0;
             }
             let units = n.div_ceil(COPY_BYTES_PER_RED);
-            if *budget <= units && join.chunk <= chunks.sealed.len() {
+            if *budget <= units && join.chunk < chunks.sealed.len() {
                 *budget = 0;
                 return Ok(None);
             }
@@ -184,7 +183,6 @@ impl OutBuf {
         }
         let out = chunks.join.take().map(|join| join.out).unwrap_or_default();
         self.chunks = None;
-        self.head = Vec::new();
         Ok(Some(out))
     }
 
@@ -202,7 +200,7 @@ impl OutBuf {
         charge(p, (before - budget) as i64);
         Ok(match joined? {
             Some(out) => {
-                self.head = out;
+                self.head = out.into();
                 true
             }
             None => false,
@@ -210,9 +208,9 @@ impl OutBuf {
     }
 
     /// The output of a flattened buffer.
-    pub(crate) fn into_vec(self) -> Vec<u8> {
+    pub(crate) fn into_vec(self) -> Result<Vec<u8>, Exc> {
         debug_assert!(self.chunks.is_none(), "OutBuf::flatten first");
-        self.head
+        Ok(self.head.into_vec()?)
     }
 }
 
@@ -388,12 +386,8 @@ impl IoWalk {
         }
     }
 
-    /// Resumes at `cur`, then the pending tails `tails` (popped from the end).
-    pub(crate) fn resume(cur: Eterm, pending: &[Eterm], bits: bool) -> Self {
-        let mut tails = crate::term::InlineStack::new();
-        for &tail in pending {
-            tails.push(tail);
-        }
+    /// Resumes at `cur`, then the pending tails `tails` (the last first).
+    pub(crate) fn resume(cur: Eterm, tails: crate::term::InlineStack<Eterm>, bits: bool) -> Self {
         Self { cur, tails, bits }
     }
 
@@ -442,7 +436,7 @@ impl IoWalk {
                 }
                 if head.is_cons() {
                     if !tail.is_nil() {
-                        self.tails.push(tail);
+                        self.tails.push(tail)?;
                     }
                     self.cur = head;
                 } else if head.is_nil() {
@@ -641,7 +635,7 @@ fn quick_bitlist(root: Eterm) -> Result<Option<(binary::BitWriter, usize)>, Exc>
                 }
             } else if head.is_cons() {
                 if !tail.is_nil() {
-                    tails.push(tail);
+                    tails.push(tail)?;
                 }
                 cur = head;
                 continue;
@@ -777,19 +771,18 @@ pub(crate) fn list_to_bitstring_sized(p: &mut Process, a: &[Eterm], sizing: Outp
 }
 
 struct AffixState {
-    /// List cells not collected into `bins` yet.
+    /// List cells not looked at yet.
     rest: Eterm,
-    bins: Vec<Eterm>,
     /// The common length found so far is at least `done` and at most `limit`.
     done: usize,
     limit: usize,
-    /// Within the chunk at `done`: the next binary to compare with the first, and the
+    /// Within the chunk at `done`: the cell of the next binary to compare with the first, and the
     /// common length of the chunk so far.
-    next: usize,
+    next: Eterm,
     same: usize,
 }
 
-/// `binary:longest_common_prefix/1` (`suffix == false`) and `..._suffix/1`: collects the
+/// `binary:longest_common_prefix/1` (`suffix == false`) and `..._suffix/1`: goes through the
 /// list and then compares a chunk of every binary at a time, both preemptibly.
 pub(crate) fn common_affix(p: &mut Process, a: &[Eterm], suffix: bool) -> BifResult {
     use crate::bif::{set_trap, take_trap, BIF_COMMON_AFFIX};
@@ -801,10 +794,9 @@ pub(crate) fn common_affix(p: &mut Process, a: &[Eterm], suffix: bool) -> BifRes
     };
     let mut state = resumed.map(|state| *state).unwrap_or(AffixState {
         rest: a[0],
-        bins: Vec::new(),
         done: 0,
         limit: usize::MAX,
-        next: 1,
+        next: Eterm::NIL,
         same: usize::MAX,
     });
     let mut steps = 0;
@@ -814,14 +806,17 @@ pub(crate) fn common_affix(p: &mut Process, a: &[Eterm], suffix: bool) -> BifRes
             return Err(Exc::badarg());
         }
         state.limit = state.limit.min(binary::byte_size(b) as usize);
-        state.bins.push(b);
         state.rest = state.rest.tail();
         if budget_chunk(p, &mut steps) && state.rest.is_cons() {
             return Err(set_trap(p, BIF_COMMON_AFFIX, state));
         }
     }
-    if !state.rest.is_nil() || state.bins.is_empty() {
+    if !state.rest.is_nil() || !a[0].is_cons() {
         return Err(Exc::badarg());
+    }
+    let (first_bin, others) = (a[0].head(), a[0].tail());
+    if state.same == usize::MAX {
+        state.next = others;
     }
     let mut first = [0; COPY_BYTES_PER_RED];
     let mut other = [0; COPY_BYTES_PER_RED];
@@ -835,10 +830,10 @@ pub(crate) fn common_affix(p: &mut Process, a: &[Eterm], suffix: bool) -> BifRes
                 done
             }
         };
-        let head = bytes_at(state.bins[0], at(state.bins[0]), &mut first[..n]);
+        let head = bytes_at(first_bin, at(first_bin), &mut first[..n]);
         state.same = state.same.min(n);
-        while state.next < state.bins.len() {
-            let b = state.bins[state.next];
+        while state.next.is_cons() {
+            let b = state.next.head();
             let bytes = bytes_at(b, at(b), &mut other[..n]);
             let equal = if head == bytes {
                 n
@@ -852,8 +847,8 @@ pub(crate) fn common_affix(p: &mut Process, a: &[Eterm], suffix: bool) -> BifRes
                 head.iter().zip(bytes).take_while(|(x, y)| x == y).count()
             };
             state.same = state.same.min(equal);
-            state.next += 1;
-            if spend(p, n) && state.next < state.bins.len() {
+            state.next = state.next.tail();
+            if spend(p, n) && state.next.is_cons() {
                 return Err(set_trap(p, BIF_COMMON_AFFIX, state));
             }
         }
@@ -861,7 +856,7 @@ pub(crate) fn common_affix(p: &mut Process, a: &[Eterm], suffix: bool) -> BifRes
         if state.same < n {
             break;
         }
-        state.next = 1;
+        state.next = others;
         state.same = usize::MAX;
         if spend(p, n) && state.done < state.limit {
             return Err(set_trap(p, BIF_COMMON_AFFIX, state));
