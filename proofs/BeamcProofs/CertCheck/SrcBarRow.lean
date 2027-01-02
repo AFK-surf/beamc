@@ -737,13 +737,14 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
           some { step, op, imm, args, results := res, epoch := st.epoch } := by
         rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
       rw [hb0] at hbz; injection hbz with hbz; subst hbz
-      rw [hb1] at hb0; injection hb0 with hb0; subst hb0
+      have hbar_eq : bar1 = _ := Option.some.inj (hb1.symm.trans hb0)
+      rw [hbar_eq] at hop1
       rcases hpbo with ⟨hpbo, hbo_row⟩ | ⟨hbso, _⟩
       swap
       · unfold certcheck_mach.path_check.is_bs_start_branch_only at hbso
         rw [← hop1] at hbso
         split at hbso
-        · exact hnoBs (by assumption)
+        · rename_i heq_bs; exact hnoBs heq_bs
         · exact absurd (Result.ok_injective hbso) (by simp)
       have hne : handler ≠ ssa_sym.sym.NONE := by
         unfold certcheck_mach.path_check.is_prim_branch_only at hpbo
