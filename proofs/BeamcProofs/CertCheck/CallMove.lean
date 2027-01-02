@@ -2145,7 +2145,8 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                   have hps_eq : ps'.src_projs = psT.src_projs := tgtEvent_src_projs hte
                   exact ⟨q, by rwa [hps_eq], by rw [hqa]; exact bar_step_ne_none hi, hqo⟩
                 exact BeamcProofs.CertCheck.CutWalk.termValRegs_of_envDenote hpreS htie henvS hdenS
-                  hpc hnd w v x (by sorry) (BeamcProofs.CertCheck.AddSound.prefix_getElem? hpreB hw4) hvn hnr hq_sp
+                  hpc hnd w v x ((BeamcProofs.CertCheck.ApplySrcProjs.apply_src_projs_tts_sub hasp).1 w hwm)
+                  (BeamcProofs.CertCheck.AddSound.prefix_getElem? hpreB hw4) hvn hnr hq_sp
             · refine ⟨sb, σ', Es1, hsb0, envT1, hlit1, hnames1, hmod_s', hpc_s', safe1, ?_⟩
               intro hnd _ _ _ _ hasp w v x _ _ _ hq
               by_cases hlt_s : k0.val + 1 < sb.instrs.val.length
