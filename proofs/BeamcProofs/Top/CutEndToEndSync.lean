@@ -6795,7 +6795,7 @@ theorem invokeResolved_stuck_drain_of_bif
                 simp [hw] at hstuck ⊢
         | keep dst =>
           simp only [FullMachine.returnCall, TracedStep.prepend] at hstuck ⊢
-          exact hstuck
+          cases hstuck
         | keepMany dsts =>
           cases dsts with
           | nil => simp [FullMachine.returnCall, TracedStep.prepend]
