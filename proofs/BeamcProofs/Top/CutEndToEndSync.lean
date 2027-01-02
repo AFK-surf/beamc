@@ -7633,7 +7633,7 @@ theorem fullSsa_execTerm_stuck_drain
         simp only [FullSsa.execEdge] at hstuck ⊢
         cases hargs : (if b then yes else no).arguments.mapM
             (fun (slot, op) => (op.read s.frame.regs).map (slot, ·)) with
-        | none => rfl
+        | none => rw [hprocEq, hargs]
         | some ws =>
           simp only [hargs, FullMachine.jump, FullMachine.State.charge,
             FullMachine.State.atPc, drainState] at hstuck ⊢
