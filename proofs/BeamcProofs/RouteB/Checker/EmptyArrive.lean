@@ -520,28 +520,19 @@ theorem notCut_macro
     have hne : j + 1 ≠ k' := fun h => win (h ▸ hw)
     have hstay := NoTrapRun.window_stays hw (Nat.le_succ j) (show j + 1 ≤ k' - 1 by omega) no
     rcases hstay with ⟨i0, h3, h4, rs, h5⟩ | ⟨i0, h3, h4, htr⟩
-    · refine na (.inr (.inl ⟨.inl ⟨i0, rs, ?_⟩, j, hjk, ?_, by rw [hsj]; exact fr⟩))
-      swap
-      · obtain ⟨i1, h6, h7, rs1, -⟩ | ⟨i1, h6, h7, htr1⟩ := hw
+    · have hex : k' = i0 + 4 ∨ k' = i0 + 3 ∧ AtTailResolver P (τ.st i0) := by
+        by_contra hx
+        refine win (.inl ⟨i0, by omega, ?_, rs, fun ht => ?_⟩)
         · by_contra h
-          exact nB (i1 + 4) (by omega) (by omega) (.inr (.inr (.inl (.inl ⟨i1, rs1, .inl rfl⟩))))
-        · by_contra h
-          exact nB (i1 + 6) (by omega) (by omega) (.inr (.inr (.inl (.inr ⟨i1, htr1, rfl⟩))))
-      by_contra hx
-      refine win (.inl ⟨i0, by omega, ?_, rs, fun ht => ?_⟩)
-      · by_contra h
-        exact hx (.inl (by omega))
-      · have := h5 ht
-        by_contra h
-        exact hx (.inr ⟨by omega, ht⟩)
-    · refine na (.inr (.inl ⟨.inr ⟨i0, htr, ?_⟩, j, hjk, ?_, by rw [hsj]; exact fr⟩))
-      · by_contra hx
+          exact hx (.inl (by omega))
+        · have := h5 ht
+          by_contra h
+          exact hx (.inr ⟨by omega, ht⟩)
+      exact na (.inr (.inl ⟨.inl ⟨i0, rs, hex⟩, .inl ⟨i0, rs, hex, j, by omega, hjk, by rw [hsj]; exact fr⟩⟩))
+    · have hex : k' = i0 + 6 := by
+        by_contra hx
         exact win (.inr ⟨i0, by omega, by omega, htr⟩)
-      · obtain ⟨i1, h6, h7, rs1, -⟩ | ⟨i1, h6, h7, htr1⟩ := hw
-        · by_contra h
-          exact nB (i1 + 4) (by omega) (by omega) (.inr (.inr (.inl (.inl ⟨i1, rs1, .inl rfl⟩))))
-        · by_contra h
-          exact nB (i1 + 6) (by omega) (by omega) (.inr (.inr (.inl (.inr ⟨i1, htr1, rfl⟩))))
+      exact na (.inr (.inl ⟨.inr ⟨i0, htr, hex⟩, .inr ⟨i0, htr, hex, j, by omega, hjk, by rw [hsj]; exact fr⟩⟩))
   -- just past the op
   have hk' : k' = j + 1 := by
     rcases Nat.lt_or_ge (j + 1) k' with h | h
