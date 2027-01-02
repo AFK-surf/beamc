@@ -11753,7 +11753,9 @@ theorem apply_nonquiet_drain_any
     · obtain ⟨ev2D, s'D, hD, hneD⟩ := invokeExport_nonquiet_drain_any (pending := pending) (w' := w') h2Q hcont h2
       refine ⟨(s.charge runtime 1).1 ++ ([.evApply m f args] ++ ev2D), s'D,
         by simp [hD, TracedStep.prepend], ?_⟩
-      simp [eraseInternalEvents]
+      intro heq
+      rw [eraseInternalEvents_append, eraseInternalEvents_append] at heq
+      exact hneD (List.append_eq_nil_iff.mp (List.append_eq_nil_iff.mp heq).2).2
   all_goals
     dsimp only at h1 ⊢
     obtain ⟨hD, _, _⟩ := unwind_drain (pending := pending) (w' := w') h1
@@ -11791,7 +11793,7 @@ theorem callFun_nonquiet_drain_any
     dsimp only at h1 ⊢
     obtain ⟨ev2, rfl, h2⟩ := tracedStep_prepend_next h1
     cases target with
-    | local modAtom index arity =>
+    | «local» modAtom index arity =>
       dsimp only at h2 ⊢
       by_cases hlen : args.length ≠ arity
       · rw [if_pos hlen] at h2 ⊢
@@ -11818,7 +11820,7 @@ theorem callFun_nonquiet_drain_any
             unfold FullMachine.enterCall at h2 ⊢
             simp only [TracedStep.next.injEq] at h2
             refine ⟨(s.charge runtime 1).1 ++ ([.evFunCall (.local modAtom index arity) args] ++ []),
-              _, ?_, by simp [eraseInternalEvents]⟩
+              _, ?_, by rwa [← h2.1]⟩
             cases mode <;> simp [drainState, drainProc, FullMachine.State.advance, FullMachine.State.atPc]
           · rw [if_neg hsig] at h2 ⊢
             obtain ⟨hD, _, _⟩ := unwind_drain (pending := pending) (w' := w') h2
@@ -11836,8 +11838,11 @@ theorem callFun_nonquiet_drain_any
           exact ⟨(s.charge runtime 1).1 ++ ([.evFunCall (.exported modAtom funAtom arity) args] ++ ev2),
             drainState s' pending w', by simp [hD, TracedStep.prepend], hne⟩
         · obtain ⟨ev2D, s'D, hD, hneD⟩ := invokeExport_nonquiet_drain_any (pending := pending) (w' := w') h2Q hcont h2
-          exact ⟨(s.charge runtime 1).1 ++ ([.evFunCall (.exported modAtom funAtom arity) args] ++ ev2D),
-            s'D, by simp [hD, TracedStep.prepend], by simp [eraseInternalEvents]⟩
+          refine ⟨(s.charge runtime 1).1 ++ ([.evFunCall (.exported modAtom funAtom arity) args] ++ ev2D),
+            s'D, by simp [hD, TracedStep.prepend], ?_⟩
+          intro heq
+          rw [eraseInternalEvents_append, eraseInternalEvents_append] at heq
+          exact hneD (List.append_eq_nil_iff.mp (List.append_eq_nil_iff.mp heq).2).2
       · rw [if_neg hlen] at h2 ⊢
         obtain ⟨hD, _, _⟩ := unwind_drain (pending := pending) (w' := w') h2
         exact ⟨(s.charge runtime 1).1 ++ ([.evFunCall (.exported modAtom funAtom arity) args] ++ ev2),
@@ -11845,6 +11850,14 @@ theorem callFun_nonquiet_drain_any
             have hD' : (drainState (s.charge runtime 1).2 pending w').raise _ =
                 .next ev2 (drainState s' pending w') := hD
             rw [hD']; rfl, hne⟩
+    | legacy _ =>
+      dsimp only at h2 ⊢
+      obtain ⟨hD, _, _⟩ := unwind_drain (pending := pending) (w' := w') h2
+      exact ⟨(s.charge runtime 1).1 ++ ([.evFunCall _ args] ++ ev2),
+        drainState s' pending w', by
+          have hD' : (drainState (s.charge runtime 1).2 pending w').raise _ =
+              .next ev2 (drainState s' pending w') := hD
+          rw [hD']; rfl, hne⟩
   | _ =>
     dsimp only at h1 ⊢
     obtain ⟨hD, _, _⟩ := unwind_drain (pending := pending) (w' := w') h1
