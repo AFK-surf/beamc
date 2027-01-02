@@ -913,7 +913,7 @@ theorem branch_at {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m
             rw [(hgo i0 hge' hlt'').call] at hcal'; cases hcal'
           · obtain rfl : i0 = i := by omega
             obtain ⟨⟨c', hcal', -⟩, -⟩ := hr
-            have hopi' : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.Jcc cond l) := hopi
+            have hopi' : P.prog.opAt (τ.st i0).func (τ.st i0).m.pc = some (.Jcc cond l) := hopi
             simp [MachEv.AbiTable.calleeAt, hopi'] at hcal')
     · unfold Produced
       rw [hfi]

@@ -465,8 +465,10 @@ theorem lead_first (fn : ∀ g, g < P.nfun → FnFacts P g)
                     cases Result.ok_injective hst'
               · by_cases h4 : InHandler P st (i + 1)
                 · obtain ⟨i0, h1', h2', hr, hz⟩ := h4
-                  obtain ⟨-, hj8⟩ := hnd i0 (by omega) hr hz
-                  exact (no (i0 + 9) (by omega) (by omega) (b_of_handler (hj8 (by omega)))).elim
+                  obtain ⟨hj8, hnl⟩ := hnd i0 (hin.le (by omega)) hr hz
+                  rcases Nat.lt_or_ge (i0 + 8) j with hgt | hle
+                  · exact no (i0 + 9) (by omega) (by omega) (b_of_handler (hj8 (hin.le (by omega))))
+                  · exact hnl j hin (by omega) hle hop
                 · exact no (i + 1) (by omega) hlt (b_of_produced hprod h1 h2 h3 h4)
     · obtain rfl : i = j := by omega
       exact leadCall_of F.code hop hfi hpi (I.ok _ _ h0)
