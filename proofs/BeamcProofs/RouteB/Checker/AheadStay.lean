@@ -704,7 +704,7 @@ theorem kept_silent (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) 
         have hsplit : ∀ n m, R.T.evs m (n + 1) = R.T.evs m n ++ R.T.ev (m + n) := by
           intro n; induction n with
           | zero => intro m; simp [WTrace.evs]
-          | succ n ih => intro m; simp [WTrace.evs, ih, List.append_assoc, show m + 1 + n = m + (n + 1) by omega]
+          | succ n ih => intro m; rw [WTrace.evs, ih (m + 1), WTrace.evs, ← List.append_assoc, show m + 1 + n = m + (n + 1) by omega]
         rw [hev, show i + 2 - k0 = (i + 1 - k0) + 1 by omega, hsplit, h_ev_i,
           show k0 + (i + 1 - k0) = i + 1 by omega]
       refine ⟨?_, .inr ⟨i, c.pos.val, rfl, hin, hsi, off_i, st1, off_i1, st2⟩⟩
