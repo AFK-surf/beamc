@@ -1385,6 +1385,286 @@ private theorem src_term_edge_prefix {ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     simpa [BeamcProofs.SsaSym.Ext.absArena] using hbd
   exact BeamcProofs.SsaSym.Ext.ext_prefix (hfr.2 hno hbd')
 
+/-- `ContStep` is deterministic because the loop body returns a single `ControlFlow`. -/
+private theorem contStep_det {α β : Type} {f : α → Result (ControlFlow α β)} {a b1 b2 : α}
+    (h1 : ContStep f a b1) (h2 : ContStep f a b2) : b1 = b2 :=
+  ControlFlow.cont.inj (Result.ok_injective (h1.symm.trans h2))
+
+/-- Any two states reachable from a common start by deterministic `ContStep` are comparable. -/
+private theorem rtg_contStep_total {α β : Type} {f : α → Result (ControlFlow α β)} {x0 a b : α}
+    (ha : Relation.ReflTransGen (ContStep f) x0 a)
+    (hb : Relation.ReflTransGen (ContStep f) x0 b) :
+    Relation.ReflTransGen (ContStep f) a b ∨ Relation.ReflTransGen (ContStep f) b a := by
+  induction ha using Relation.ReflTransGen.head_induction_on with
+  | refl => exact .inl hb
+  | @head x y hxy rest ih =>
+    rcases Relation.ReflTransGen.cases_head hb with rfl | ⟨y', hxy', hb'⟩
+    · exact .inr (Relation.ReflTransGen.head hxy rest)
+    · have := contStep_det hxy hxy'; subst this; exact ih hb'
+
+/-- `prim_bo_row` returning `Next` preserves `next_pair`. -/
+private theorem prim_bo_row_next_pair_eq {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps' : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {defs : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)} {r : Slice Std.U32}
+    {t1 : Std.U32} {w w' : Std.U64}
+    (h : certcheck_mach.path_check.prim_bo_row ar ps px defs r t1 false w = ok (.Next, ar', ps', w')) :
+    ps'.next_pair = ps.next_pair :=
+  BeamcProofs.SsaSym.Ext.prim_bo_row_next_pair h
+
+/-- Every `src_row` step with `takes = false` returning `Next` never decreases `next_pair`. -/
+private theorem src_row_next_next_pair_le {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : certcheck_mach.path_check.P} {b k : Std.Usize} {w w' : Std.U64}
+    (h : certcheck_mach.path_check.src_row ar f px ps b k false w = ok (.Next, ar', ps', w')) :
+    ps.next_pair.val ≤ ps'.next_pair.val := by
+  by_cases hne : ps'.next_pair ≠ ps.next_pair
+  · obtain ⟨_, _, _, _, _, -, -, -, -, -, -, hbr⟩ :=
+      BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply h hne
+    rcases hbr with ⟨-, _, _, -, -, hbn⟩ | ⟨_, _, _, _, _, _, -, -, -, -, hcb⟩
+    · rcases hbn with ⟨-, _, ps1, _, _, _, ps2, _, -, hpb, hov3, -, hex, hb⟩ |
+        ⟨-, _, ps1, _, _, _, _, -, hpb, -, -, -, hbo⟩
+      · obtain ⟨hnp1, _⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb
+        obtain ⟨⟨_, hp2⟩, -⟩ := hex.shape hov3
+        have hnp2 : ps2.next_pair = ps1.next_pair := by rw [hp2]
+        have hnp3 : ps'.next_pair = ps2.next_pair := congrArg (·.next_pair) hb.shape
+        omega
+      · obtain ⟨hnp1, _⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb
+        have hnp2 := prim_bo_row_next_pair_eq hbo
+        omega
+    · obtain ⟨_, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, heq⟩ :=
+        BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full hcb
+      have hnp := congrArg (·.next_pair) heq
+      dsimp only at hnp
+      omega
+  · push_neg at hne; rw [hne]
+
+/-- On a `ContStep (blkBody ...)`, `next_pair` never decreases. -/
+private theorem blkBody_np_le {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize} {fr : Std.U32} {n : Std.Usize}
+    {a c : BeamcProofs.CertCheck.CutWalk.BState}
+    (h : BeamcProofs.CertCheck.CutWalk.ContStep
+      (BeamcProofs.CertCheck.CutWalk.blkBody f px b fr n) a c) :
+    a.2.1.next_pair.val ≤ c.2.1.next_pair.val := by
+  obtain ⟨_, -, takes, r, ar1, ps1, w1, left1, st1', k1, -, hrow, hleft, -, -, rfl⟩ :=
+    BeamcProofs.CertCheck.CutWalk.blk_cont h
+  have hr := BeamcProofs.CertCheck.CutWalk.row_left_none hleft
+  subst hr
+  cases takes
+  · exact src_row_next_next_pair_le hrow
+  · exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
+
+/-- Every `walkBody` continuation step never decreases `next_pair`. -/
+private theorem walkBody_np_le {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
+    {a c : BeamcProofs.CertCheck.CutWalk.WSt}
+    (h : BeamcProofs.CertCheck.CutWalk.ContStep (BeamcProofs.CertCheck.CutWalk.walkBody f px pc) a c)
+    (nb : ∀ e, c.2.2.2.1 ≠ .Bad e) :
+    a.2.1.next_pair.val ≤ c.2.1.next_pair.val := by
+  obtain ⟨_, -, o, more, ar1, ps1, w1, bi1, hblk, hbi1, rfl⟩ := walk_cont h
+  have hnb_o : ∀ e, o ≠ .Bad e := fun e he => nb e (by simpa [he])
+  obtain ⟨b, ps2, body, tail⟩ := BeamcProofs.CertCheck.CutWalk.src_block_spec hblk hnb_o
+  rcases tail with ⟨t, aa, ho_eq, ⟨-, -, -, hbind⟩ | ⟨hfalse, -⟩⟩ | ⟨-, hfalse, -⟩
+  swap
+  · cases hfalse
+  swap
+  · cases hfalse
+  obtain ⟨hbi_lt, arm, sb, fr, nfail, arM1, psM1, wM1, left, k1, hbv, -, hsb, hfr_eq, -, chain, -, hmid⟩ := body
+  have hchain_le : a.2.1.next_pair.val ≤ psM1.next_pair.val := by
+    have h0 : ∀ x y, Relation.ReflTransGen
+        (BeamcProofs.CertCheck.CutWalk.ContStep (BeamcProofs.CertCheck.CutWalk.blkBody f px b fr (alloc.vec.Vec.len sb.instrs))) x y →
+        x.2.1.next_pair.val ≤ y.2.1.next_pair.val := by
+      intro x y ch
+      induction ch with
+      | refl => exact Nat.le_refl _
+      | tail _ hs ih => exact Nat.le_trans ih (blkBody_np_le hs)
+    exact h0 _ _ chain
+  have hmid_le : psM1.next_pair.val ≤ ps2.next_pair.val := by
+    rcases hmid with ⟨_, -, hps_eq, -⟩ | ⟨_, -, ps3, st3, ⟨i2, -, hterm⟩, -, hps_eq⟩
+    · exact Nat.le_of_eq (by rw [hps_eq])
+    · have hterm_edge : certcheck_mach.path_check.src_term arM1 f px psM1 b i2 wM1 = ok (.Edge t aa, ar1, ps3, w1) := by
+        rwa [ho_eq] at hterm
+      have hkept := (BeamcProofs.SsaSym.Ext.src_term_edge hterm_edge hsb).1
+      have hnp3 : ps3.next_pair = psM1.next_pair := congrArg (fun x => x.2.2.2) hkept
+      rw [hps_eq, hnp3]
+  obtain ⟨tblk, htblk, -, -, -, hkept2, -, -, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec hbind
+  have hnp2 : ps1.next_pair = ps2.next_pair := congrArg (fun x => x.2.2.2.2.2.2) hkept2
+  dsimp only
+  omega
+
+/-- A `ReflTransGen` of `blkBody` steps never decreases `next_pair`. -/
+private theorem blkBody_rtg_np_le {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize} {fr : Std.U32} {n : Std.Usize}
+    {a c : BeamcProofs.CertCheck.CutWalk.BState}
+    (ch : Relation.ReflTransGen (BeamcProofs.CertCheck.CutWalk.ContStep
+      (BeamcProofs.CertCheck.CutWalk.blkBody f px b fr n)) a c) :
+    a.2.1.next_pair.val ≤ c.2.1.next_pair.val := by
+  induction ch with
+  | refl => exact Nat.le_refl _
+  | tail _ hs ih => exact Nat.le_trans ih (blkBody_np_le hs)
+
+/-- If `z` is in block `x` and `PairsAt` holds at `z`, then any `walkBody` continuation step out
+of `x` exits with `next_pair ≥ z.next_pair + 1`. -/
+private theorem walkBody_exit_after_pair {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
+    {x x1 : BeamcProofs.CertCheck.CutWalk.WSt} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
+    {bu : Std.Usize} {fr : Std.U32} {z : BeamcProofs.CertCheck.CutWalk.BState}
+    (hs : BeamcProofs.CertCheck.CutWalk.ContStep (BeamcProofs.CertCheck.CutWalk.walkBody f px pc) x x1)
+    (nb : ∀ e, x1.2.2.2.1 ≠ .Bad e)
+    (hrow : BeamcProofs.CertCheck.CutWalk.RowAt f px pc x b sb bu fr z)
+    (hpair : BeamcProofs.CertCheck.CutWalk.PairsAt f px sb bu fr z) :
+    z.2.1.next_pair.val + 1 ≤ x1.2.1.next_pair.val := by
+  obtain ⟨_, -, o, more, ar1, ps1, w1, bi1, hblk, hbi1, rfl⟩ := walk_cont hs
+  have hnb_o : ∀ e, o ≠ .Bad e := fun e he => nb e (by simpa [he])
+  obtain ⟨b2, ps2, body, tail⟩ := BeamcProofs.CertCheck.CutWalk.src_block_spec hblk hnb_o
+  rcases tail with ⟨t, aa, ho_eq, ⟨-, -, -, hbind⟩ | ⟨hfalse, -⟩⟩ | ⟨-, hfalse, -⟩
+  swap
+  · cases hfalse
+  swap
+  · cases hfalse
+  obtain ⟨hbi_lt, arm2, sb2, fr2, nfail2, arM1, psM1, wM1, left, k1, hbv, harm2, hsb2, hfr2, -, chain, hstop_l, hmid⟩ := body
+  have hb_eq : b2.val = b := by
+    have := hrow.blk; simp only [Option.map_eq_some_iff] at this
+    obtain ⟨bv, hbv', rfl⟩ := this
+    rw [hbv] at hbv'; exact Option.some.inj hbv'
+  have hbu_eq : b2 = bu := UScalar.eq_of_val_eq (hb_eq.trans hrow.hbu.symm)
+  subst hbu_eq
+  have hsb_eq : sb2 = sb := by
+    have h1 := hsb2; rw [hb_eq] at h1
+    exact Option.some.inj (h1.symm.trans hrow.hsb)
+  subst hsb_eq
+  obtain ⟨armR, harmR, hfrR⟩ := hrow.harm
+  have harm_eq : arm2 = armR := Option.some.inj (harm2.symm.trans harmR)
+  subst harm_eq
+  have hfr_eq : fr2 = fr := Result.ok_injective (hfr2.symm.trans hfrR)
+  subst hfr_eq
+  have hmid_le : psM1.next_pair.val ≤ ps2.next_pair.val := by
+    rcases hmid with ⟨_, -, hps_eq, -⟩ | ⟨_, -, ps3, st3, ⟨i2, -, hterm⟩, -, hps_eq⟩
+    · exact Nat.le_of_eq (by rw [hps_eq])
+    · have hterm_edge : certcheck_mach.path_check.src_term arM1 f px psM1 b2 i2 wM1 = ok (.Edge t aa, ar1, ps3, w1) := by
+        rwa [ho_eq] at hterm
+      have hkept := (BeamcProofs.SsaSym.Ext.src_term_edge hterm_edge hsb2).1
+      have hnp3 : ps3.next_pair = psM1.next_pair := congrArg (fun x => x.2.2.2) hkept
+      rw [hps_eq, hnp3]
+  obtain ⟨tblk, -, -, -, -, hkept2, -, -, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec hbind
+  have hnp2 : ps1.next_pair = ps2.next_pair := congrArg (fun x => x.2.2.2.2.2.2) hkept2
+  have hleft_some : left.isSome = true := by
+    rcases hmid with ⟨hl, -⟩ | ⟨_, hne, -⟩
+    · rw [hl]; rfl
+    · exact (hstop_l.elim (fun h => by rw [h] at hne; exact hne rfl) (fun h => h))
+  have hrest : Relation.ReflTransGen (BeamcProofs.CertCheck.CutWalk.ContStep
+      (BeamcProofs.CertCheck.CutWalk.blkBody f px b2 fr2 (alloc.vec.Vec.len sb2.instrs))) z
+      (arM1, psM1, wM1, k1, left) := by
+    rcases rtg_contStep_total hrow.rows chain with h | h
+    · exact h
+    · rcases Relation.ReflTransGen.cases_head h with rfl | ⟨z1, hs1, -⟩
+      · exfalso; rw [hrow.left] at hleft_some; simp at hleft_some
+      · exfalso
+        obtain ⟨_, -, _, -, _, _, _, _, _, _, hl_none, -⟩ := BeamcProofs.CertCheck.CutWalk.blk_cont hs1
+        rw [hl_none] at hleft_some; simp at hleft_some
+  rcases Relation.ReflTransGen.cases_head hrest with rfl | ⟨z1, hs1, hrest1⟩
+  · exfalso; rw [hrow.left] at hleft_some; simp at hleft_some
+  have hstep_np : z.2.1.next_pair.val + 1 ≤ z1.2.1.next_pair.val := by
+    rcases hpair with ⟨z', hs', -, hnp'⟩ | ⟨hklen, -⟩ | ⟨z', -, -, hs', -, hnp'⟩
+    · have := contStep_det hs' hs1; subst this; omega
+    · exfalso
+      obtain ⟨hklt, -⟩ := BeamcProofs.CertCheck.CutWalk.blk_cont hs1
+      have : z.2.2.2.1.val < sb2.instrs.val.length := hklt
+      omega
+    · have := contStep_det hs' hs1; subst this; omega
+  have htail_le := blkBody_rtg_np_le hrest1
+  dsimp only at htail_le ⊢
+  omega
+
+/-- Two `RowAt` positions in the same walk with the same `next_pair` where both have `PairsAt`
+must be at the exact same block and instruction index. -/
+private theorem rowAt_pairsAt_eq {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
+    {x0 x1 x2 : BeamcProofs.CertCheck.CutWalk.WSt}
+    {b1 b2 : Nat} {sb1 sb2 : BeamcCore.Opt.ssa.SsaBlock}
+    {bu1 bu2 : Std.Usize} {fr1 fr2 : Std.U32}
+    {z1 z2 : BeamcProofs.CertCheck.CutWalk.BState}
+    (ch1 : Relation.ReflTransGen (BeamcProofs.CertCheck.CutWalk.ContStep
+      (BeamcProofs.CertCheck.CutWalk.walkBody f px pc)) x0 x1)
+    (ch2 : Relation.ReflTransGen (BeamcProofs.CertCheck.CutWalk.ContStep
+      (BeamcProofs.CertCheck.CutWalk.walkBody f px pc)) x0 x2)
+    (nb1 : ∀ e, x1.2.2.2.1 ≠ .Bad e)
+    (nb2 : ∀ e, x2.2.2.2.1 ≠ .Bad e)
+    (hrow1 : BeamcProofs.CertCheck.CutWalk.RowAt f px pc x1 b1 sb1 bu1 fr1 z1)
+    (hrow2 : BeamcProofs.CertCheck.CutWalk.RowAt f px pc x2 b2 sb2 bu2 fr2 z2)
+    (hpair1 : BeamcProofs.CertCheck.CutWalk.PairsAt f px sb1 bu1 fr1 z1)
+    (hpair2 : BeamcProofs.CertCheck.CutWalk.PairsAt f px sb2 bu2 fr2 z2)
+    (hnp_eq : z1.2.1.next_pair.val = z2.2.1.next_pair.val) :
+    x1 = x2 ∧ b1 = b2 ∧ sb1 = sb2 ∧ z1.2.2.2.1.val = z2.2.2.2.1.val := by
+  have walk_np_le : ∀ {a c},
+      Relation.ReflTransGen (BeamcProofs.CertCheck.CutWalk.ContStep
+        (BeamcProofs.CertCheck.CutWalk.walkBody f px pc)) a c →
+      (∀ e, c.2.2.2.1 ≠ .Bad e) →
+      a.2.1.next_pair.val ≤ c.2.1.next_pair.val := by
+    intro a c ch nbc
+    induction ch using Relation.ReflTransGen.head_induction_on with
+    | refl => exact Nat.le_refl _
+    | @head a m hs rest ih =>
+      have nbm := BeamcProofs.CertCheck.CutWalk.step_nb hs rest nbc
+      exact Nat.le_trans (walkBody_np_le hs nbm) (ih nbc)
+  have same_blk : ∀ (hx : x1 = x2), b1 = b2 ∧ sb1 = sb2 ∧ z1.2.2.2.1.val = z2.2.2.2.1.val := by
+    intro hx; subst hx
+    have hb_eq : b1 = b2 := Option.some.inj (hrow1.blk.symm.trans hrow2.blk)
+    subst hb_eq
+    have hbu_eq : bu1 = bu2 := UScalar.eq_of_val_eq (hrow1.hbu.trans hrow2.hbu.symm)
+    subst hbu_eq
+    have hsb_eq : sb1 = sb2 := Option.some.inj (hrow1.hsb.symm.trans hrow2.hsb)
+    subst hsb_eq
+    obtain ⟨a1, ha1, hf1⟩ := hrow1.harm
+    obtain ⟨a2, ha2, hf2⟩ := hrow2.harm
+    have ha_eq : a1 = a2 := Option.some.inj (ha1.symm.trans ha2)
+    subst ha_eq
+    have hfr_eq : fr1 = fr2 := Result.ok_injective (hf1.symm.trans hf2)
+    subst hfr_eq
+    have hz_eq : z1 = z2 := by
+      rcases rtg_contStep_total hrow1.rows hrow2.rows with h | h
+      · rcases Relation.ReflTransGen.cases_head h with rfl | ⟨z', hs', hrest⟩
+        · rfl
+        · exfalso
+          have h1 : z1.2.1.next_pair.val + 1 ≤ z'.2.1.next_pair.val := by
+            rcases hpair1 with ⟨z'', hs'', -, hnp''⟩ | ⟨hklen, -⟩ | ⟨z'', -, -, hs'', -, hnp''⟩
+            · have := contStep_det hs'' hs'; subst this; omega
+            · exfalso; obtain ⟨hklt, -⟩ := BeamcProofs.CertCheck.CutWalk.blk_cont hs'
+              have : z1.2.2.2.1.val < sb1.instrs.val.length := hklt; omega
+            · have := contStep_det hs'' hs'; subst this; omega
+          have h2 := blkBody_rtg_np_le hrest
+          omega
+      · rcases Relation.ReflTransGen.cases_head h with rfl | ⟨z', hs', hrest⟩
+        · rfl
+        · exfalso
+          have h1 : z2.2.1.next_pair.val + 1 ≤ z'.2.1.next_pair.val := by
+            rcases hpair2 with ⟨z'', hs'', -, hnp''⟩ | ⟨hklen, -⟩ | ⟨z'', -, -, hs'', -, hnp''⟩
+            · have := contStep_det hs'' hs'; subst this; omega
+            · exfalso; obtain ⟨hklt, -⟩ := BeamcProofs.CertCheck.CutWalk.blk_cont hs'
+              have : z2.2.2.2.1.val < sb1.instrs.val.length := hklt; omega
+            · have := contStep_det hs'' hs'; subst this; omega
+          have h2 := blkBody_rtg_np_le hrest
+          omega
+    exact ⟨rfl, rfl, congrArg (fun z => z.2.2.2.1.val) hz_eq⟩
+  rcases rtg_contStep_total ch1 ch2 with h | h
+  · rcases Relation.ReflTransGen.cases_head h with rfl | ⟨xm, hsm, hrest⟩
+    · exact ⟨rfl, same_blk rfl⟩
+    · exfalso
+      have nbm := BeamcProofs.CertCheck.CutWalk.step_nb hsm hrest nb2
+      have h1 := walkBody_exit_after_pair hsm nbm hrow1 hpair1
+      have h2 := walk_np_le hrest nb2
+      have h3 := blkBody_rtg_np_le hrow2.rows
+      dsimp only at h3
+      omega
+  · rcases Relation.ReflTransGen.cases_head h with rfl | ⟨xm, hsm, hrest⟩
+    · exact ⟨rfl, same_blk rfl⟩
+    · exfalso
+      have nbm := BeamcProofs.CertCheck.CutWalk.step_nb hsm hrest nb1
+      have h1 := walkBody_exit_after_pair hsm nbm hrow2 hpair2
+      have h2 := walk_np_le hrest nb1
+      have h3 := blkBody_rtg_np_le hrow1.rows
+      dsimp only at h3
+      omega
+
 /-- **One path's `EventPrem` when the paired call has returned** (`back`): `srcPart_barrier_back` gives the source's
 half, whatever the valuation. `pwE`: the run's prophecy is the one read off the target's run. -/
 theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat X)
@@ -1700,38 +1980,26 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               exact hnoEdge sb insM eM hsb0 (by rwa [← hb_eq, ← hk_eq]) hMe
             · obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hsR hs0
               have hrcR := BeamcProofs.CertCheck.CutWalk.raised_call_exc (hpc := hpc) (hpx := hpx) hA hs0 h1R h2R hraisR
-              obtain ⟨_, _, _, _, _, _, _, σ1R, tr1R, h1R', h2R', h5R', hnpR', st1R, er1R, at1R, -, -, pk1R, -⟩ :=
-                barrier_ready R0 gcG hA ht hy hpc hsg hi hte
-                  (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt P.nnv
-                  BeamcProofs.CertCheck.BootShape.termLane hs0 sy hnp hmod hpcσ env (S.stat Es envT hlit hnames)
-                  link (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps reach safe
-                  (typed_of_accepted hA _ _ _ hs0 _ _ _ _ sy)
-                  (fun _ h => litTuplesOk_of_facts S.lf hlit hnames.1 h)
-              obtain ⟨zR', -, -, hstepR, hedgR, -⟩ := hraisR
-              obtain ⟨tr1R, st1R, -, -⟩ := sil.1.andThen st1R er1R pk1R
-              obtain ⟨_, _, logR', curR', -⟩ := src_sync_facts_of hA hs0
-                (srcSync_row (hpc := hpc) (hpx := hpx) h1R' h2R') hnb0 (fun _ he => absurd he hne_fb)
-              have hat1R := atBarrier_of_pairsAt hA hpc hpx hs0 h1R' h2R' h5R' at1R
-                (by
-                  have hbq := congrArg (·.1) logR'
-                  dsimp only at hbq
-                  rw [hbq, curR', hnpR', hbarS]) rfl rfl na nm nf
-              obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run st1R stop hat1R
-              have hpc_eqR : BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b0.val + k0.val =
-                  BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base bR + zR.2.2.2.1.val := by
-                rw [eb0, hbw, ek0]
-                exact at1'.pc.symm.trans at1R.pc
-              have hzR_le : zR.2.2.2.1.val ≤ sbR.instrs.val.length := by
-                rcases hrcR with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, fn, xs, t, hcd, -⟩ | ⟨ds, pa, t, hprR⟩
-                · exact Nat.le_of_lt (List.getElem?_eq_some_iff.mp hcb).1
-                · exact Nat.le_of_lt (List.getElem?_eq_some_iff.mp hcd).1
-                · exact Nat.le_of_lt (List.getElem?_eq_some_iff.mp hprR).1
-              obtain ⟨hb_eqR, hk_eqR⟩ := BeamcProofs.CertCheck.CutWalk.pos_uniq hsb0 h2R.hsb
-                (Nat.le_of_lt (by rw [ek0]; exact hklt)) hzR_le hpc_eqR
+              obtain ⟨xeR, yeR, chER, lastR, nbR⟩ := walk_last_of hA hs0 hpc hpx hne_fb
+              have rest1 := rtg_to_last h1 chER lastR
+              have rest2 := rtg_to_last h1R chER lastR
+              have nb1_w : ∀ e, x'.2.2.2.1 ≠ .Bad e := by
+                rcases Relation.ReflTransGen.cases_tail h1 with rfl | ⟨x0', -, hs0'⟩
+                · intro e he; cases he
+                · exact BeamcProofs.CertCheck.CutWalk.step_nb hs0' rest1 nbR
+              have nb2_w : ∀ e, xR.2.2.2.1 ≠ .Bad e := by
+                rcases Relation.ReflTransGen.cases_tail h1R with rfl | ⟨x0', -, hs0'⟩
+                · intro e he; cases he
+                · exact BeamcProofs.CertCheck.CutWalk.step_nb hs0' rest2 nbR
+              obtain ⟨-, ebR, esbR, ezR⟩ :=
+                rowAt_pairsAt_eq h1 h1R nb1_w nb2_w h2 h2R h5_keep (.inr (.inr hraisR)) (hn.trans hnR.symm)
+              subst esbR
+              have hb0_eqR : b0.val = bR := by rw [eb0, hbw, ebR]
+              have hk0_eqR : k0.val = zR.2.2.2.1.val := by rw [ek0, ← ezR]
               rcases hrcR with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, fn, xs, t, hcd, -⟩ | ⟨ds, pa, t, hprR⟩
-              · exact hnoEdge sb (.CallBif d m fn xs t) t hsb0 (by rwa [← hb_eqR, ← hk_eqR]) rfl
-              · exact hnoEdge sb (.CallDirect ds fn xs (some t)) t hsb0 (by rwa [← hb_eqR, ← hk_eqR]) rfl
-              · exact hnoEdge sb (.Prim ds .MapGetElements pa (some t)) t hsb0 (by rwa [← hb_eqR, ← hk_eqR]) rfl)
+              · exact hnoEdge sb (.CallBif d m fn xs t) t hsb0 (by rwa [hb0_eqR, hk0_eqR]) rfl
+              · exact hnoEdge sb (.CallDirect ds fn xs (some t)) t hsb0 (by rwa [hb0_eqR, hk0_eqR]) rfl
+              · exact hnoEdge sb (.Prim ds .MapGetElements pa (some t)) t hsb0 (by rwa [hb0_eqR, hk0_eqR]) rfl)
     · -- `LeftTerm`: `src_row_at = ok none`
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, sp0, _, _, _, _, -, -, -, -, -, -, hsp_src, hasp0, hw0⟩ := id ht_copy
       obtain ⟨-, -, -, ⟨_, hps0⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp0
