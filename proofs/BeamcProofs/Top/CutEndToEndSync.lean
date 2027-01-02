@@ -3833,4 +3833,66 @@ theorem callFun_drain_of_bif
       (by rwa [hpre])
     rwa [hpre] at h
 
+/-- Complete `drainState` commutation for ALL 17 non-`receive` `FullSsa.Term` constructors
+(unifying `fullSsa_execTerm_nonext_drain`, `callExt_drain_of_bif`, `apply_drain_of_bif`, and
+`callFun_drain_of_bif`). -/
+theorem fullSsa_execTerm_drain_of_bif
+    {runtime : Runtime World} {p : FullSsa.Program}
+    {s s' : FullMachine.State World} {term : FullSsa.Term} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hnw : match term with
+      | .recvWait _ _ | .recvWaitForever _ => False
+      | _ => True)
+    (hbif : ∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+      (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+      s1.currentModule = s.currentModule →
+      s1.process.pid = s.process.pid →
+      s1.process.world = s.process.world →
+      s1.process.mailbox = s.process.mailbox →
+      p.exports m f xs.length = .builtin →
+      runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+      runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+        (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr) ∧
+      proc.pid = s1.process.pid ∧ proc.world = s1.process.world)
+    (hnext : FullSsa.execTerm runtime p s term = .next ev s') :
+    FullSsa.execTerm runtime p (drainState s pending w') term =
+      .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  cases term with
+  | recvWait _ _ | recvWaitForever _ => exact hnw.elim
+  | callImport modAtom funAtom args mode =>
+    simp only [FullSsa.execTerm] at hnext ⊢
+    cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+    | none => simp [hargs] at hnext
+    | some vals =>
+      simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hargs] at hnext ⊢
+      exact callExt_drain_of_bif hbif hnext
+  | callClosure fn args mode =>
+    simp only [FullSsa.execTerm] at hnext ⊢
+    cases hf : fn.read s.frame.regs with
+    | none => simp [hf] at hnext
+    | some fval =>
+      cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+      | none => simp [hf, hargs] at hnext
+      | some vals =>
+        simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl,
+          hf, hargs] at hnext ⊢
+        exact callFun_drain_of_bif hbif hnext
+  | callApply m f args mode =>
+    simp only [FullSsa.execTerm] at hnext ⊢
+    cases hm : m.read s.frame.regs with
+    | none => simp [hm] at hnext
+    | some mval =>
+      cases hf : f.read s.frame.regs with
+      | none => simp [hm, hf] at hnext
+      | some fval =>
+        cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+        | none => simp [hm, hf, hargs] at hnext
+        | some vals =>
+          simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl,
+            hm, hf, hargs] at hnext ⊢
+          exact apply_drain_of_bif hbif hnext
+  | _ => exact fullSsa_execTerm_nonext_drain trivial hnext
+
 end BeamcProofs.Top.CutEndToEndSync
