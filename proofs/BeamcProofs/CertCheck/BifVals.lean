@@ -2549,9 +2549,21 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
           ⟨rows, hsb, hins, rfl, at1.pc, reads, ty.1⟩,
           hres_ty, hrepr, hmf_repr.1, hmf_repr.2⟩)))⟩
     rcases hbn with ⟨hkind, key, psp, a3p, rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind, hbA, hleaf⟩ |
-      ⟨hkind, key, ps1, a3p, rr, w1p, handler, hkey, hpb, nov3, -, his, hpd⟩
+      ⟨hkind, key, ps1, a3p, rr, w1p, handler, hkey, hpb, nov3, -, hor⟩
     swap
-    · rw [hbu, hsb] at hbk
+    · rcases hor with ⟨his, hpd⟩ | ⟨his_bs, _⟩
+      swap
+      · obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
+        rw [hbz] at hb1; cases hb1
+        have hk_bs : key.1 = certcheck_mach.path_check.B_BS_START := by
+          unfold certcheck_mach.path_check.is_bs_start_branch_only at his_bs
+          by_cases hp : key.1 = certcheck_mach.path_check.B_BS_START
+          · exact hp
+          · rw [if_neg hp] at his_bs; cases Result.ok_injective his_bs
+        exact absurd (by
+          simpa [certcheck_mach.path_check.B_BS_START, mach_verify.segprod.B_BS_START] using
+            hbop.trans hk_bs) nbs
+      rw [hbu, hsb] at hbk
       cases hbk
       have hk_prim : key.1 = 7#u32 ∧ handler ≠ ssa_sym.sym.NONE := by
         unfold certcheck_mach.path_check.is_prim_branch_only at his
@@ -3247,6 +3259,7 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
                 · obtain ⟨b3, -, h'⟩ := (bind_eq_ok _ _ _).mp h'
                   split at h' <;> exact hother h'
           unfold ssa_sym.ssa.instr_sym_ext at hext
+          dsimp only at hext
           by_cases h1 : ds0.len = 1#usize
           · rw [if_pos h1] at hext
             by_cases h2' : pa0.len = 1#usize
@@ -3385,6 +3398,7 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
             simp only [ssa_sym.ssa.instr_sym, core.option.Option.is_some, ↓reduceIte] at h'
             exact hother h'
           unfold ssa_sym.ssa.instr_sym_ext at hext
+          dsimp only at hext
           by_cases h1 : ds1.len = 1#usize
           · rw [if_pos h1] at hext
             by_cases h2' : pa1.len = 1#usize
@@ -3402,8 +3416,9 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
       intro ds1 pa1 t1 hbs
       obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
       rw [hbz] at hb1; cases hb1
-      rw [hbs] at hins; cases hins
-      have h13 : op = certcheck_mach.path_check.B_BS_START := hbop.trans (bsStart_barrier_key_op_bv hkey)
+      have hins_eq : ins = .Prim ds1 .BsStartMatch pa1 (some t1) := Option.some.inj (hins.symm.trans hbs)
+      have hkey' := hkey; rw [hins_eq] at hkey'
+      have h13 : op = certcheck_mach.path_check.B_BS_START := hbop.trans (bsStart_barrier_key_op_bv hkey')
       exact absurd (by simpa [certcheck_mach.path_check.B_BS_START, mach_verify.segprod.B_BS_START] using h13) nbs
     have notPrim : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .MapGetElements pa1 (some t1)) :=
       fun ds1 pa1 t1 hpr => hnotMap ds1 pa1 t1 (Option.some.inj (hins.symm.trans hpr))
@@ -3412,13 +3427,14 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
         rintro (⟨ds1, fn1, xs1, t1, he, -⟩ | ⟨ds1, pa1, t1, hpr⟩ | ⟨ds1, pa1, t1, hbs⟩)
         · obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
           rw [hbz] at hb1; cases hb1
-          rw [he] at hins; cases hins
+          have hins_eq : ins = .CallDirect ds1 fn1 xs1 t1 := Option.some.inj (hins.symm.trans he)
+          have hkey' := hkey; rw [hins_eq] at hkey'
           have h1 : key.1 = certcheck_mach.path_check.B_CALL_DIRECT := by
-            unfold certcheck_mach.path_check.barrier_key at hkey
-            obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
-            obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
-            obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
-            have hk := Option.some.inj (Result.ok_injective hkey)
+            unfold certcheck_mach.path_check.barrier_key at hkey'
+            obtain ⟨_, -, hkey'⟩ := (bind_eq_ok _ _ _).mp hkey'
+            obtain ⟨_, -, hkey'⟩ := (bind_eq_ok _ _ _).mp hkey'
+            obtain ⟨_, -, hkey'⟩ := (bind_eq_ok _ _ _).mp hkey'
+            have hk := Option.some.inj (Result.ok_injective hkey')
             rw [← hk]
           exact absurd (by
             simpa [certcheck_mach.path_check.B_CALL_DIRECT, mach_verify.segprod.B_CALL_DIRECT] using
