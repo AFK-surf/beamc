@@ -1507,7 +1507,7 @@ theorem bsStart_landed_bundle
     {ks : List (BeamcProofs.RouteB.Checker.CutWhole.Kont World)}
     (stack : BeamcProofs.RouteB.Checker.StackRun.StackR P BeamcProofs.Sim.F0.AbiWitness.abiReal R row ks σs (R.T.st k.1))
     (ent : BeamcProofs.RouteB.Checker.CutWhole.EntryCsr P BeamcProofs.Sim.F0.AbiWitness.abiReal eC ks (R.T.st k.1))
-    (pend : BeamcProofs.RouteB.Checker.Pending.Pend P R ks k.1)
+    (pend : BeamcProofs.RouteB.Checker.CutWhole.Pend P R ks k.1)
     {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
     (A : BeamcProofs.RouteB.Checker.RtcallClause.RtAt P g pin (R.T.st k.1) ci y cl)
@@ -1522,15 +1522,15 @@ theorem bsStart_landed_bundle
     (sat : MachEv.RowSat P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog P.runtime P.tbl.signals
       (P.tbl.row (.rt .BsStartMatch)) (R.T.st j) tr (R.T.st k'.1))
     (hereS : BeamcProofs.RouteB.Checker.StoreRun.RunHere P dep (R.T.st j))
-    (homes : ∀ q ∈ P.arch.csrs, BeamcProofs.RouteB.Checker.CallHomes.homeCsr P.arch P.prog (R.T.st k.1) q = eC q)
+    (homes : ∀ q ∈ P.arch.csrs, BeamcProofs.RouteB.Checker.CutWhole.homeCsr P.arch P.prog (R.T.st k.1) q = eC q)
     (next_of : ∀ land : BeamcProofs.RouteB.Checker.RtcallClause.Landed R g k k',
       (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
       BeamcProofs.CertCheck.CutChecked.EmptyPos (P.X g) (P.W g) R.Cut c (BeamcProofs.RouteB.Checker.push π i (p.choice i)) (i + 1) k') :
     BeamcProofs.RouteB.Checker.RtcallClause.Landed R g k k' ∧
     R.ATrav k0 (i + 1) (k'.1, 0) ∧
     BeamcProofs.RouteB.Checker.CutWhole.EntryCsr P BeamcProofs.Sim.F0.AbiWitness.abiReal
-      (BeamcProofs.RouteB.Checker.CallHomes.homeCsr P.arch P.prog (R.T.st k'.1)) ks (R.T.st k'.1) ∧
-    BeamcProofs.RouteB.Checker.Pending.Pend P R ks k'.1 ∧
+      (BeamcProofs.RouteB.Checker.CutWhole.homeCsr P.arch P.prog (R.T.st k'.1)) ks (R.T.st k'.1) ∧
+    BeamcProofs.RouteB.Checker.CutWhole.Pend P R ks k'.1 ∧
     ((¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
       BeamcProofs.CertCheck.CutChecked.EmptyPos (P.X g) (P.W g) R.Cut c (BeamcProofs.RouteB.Checker.push π i (p.choice i)) (i + 1) k') := by
   have F := S.fn g hg
@@ -1539,7 +1539,7 @@ theorem bsStart_landed_bundle
   obtain ⟨coll, next, sem, _⟩ := bsStart_row_abi S
   have br := r.branch S hg trav hop hI ⟨p, hp, hx⟩
   have cb := BeamcProofs.RouteB.Checker.CallContract.rowSat_callBack sat next hereS.extra
-  have nf := bsStart_not_atFail S hg A hcop hri fE pE
+  have nf := bsStart_not_atFail hcop hri fE pE
   have land : BeamcProofs.RouteB.Checker.RtcallClause.Landed R g k k' :=
     BeamcProofs.RouteB.Checker.RtcallClause.landed_next r.B r.frames r.pc S.thunk F.table S.shared
       (BeamcProofs.RouteB.Checker.BranchHopOf.cutLabels_of (S.facts g hg) F.entry)
@@ -1562,7 +1562,7 @@ theorem bsStart_landed_bundle
       ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
   have nx := next_of land
   have ent' := entry_bsStart S x86 cs rfl hereS hcal' sat homes stack.2.1 ent
-  have pend' : BeamcProofs.RouteB.Checker.Pending.Pend P R ks k'.1 := by
+  have pend' : BeamcProofs.RouteB.Checker.CutWhole.Pend P R ks k'.1 := by
     obtain ⟨th, un, ex, htbl⟩ := S.tbl
     exact BeamcProofs.RouteB.Checker.Pending.pend_hop (BeamcProofs.RouteB.Checker.Pending.noRestart htbl)
       r.B hop nx.1.2.1.ge pend
