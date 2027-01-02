@@ -1563,7 +1563,8 @@ theorem bsStart_landed_bundle
     exact BeamcProofs.RouteB.Checker.StayRunsOf.atrav_next S r hg hop trav ep hI hp hx hl arm he
       ⟨land.stub, land.func, land.prop, land.window⟩ fk (by rw [cb.frames, hsj])
   have nx := next_of land
-  have ent' := entry_bsStart S x86 cs rfl hereS hcal' next sat homes stack.2.1 ent
+  have ent' := entry_bsStart S x86 cs rfl hereS hcal' next sat
+    (fun q hq => by rw [hsj]; exact homes q hq) stack.2.1 ent
   have pend' : BeamcProofs.RouteB.Checker.CutWhole.Pend P R ks k'.1 := by
     obtain ⟨th, un, ex, htbl⟩ := S.tbl
     exact BeamcProofs.RouteB.Checker.Pending.pend_hop (BeamcProofs.RouteB.Checker.Pending.noRestart htbl)
