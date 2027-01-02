@@ -151,6 +151,7 @@ theorem src_walk_of_path {X : CutCtx World} {pi ci : Std.Usize}
   pb h as v13 with hv13
   pb h as v14 with hv14
   pb h as v15 with hv15
+  pb h as start_rd with hstart_rd
   pb h as ci1 with hci1
   obtain ⟨hil, rfl⟩ := vidx_ok _ _ _ hci1
   pb h as ⟨ar40, l1⟩ with hsf
