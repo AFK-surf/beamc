@@ -3009,9 +3009,13 @@ theorem src_block_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           obtain ⟨vts, -, hts⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hts
           ok_inj hts; subst hts; dsimp only at hterm
           split at hterm
-          · ok_inj hterm
-            simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hterm.2.2.1] using hps1
-          · ok_inj hterm; cases hterm.1
+          · have e := Result.ok_injective hterm
+            simp only [Prod.mk.injEq] at e
+            cases e.1
+          · obtain ⟨_, -, hterm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hterm
+            have e := Result.ok_injective hterm
+            simp only [Prod.mk.injEq] at e
+            simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, e.2.2.1] using hps1
       · rcases hxr with ⟨t, ho_eq⟩ | ⟨c, r, ho_eq⟩
         · rw [ho_eq] at hterm
           by_cases hlt : BeamcProofs.SsaSym.Ext.LeftTerm sb.term
