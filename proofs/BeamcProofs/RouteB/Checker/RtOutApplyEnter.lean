@@ -1891,11 +1891,12 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
                       have hp5 : (R.T.st (j + 5)).m.pc = lp_rerr_.val + 2 := by
                         have h4_ := (hops_q (j + 4) (by omega) (by omega)).2
                         have h3_ := (hops_q (j + 3) (by omega) (by omega)).2
-                        rcases h3_ with ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨_, h3o⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩
-                        all_goals (try omega)
-                        rcases h4_ with ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨_, h4o, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩
-                        all_goals (try omega)
-                        dsimp only [trajOf] at h3o h4o
+                        have h3o : opOf P (R.T.st (j + 3)) = some (.Label l_rerr) := by
+                          rcases h3_ with ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨_, h3o⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩
+                          all_goals (first | exact h3o | omega)
+                        have h4o : opOf P (R.T.st (j + 4)) = some (.MovRI d_nv imm_nv) := by
+                          rcases h4_ with ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨_, h4o, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩
+                          all_goals (first | exact h4o | omega)
                         have hstep4 := R.T.step (j + 4) (hin'.le (by omega))
                         have hf4 : (R.T.st (j + 4)).func = g := (hops_q (j + 4) (by omega) (by omega)).1.trans hfg_j
                         have hmov4 : P.prog.opAt (R.T.st (j + 4)).func (R.T.st (j + 4)).m.pc = some (.MovRI d_nv imm_nv) := h4o
@@ -2014,11 +2015,142 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
     have hfr_j1 : (R.T.st (j + 1)).frames.length = (R.T.st k.1).frames.length :=
       congrArg List.length cb_j1.frames
     have hland : Landed R g k k' := by
-      refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
-      · rw [hkj6]; exact fun ⟨_, _, _, _, h⟩ => absurd h (by simp)
+      have hstub_k' : ¬ InStub P R.T.st k'.1 := by
+        rw [hkj6]
+        rintro ⟨i_s, sb, hi_s, hat_s, hno_s⟩
+        by_cases hlt_s : i_s < j
+        · exact absurd (⟨i_s, sb, hlt_s, hat_s, fun m a b => hno_s m a (by omega)⟩ : InStub P R.T.st j)
+            (fun hst_j => by
+              have hns := r.noStub S trav hop
+              have := hns; clear this
+              have hns_k : ¬ InStub P R.T.st k.1 := by
+                have := trav.2.2.1; exact this
+              by_cases hlk : i_s < k.1
+              · exact hns_k ⟨i_s, sb, hlk, hat_s, fun m a b => hno_s m a (by omega)⟩
+              · obtain ⟨l_s, h1s, -⟩ := hat_s
+                rcases Nat.eq_or_lt_of_le (Nat.le_of_not_lt hlk) with rfl | hgt_k
+                · exact (by
+                    have : opOf P (R.T.st k.1) = some (.Jcc .Eq l_s) := by
+                      have := h1s; exact this
+                    cases this)
+                · exact (by
+                    have := hst_j; cases this))
+        · rcases Nat.eq_or_lt_of_le (Nat.le_of_not_lt hlt_s) with rfl | hgt_j
+          · obtain ⟨_, l_s, hjo, -⟩ := hat_s
+            have hop_j : opOf P (R.T.st j) = some (.CallRt .ApplyMfa n) := by
+              rw [hst_i]; show P.prog.opAt (movePc (R.T.st k.1) cl.pos.val).func cl.pos.val = _; rw [ft]; exact hopP
+            rw [hop_j] at hjo; cases hjo
+          · obtain ⟨l_rerr, l_chk, h1l, d_nv, imm_nv, imm_chk, hrns, -, -, hops_q⟩ :=
+              WholeStep.handler_ops_at S.prod (τ := trajOf R) (hin'.le (by omega)) hgt_j (by omega : i_s < j + 9) atHR hzero_j
+            obtain ⟨hfi, hoi⟩ := hops_q i_s hgt_j (Nat.le_refl _)
+            obtain ⟨c_s, l_s, hjo, hst_s⟩ := hat_s
+            rcases hoi with ⟨_, ho, _⟩ | ⟨_, ho, _⟩ | ⟨_, ho⟩ | ⟨_, ho, _⟩ | ⟨_, ho, _⟩ | ⟨_, ho⟩ |
+                ⟨_, ho, _⟩ | ⟨_, ho, _⟩
+            · rw [ho] at hjo; cases hjo
+            · rw [ho] at hjo
+              have hl_eq := (beamc_core.mach.MachOp.Jcc.inj (Option.some.inj hjo)).2
+              subst hl_eq
+              change mach_verify.segprod.stub_at (P.W (R.T.st j).func).p0 (P.W (R.T.st j).func).mf l_rerr = ok none at hrns
+              rw [hfi] at hst_s
+              simp [AtStub, hst_s, hrns] at hst_s
+            · rw [ho] at hjo; cases hjo
+            · rw [ho] at hjo; cases hjo
+            · rw [ho] at hjo; cases hjo
+            · rw [ho] at hjo; cases hjo
+            · rw [ho] at hjo; cases hjo
+            · omega
+      have hprop_k' : ¬ Raising P R.T.st k'.1 := by
+        rw [hkj6]
+        obtain ⟨l_rerr, l_chk, h1l, d_nv, imm_nv, imm_chk, -, -, -, hops_q⟩ :=
+          WholeStep.handler_ops_at S.prod (τ := trajOf R) hin' (by omega : j < j + 6) (by omega : j + 6 < j + 9) atHR hzero_j
+        have ho6 : opOf P (R.T.st (j + 6)) = some (.Label l_chk) := by
+          have := (hops_q (j + 6) (by omega) (Nat.le_refl _)).2
+          rcases this with ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨_, ho⟩ |
+              ⟨he, _, _⟩ | ⟨he, _, _⟩
+          · omega
+          · omega
+          · omega
+          · omega
+          · omega
+          · exact ho
+          · omega
+          · omega
+        have ho5 : opOf P (R.T.st (j + 5)) = some (.Jmp l_chk) := by
+          have := (hops_q (j + 5) (by omega) (by omega)).2
+          rcases this with ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨_, ho, _⟩ | ⟨he, _⟩ |
+              ⟨he, _, _⟩ | ⟨he, _, _⟩
+          · omega
+          · omega
+          · omega
+          · omega
+          · exact ho
+          · omega
+          · omega
+          · omega
+        rintro (hp' | (hf6 | ⟨m, hm, hfm | hrm⟩))
+        · rcases hp' with ⟨i0, hi0, hstart, hrun⟩ | ⟨i0, hi0, hle, hres0, hnh0, -⟩
+          · rcases hstart with (⟨l0, hjo0, -, hnhj0, -⟩ | ⟨l0, p0, sp0, hjp0, hpc0, hcall0⟩) |
+              ⟨c0, hcal0, hnr0, -, -, -⟩
+            · have : i0 < j + 6 := hi0
+              by_cases hj_lt : j < i0
+              · have := (hops_q i0 hj_lt (by omega)).2
+                rcases this with ⟨_, ho, _⟩ | ⟨_, ho, _⟩ | ⟨_, ho⟩ | ⟨_, ho, _⟩ | ⟨_, ho, _⟩ | ⟨_, ho⟩ |
+                    ⟨_, ho, _⟩ | ⟨_, ho, _⟩ <;> (try (rw [ho] at hjo0; cases hjo0))
+                · omega
+                · omega
+              · obtain ⟨ops_j, hops_j, -, hrun_j⟩ := hrun j (by omega) (by omega)
+                have hop_j' : ops_j[(R.T.st j).m.pc]? = some (.CallRt .ApplyMfa n) := by
+                  have : P.prog.opAt (R.T.st j).func (R.T.st j).m.pc = some (.CallRt .ApplyMfa n) := by
+                    rw [hst_i, ft]; exact hopP
+                  simpa [MachEv.Prog.opAt, hops_j] using this
+                exact (RtcallClause.propOp_notCall hrun_j hop_j').1 _ _ rfl
+            · have : i0 < j + 6 := hi0
+              by_cases hj_lt : j < i0
+              · have := (hops_q i0 hj_lt (by omega)).2
+                rcases this with ⟨_, ho, _⟩ | ⟨_, ho, _⟩ | ⟨_, ho⟩ | ⟨_, ho, _⟩ | ⟨_, ho, _⟩ | ⟨_, ho⟩ |
+                    ⟨_, ho, _⟩ | ⟨_, ho, _⟩ <;> (try (rw [ho] at hjp0; cases hjp0))
+                · omega
+                · omega
+              · obtain ⟨ops_j, hops_j, -, hrun_j⟩ := hrun j (by omega) (by omega)
+                have hop_j' : ops_j[(R.T.st j).m.pc]? = some (.CallRt .ApplyMfa n) := by
+                  have : P.prog.opAt (R.T.st j).func (R.T.st j).m.pc = some (.CallRt .ApplyMfa n) := by
+                    rw [hst_i, ft]; exact hopP
+                  simpa [MachEv.Prog.opAt, hops_j] using this
+                exact (RtcallClause.propOp_notCall hrun_j hop_j').1 _ _ rfl
+            · by_cases heq : i0 = j
+              · subst i0
+                have hcal_j : P.tbl.calleeAt P.prog (R.T.st j).func (R.T.st j).m.pc = some (.rt .ApplyMfa) := by
+                  rw [hst_i]; exact hcalS
+                cases Option.some.inj (hcal_j.symm.trans hcal0)
+                exact hnr0 (by simp [ResolverCallee])
+              · by_cases hltj : j < i0
+                · have hcal_none := (MacroWindow.handler_state (τ := trajOf R) S.prod (hin'.le (by omega))
+                    hltj (by omega : i0 < j + 9) atHR hzero_j).2.1
+                  dsimp only [trajOf] at hcal_none
+                  rw [hcal_none] at hcal0; cases hcal0
+                · obtain ⟨ops_j, hops_j, -, hrun_j⟩ := hrun j (by omega) (by omega)
+                  have hop_j' : ops_j[(R.T.st j).m.pc]? = some (.CallRt .ApplyMfa n) := by
+                    have : P.prog.opAt (R.T.st j).func (R.T.st j).m.pc = some (.CallRt .ApplyMfa n) := by
+                      rw [hst_i, ft]; exact hopP
+                    simpa [MachEv.Prog.opAt, hops_j] using this
+                  exact (RtcallClause.propOp_notCall hrun_j hop_j').1 _ _ rfl
+          · by_cases heq : i0 = j
+            · subst i0; exact hnh0 atHR
+            · by_cases hltj : j < i0
+              · have hcal_none := (MacroWindow.handler_state (τ := trajOf R) S.prod (hin'.le (by omega))
+                  hltj (by omega : i0 < j + 9) atHR hzero_j).2.1
+                dsimp only [trajOf] at hcal_none
+                obtain ⟨⟨c0, hcal0, -⟩, -⟩ := hres0
+                rw [hcal_none] at hcal0; cases hcal0
+              · omega
+        · obtain ⟨_, h6⟩ := hf6; rw [ho6] at h6; cases h6
+        · obtain rfl : m = j + 5 := by omega
+          obtain ⟨_, h5⟩ := hfm; rw [ho5] at h5; cases h5
+        · obtain rfl : m = j + 5 := by omega
+          obtain ⟨_, h5⟩ := hrm; rw [ho5] at h5; cases h5
+      refine ⟨hstub_k', ?_, ?_, hprop_k', ?_, ?_⟩
       · rw [hkj6]; exact hfn6.trans hfn_j1
       · rw [hkj6]; exact (congrArg List.length hfr6).trans hfr_j1
-      · rw [hkj6]; exact fun _ => False.elim (by exact absurd hH (by simp))
       · rw [hkj6]
         exact fun ⟨i0, hi0, hlt0, hres0, _⟩ => by
           by_cases hle0 : i0 ≤ j
@@ -2046,7 +2178,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
       rcases id hop with ⟨h, -⟩ | ⟨-, -, -, -, -, -, h⟩
       · exact absurd he (Nat.ne_of_lt h)
       · rw [h]
-        exact evs_at R.T (by omega) (by omega) hin' (fun _ h1 h2 => by omega)
+        exact evs_at R.T (by omega) (by rw [hkj6]; omega) hin' (fun _ h1 h2 => by omega)
           (fun m h1 h2 => (MacroWindow.handler_state (τ := trajOf R) S.prod (hin'.le (by omega))
             h1 (by omega : m < j + 9) atHR hzero_j).2.1)
     refine .returned hland (homeCsr P.arch P.prog (R.T.st (j + 1)))
@@ -2074,10 +2206,47 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           · refine h1.move.congr fun i0 x0 _ _ => ?_
             cases hloc : Callee.lvlLoc P.arch P.prog K0.call 0 i0 x0 with
             | reg r => rfl
-            | slot a => simp only [entryWord, MachEv.State.read, hmem6])
-    · exact stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [Ks.terms]; nofun) (by rw [Ks.terms]; rfl) sat_k
-        ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩
-        (fun a sa ka => ka) stack pk hst' (fun _ => hhd') free (.of_eq rfl) (fun _ _ => by exact ⟨rfl, rfl, rfl⟩)
+            | slot a => simp only [entryWord, hmem6])
+    · obtain ⟨⟨run_s, npend_s⟩, sk_s, ahead_s, rc_s, nh_s, hd_s⟩ := stack
+      obtain ⟨e_c, hc_eq⟩ := hcaught'
+      have ahead_j1 : Ahead P.runtime P.arch P.prog σs (movePc (R.T.st k.1) cl.pos.val) := AheadStay.ahead_move rfl ahead_s
+      have np_j1 : (movePc (R.T.st k.1) cl.pos.val).proc.pendingExit = none := npend_s
+      have fr_k' : (R.T.st k'.1).frames = (R.T.st k.1).frames := by
+        rw [hkj6, hfr6]; exact cb_j1.frames
+      have fn_k' : (R.T.st k'.1).func = (R.T.st k.1).func := hland.func.trans fk.symm
+      have hrun_k' : (R.T.st k'.1).outcome = .running := by
+        rw [hkj6, hout6]; exact cb_j1.running
+      have hproc_k' : (R.T.st k'.1).proc = (R.T.st (j + 1)).proc := by rw [hkj6, hproc6]
+      have hview_k' : MachEv.heapView P.arch P.prog (R.T.st k'.1) = MachEv.heapView P.arch P.prog (R.T.st (j + 1)) := by
+        rw [hkj6]; exact MachEv.heapView_congr hmem6 hproc6 (hregs6 _ (by rw [x86]; decide))
+      have hgains : BeamcProofs.CertCheck.CaughtPos.Gains P.code (some e_c) σ1 σ' := fun h' e' he' => by
+        rw [hc_eq] at he'
+        cases Option.some.inj he'
+        refine .inr ⟨rfl, ?_⟩
+        rw [hpc']
+        exact ⟨xt.handler, rfl⟩
+      have hexc_k' : MachEv.ExcOf P.arch abiReal P.prog (R.T.st k'.1) e_c ∧ e_c.stacktrace = .nil := by
+        exact ⟨by
+          have : (R.T.st k'.1).m.regs P.arch.retReg = MachEv.theNonValue := hret_nv
+          exact ⟨this⟩, rfl⟩
+      refine ⟨⟨hrun_k', ?_⟩, ?_, ?_, ?_, ?_,
+        BeamcProofs.CertCheck.CaughtPos.Held.gains freeRow (hd_s.clear.of_eq (hst'.trans pk.stack)) hgains
+          (fun e' he' => by cases Option.some.inj he'; exact hexc_k')⟩
+      · rw [hproc_k']; exact S.keep _ _ _ _ sat_k next (by rw [Ks.terms]; nofun) np_j1
+      · exact CalleeRun.stackK_keep sk_s (hst'.trans pk.stack) fr_k' fun a site ka => by
+          rw [hkj6]
+          refine ka.congr ?_ ?_ ?_
+          · exact hmem6
+          · exact hproc6
+          · intro r hr; exact hregs6 r hr
+      · have a1 : Ahead P.runtime P.arch P.prog σ' (R.T.st (j + 1)) := by
+          obtain ⟨thunkOf, unpack', exportOf', htbl⟩ := S.tbl
+          exact Ahead.row (signals := P.tbl.signals) (fun h => by rw [htbl] at h; exact h) ahead_j1 sat_k
+            (by rw [Ks.terms]; rfl) (fun _ => hereS.extra) np_j1 fun _ _ => ⟨rfl, rfl, rfl⟩
+        exact a1.keep rfl rfl rfl (by rw [hproc_k']) (by rw [hproc_k']) (by rw [hproc_k'])
+          (by rw [hview_k']; exact BeamcProofs.CertCheck.CutWalk.viewLe_refl _)
+      · rw [fn_k']; exact rc_s
+      · exact (nh_s.keep pk.handlers pk.stack).keep (fun _ => hhd') hst'
     · intro pi0' ci0' ar0' w0' t0' y0' psT' ps'' lits' ar' ar2' st' st2' cur' cur2' step' op0' imm0' args0' H0
       obtain ⟨a0, _, immB, xs0, ro0, _, _, _, _, _, _, _, ha0, BS0, -, -, -, -, -, resTy, -⟩ :=
         apply_pair R0 S hg G H0 hcop al8 hnc
@@ -2091,15 +2260,37 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
       obtain ⟨a2, sT0⟩ := stepTo_of H0.iter H0.event (.inl ⟨_, _, _, _, rfl⟩)
         (by rw [hn']; exact bar_lt H0.run hs0 H0.tgt hy0 ha0 hka0 I0.cap) H0.call
       have cbV := CallContract.rowSat_callBack sat_k next hereS.extra
-      have pcT : TgtPc (P.X g) (P.W g) pin ci0' (R.T.st k'.1) (restart ar2' st2' cur2') :=
-        tgtPc_resolver_of F.table hs0 tpc0 sT0 (F.fwd ci0' hs0)
+      have cbV6 : CallContract.CallBack P.arch abiReal P.prog
+          (P.tbl.row (.rt .ApplyMfa)) (movePc (R.T.st k.1) cl.pos.val) (movePc (R.T.st k'.1) (cl.pos.val + 1)) := by
+        refine ⟨rfl, hland.func.trans fk.symm, by rw [hkj6, hfr6]; exact cbV.frames,
+          by rw [hkj6, hout6]; exact cbV.running,
+          by rw [hkj6, hregs6 _ (by rw [x86]; decide)]; exact cbV.sp,
+          by rw [hkj6, hregs6 _ (by rw [x86]; decide)]; exact cbV.ctx,
+          by rw [hkj6, hproc6]; exact cbV.ctxAddr,
+          fun he' => by rw [hkj6, hent6]; exact cbV.entered he',
+          fun f hcr hcw => by
+            have := cbV.ctxw f hcr hcw
+            rw [hkj6]
+            exact this,
+          fun a hst' ha8 => by
+            have := cbV.stack a hst' ha8
+            rw [hkj6, hmem6]
+            exact this⟩
+      have fr0 : cl.sp.val ≠ 0 ∨ P.prog.saved P.arch g = [] := by
+        obtain ⟨_, _, _, _, _, -, -, hcr0, -⟩ := BS0.clob
+        exact BeamcProofs.CertCheck.OpenTgt.framed_of_roots hcr0 BS0.noNone
+          fun h => S.ret.fc.noSave0 g (by rw [frame, h]; rfl)
+      have pcT : TgtPc (P.X g) (P.W g) pin ci0' (R.T.st k'.1) (restart ar2' st2' cur2') := by
+        refine tgtPc_resolver_of F.table hs0 tpc0 sT0 (F.fwd ci0' hs0)
           (by rw [(I0.lp _ _ H0.call).2.ri, eA]; exact F.ri.1)
-          (by rw [(I0.lp _ _ H0.call).2.ri, eA]; exact F.ri.2) ho hr fun _ _ =>
-          ⟨hland.func.trans fk.symm, hpc_k', cbV.sp, cbV.ctx, cbV.entered, cbV.fresh⟩
+          (by rw [(I0.lp _ _ H0.call).2.ri, eA]; exact F.ri.2) ho hr fun _ _ => ?_
+        have h := BeamcProofs.CertCheck.OpenTgt.back_call (X := P.X g) (abi := abiReal) (row := row) (σ := R.T.st k.1)
+          (σ' := movePc (R.T.st k'.1) (cl.pos.val + 1)) (q := cl.pos.val) (d := cl.sp) (by rw [eA, eP]; exact cbV6)
+          (by rw [eA, eP, fk]; exact fr0)
+        exact ⟨h.func, hpc_k', h.sp, h.ctx, h.entered, h.fresh⟩
       have seenV : Reads.ofState (seen (P.X g) (P.W g) ci0' (R.T.st k'.1) (restart ar2' st2' cur2')).m =
           Reads.ofState (R.T.st k'.1).m := by
         rw [seen_step F.table hs0 (F.fwd ci0' hs0) sT0 ho hr]
-        rfl
       have notMap : ¬ (op0' = certcheck_mach.path_check.B_PRIM ∧ imm0'.val[0]? = some 11#u64) := by
         intro ⟨hopB, _⟩
         obtain ⟨first, -⟩ := bar_at H0
@@ -2121,9 +2312,26 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         · cases Option.some.inj (h.symm.trans hopP)
           exact fun e => hn (by rw [e]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
       have nmd0 := apply_resNamed R0 S hg G H0 hcop nT fk hH al8 hnc
+      have hncut : ¬ R.Cut k' := fun hcut => by
+        obtain ⟨_, l_chk', -, hlbl_chk', -, -, hno_cut'⟩ :=
+          BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_not_cut_stub hH
+        obtain ⟨⟨_, e6, hlt6, hpc6'⟩, -⟩ := hcut
+        have hpc_eq : cutPc (P.X g) e6 = cl.pos.val + 4 := by
+          rw [← hpc6', hpc_k', hland.func]
+        have his : IsCut (P.W g).p0 l_chk' :=
+          ((cutLabels_of F (S.fn g hg).entry) e6 (by rwa [hland.func] at hlt6)).2 l_chk' (by
+            rw [hpc_eq]; exact hlbl_chk')
+        simp [IsCut, hno_cut'] at his
+      have hk'0 : k' = (k'.1, 0) := by
+        rcases id hop with ⟨h, -⟩ | ⟨-, h, -⟩
+        · exact absurd he (Nat.ne_of_lt h)
+        · exact Prod.ext rfl h
+      have trav1 : R.ATrav k0 (i + 1) (k'.1, 0) := by
+        rw [← hk'0]
+        exact WRun.ATrav.hop trav.1 hop hncut hland.frames
       refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H0 (.inr ⟨_, hcop⟩) named ha0 BS0
-        (by omega : k.1 ≤ k'.1) hin' trav.1 pcT (σv := R.T.st k'.1) cbV
-        (cbV.rootsMove coll) seenV
+        (by omega : k.1 ≤ k'.1) hin' trav1 pcT (σv := movePc (R.T.st k'.1) (cl.pos.val + 1)) cbV6
+        (cbV6.rootsMove coll) seenV
         (MachEv.heapView_congr rfl rfl rfl) rfl (.inr ⟨hret_nv, nmd0, notMap⟩) resTy notMap, fun bar hbar => ?_⟩
       rw [seenV]
       exact held_core R0 S hg H0 ha0 BS0 (R' := Reads.ofState (R.T.st k'.1).m) rfl hbar notMap
