@@ -1686,4 +1686,28 @@ theorem bsStart_next_bundle {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
     bsStart_deadIsMapGet_prefix pre hbars hvin hdead,
     BeamcProofs.CertCheck.PendPin.PendVal.of_push hpend pre hbr_eq (fun b hb => hbars.subset hb)⟩
 
+/-- `bs_start_bo_row` returning `.Next` (`takes = false`) preserves `EpsOk` along `ar <+: ar'`
+(since `lit_at` and `decided` are unchanged, and `next_dec` only advances). -/
+theorem bsStart_epsOk_next {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {V : BeamcProofs.SsaSym.Env} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps' : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {defs : Slice (BeamcCore.Opt.ssa.ValId × U32)} {res : Slice U32}
+    {handler : U32} {w w' : U64} {e : Nat}
+    (hbo : certcheck_mach.path_check.bs_start_bo_row ar ps px defs res handler false w =
+      ok (.Next, ar', ps', w'))
+    (pre : ar.nodes.val <+: ar'.nodes.val)
+    (heps : BeamcProofs.RouteB.Cut.Word.EpsOk S f V ar ps e)
+    (hno_new : BeamcProofs.SsaSym.Ext.NewDec (BeamcProofs.SsaSym.Ext.absArena ar') V ps ps')
+    (hext : ∀ step0 lit0 pol0 ep,
+      certcheck_mach.path_check.lit_ep_of ps step0 = ok (some (lit0, pol0, ep)) → ep.val < e →
+      BeamcProofs.RouteB.Cut.Word.EpochOk S f V ar' ps' ep) :
+    BeamcProofs.RouteB.Cut.Word.EpsOk S f V ar' ps' e := by
+  obtain ⟨_, -, -, -, -, -, hlit_eq, -, -, -⟩ := bsStart_bo_row_next_facts hbo
+  refine ⟨(heps.1.«prefix» pre).dec hno_new, fun step0 lit0 pol0 ep hle hlt => ?_⟩
+  have hle' : certcheck_mach.path_check.lit_ep_of ps step0 = ok (some (lit0, pol0, ep)) := by
+    rw [← hle]
+    simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
+      certcheck_mach.path_check.lit_ep_of_loop.body, hlit_eq]
+  exact hext step0 lit0 pol0 ep hle' hlt
+
 end BeamcProofs.RouteB.Checker.RtOutBs
