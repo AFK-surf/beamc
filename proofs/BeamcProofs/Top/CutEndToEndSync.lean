@@ -11822,7 +11822,7 @@ theorem callFun_nonquiet_drain_any
             unfold FullMachine.enterCall at h2 ⊢
             simp only [TracedStep.next.injEq] at h2
             refine ⟨(s.charge runtime 1).1 ++ ([.evFunCall (.local modAtom index arity) args] ++ []),
-              _, ?_, by rwa [← h2.1]⟩
+              _, ?_, by rwa [h2.1]⟩
             cases mode <;> simp [drainState, drainProc, FullMachine.State.advance, FullMachine.State.atPc]
           · rw [if_neg hsig] at h2 ⊢
             obtain ⟨hD, _, _⟩ := unwind_drain (pending := pending) (w' := w') h2
