@@ -1436,6 +1436,50 @@ theorem exec_test_tail_primitive (runtime : Runtime World) (p : Program)
     _ = exec runtime p s (.primitive (.reference (.bsTestTail width)) args writes failure) := rfl
     _ = _ := exec_reference_primitive runtime p code s _ args writes failure
 
+theorem exec_primitive_eq (runtime : Runtime World) (p : Program) (s : State World)
+    (op : Primitive) (args : List FullSsa.Operand) (writes : List Nat) (failure : Option Nat) :
+    exec runtime p s (.primitive op args writes failure) =
+      match args.mapM (FullSsa.Operand.read s.frame.regs) with
+      | none => .stuck
+      | some values =>
+        match op.eval runtime s.currentModule s.process values with
+        | .malformed => .stuck
+        | .values defs process events =>
+          match FullSsa.bindResults s.frame.regs writes defs with
+          | none => .stuck
+          | some regs => .next events { s.advance.withRegs regs with process }
+        | .failed exception process events =>
+          (match failure with
+           | some target => jump runtime { s with process } target
+           | none => ({ s with process } : State World).raise exception).prepend events := rfl
+
+theorem exec_caughtPrimitive_eq (runtime : Runtime World) (p : Program) (s : State World)
+    (op : Primitive) (args : List FullSsa.Operand) (writes : List Nat) (handler : ExceptionTarget) :
+    exec runtime p s (.caughtPrimitive op args writes handler) =
+      match args.mapM (FullSsa.Operand.read s.frame.regs) with
+      | none => .stuck
+      | some values =>
+        match op.eval runtime s.currentModule s.process values with
+        | .malformed => .stuck
+        | .values defs process events =>
+          match FullSsa.bindResults s.frame.regs writes defs with
+          | none => .stuck
+          | some regs => .next events { s.advance.withRegs regs with process }
+        | .failed exception process events =>
+          (exceptionEdge runtime { s with process } handler.pc handler.handler exception).prepend events := rfl
+
+theorem exec_caughtCall_eq (runtime : Runtime World) (p : Program) (s : State World)
+    (call : FullSsa.Term) (handler : ExceptionTarget) :
+    exec runtime p s (.caughtCall call handler) =
+      if !s.frame.handlers.isEmpty then .stuck else
+        match FullSsa.execTerm runtime p.tables
+            { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] } call with
+        | .next events next =>
+          .next events { next with frame := { next.frame with handlers := [] }, stack := next.stack ++ s.stack }
+        | .done events value => .done events value
+        | .blocked events suspended => .blocked events { suspended with stack := suspended.stack ++ s.stack }
+        | .stuck => .stuck := rfl
+
 def step (runtime : Runtime World) (p : Program) (s : State World) : TracedStep (State World) :=
   match p with
   | .reference old => FullSsa.step runtime old s

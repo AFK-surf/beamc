@@ -12365,4 +12365,193 @@ theorem fullBeam_exec_bif_nonquiet_drain
               simp only [hhd, TracedStep.prepend]
               exact ⟨tD ++ [], _, rfl, by rwa [List.append_nil]⟩
 
+/-- **Unconditional quiet `LiftSsaExt.step` drain commutation** (discharging `hextra` via
+`LiftSsaExt.exec_{primitive,caughtPrimitive,caughtCall}_eq`, `liftPrim_eval_drain_of_quiet`, and
+`fullSsa_execTerm_drain_of_quiet`). -/
+theorem liftSsaExt_step_drain_of_quiet_closed
+    {runtime : Runtime World} {p : LiftSsaExt.Program}
+    {s s' : FullMachine.State World} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hblock : match p.fetch s.frame.point with
+      | some (.reference (.prim pb)) => isNonMailboxPrim pb.op
+      | some (.reference (.control (.recvWait _ _)))
+      | some (.reference (.control (.recvWaitForever _))) => False
+      | some (.reference (.control _)) => True
+      | some (.reference (.ext _)) => False
+      | some (.primitive op _ _ _) => isNonMailboxLiftPrim op
+      | some (.caughtPrimitive op _ _ _) => isNonMailboxLiftPrim op
+      | some (.caughtCall (.recvWait _ _) _)
+      | some (.caughtCall (.recvWaitForever _) _) => False
+      | some (.caughtCall _ _) => True
+      | some (.select _ _ _ _) => True
+      | some (.landing _ _) => True
+      | _ => False)
+    (hq : eraseInternalEvents ev = [])
+    (hnext : LiftSsaExt.step runtime p s = .next ev s') :
+    LiftSsaExt.step runtime p (drainState s pending w') =
+      .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  refine liftSsaExt_step_drain_of_quiet hblock hq ?_ hnext
+  cases hfetch : p.fetch s.frame.point with
+  | none => trivial
+  | some blk =>
+    cases blk with
+    | primitive op args writes failure =>
+      rw [hfetch] at hblock
+      intro hex
+      rw [LiftSsaExt.exec_primitive_eq] at hex ⊢
+      cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+      | none => rw [hargs] at hex; cases hex
+      | some values =>
+        have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = some values := hargs
+        rw [hargs] at hex; rw [hargsD]; dsimp only at hex ⊢
+        cases hev : op.eval runtime s.currentModule s.process values with
+        | malformed => rw [hev] at hex; cases hex
+        | values defs proc tr =>
+          rw [hev] at hex; dsimp only at hex ⊢
+          cases hwr : FullSsa.bindResults s.frame.regs writes defs with
+          | none => rw [hwr] at hex; cases hex
+          | some regs =>
+            rw [hwr] at hex; simp only [TracedStep.next.injEq] at hex
+            obtain ⟨rfl, rfl⟩ := hex
+            obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (pending := pending) (w' := w') hblock hq).1 hev
+            rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+                show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
+            dsimp only
+            rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hwr]
+            exact ⟨rfl, hp, hw⟩
+        | failed exc proc tr =>
+          rw [hev] at hex; dsimp only at hex ⊢
+          cases failure with
+          | some target =>
+            unfold FullMachine.jump at hex ⊢
+            by_cases hle : target ≤ s.frame.point.pc
+            · simp only [hle, ↓reduceIte, TracedStep.prepend, TracedStep.next.injEq] at hex
+              obtain ⟨rfl, rfl⟩ := hex
+              rw [eraseInternalEvents_append] at hq
+              obtain ⟨htrQ, _⟩ := List.append_eq_nil_iff.mp hq
+              obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (pending := pending) (w' := w') hblock htrQ).2 hev
+              rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+                  show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
+              dsimp only
+              simp only [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, ↓reduceIte,
+                TracedStep.prepend, TracedStep.next.injEq]
+              exact ⟨⟨rfl, rfl⟩, hp, hw⟩
+            · simp only [hle, ↓reduceIte, TracedStep.prepend, TracedStep.next.injEq] at hex
+              obtain ⟨rfl, rfl⟩ := hex
+              rw [List.append_nil] at hq
+              obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (pending := pending) (w' := w') hblock hq).2 hev
+              rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+                  show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
+              dsimp only
+              simp only [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, ↓reduceIte,
+                TracedStep.prepend, TracedStep.next.injEq]
+              exact ⟨⟨rfl, rfl⟩, hp, hw⟩
+          | none =>
+            have htrQ : eraseInternalEvents tr = [] := by
+              cases hu : FullMachine.unwind { s with process := proc }.frame { s with process := proc }.stack
+                  { s with process := proc }.process exc with
+              | next ut us =>
+                simp only [FullMachine.State.raise, hu, TracedStep.prepend, TracedStep.next.injEq] at hex
+                obtain ⟨rfl, rfl⟩ := hex
+                rw [eraseInternalEvents_append] at hq
+                exact (List.append_eq_nil_iff.mp hq).1
+              | done _ _ => simp [FullMachine.State.raise, hu, TracedStep.prepend] at hex
+              | blocked _ _ => simp [FullMachine.State.raise, hu, TracedStep.prepend] at hex
+              | stuck => simp [FullMachine.State.raise, hu, TracedStep.prepend] at hex
+            obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (pending := pending) (w' := w') hblock htrQ).2 hev
+            rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+                show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
+            dsimp only
+            have ⟨hraiseD, hpr, hwr'⟩ := unwind_drain (s := { s with process := proc })
+              (exc := exc) (pending := pending) (w' := w')
+              (by simpa [FullMachine.State.raise, TracedStep.prepend] using
+                (show ∃ ut us, FullMachine.unwind { s with process := proc }.frame
+                  { s with process := proc }.stack { s with process := proc }.process exc = .next ut us by
+                  cases hu : FullMachine.unwind { s with process := proc }.frame { s with process := proc }.stack
+                      { s with process := proc }.process exc with
+                  | next ut us => exact ⟨ut, us, rfl⟩
+                  | done _ _ => simp [FullMachine.State.raise, hu, TracedStep.prepend] at hex
+                  | blocked _ _ => simp [FullMachine.State.raise, hu, TracedStep.prepend] at hex
+                  | stuck => simp [FullMachine.State.raise, hu, TracedStep.prepend] at hex))
+            simp only [FullMachine.State.raise] at hex ⊢
+            cases hu : FullMachine.unwind s.frame s.stack proc exc with
+            | next ut us =>
+              simp only [hu, TracedStep.prepend, TracedStep.next.injEq] at hex
+              obtain ⟨rfl, rfl⟩ := hex
+              simp only [show ({ drainState s pending w' with process := drainProc proc pending w' } : FullMachine.State World) =
+                  drainState { s with process := proc } pending w' from rfl]
+              rw [hraiseD hu]
+              exact ⟨⟨rfl, rfl⟩, hpr.trans hp, hwr'.trans hw⟩
+            | done _ _ => simp [hu, TracedStep.prepend] at hex
+            | blocked _ _ => simp [hu, TracedStep.prepend] at hex
+            | stuck => simp [hu, TracedStep.prepend] at hex
+    | caughtPrimitive op args writes handler =>
+      rw [hfetch] at hblock
+      intro hex
+      rw [LiftSsaExt.exec_caughtPrimitive_eq] at hex ⊢
+      cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+      | none => rw [hargs] at hex; cases hex
+      | some values =>
+        have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = some values := hargs
+        rw [hargs] at hex; rw [hargsD]; dsimp only at hex ⊢
+        cases hev : op.eval runtime s.currentModule s.process values with
+        | malformed => rw [hev] at hex; cases hex
+        | values defs proc tr =>
+          rw [hev] at hex; dsimp only at hex ⊢
+          cases hwr : FullSsa.bindResults s.frame.regs writes defs with
+          | none => rw [hwr] at hex; cases hex
+          | some regs =>
+            rw [hwr] at hex; simp only [TracedStep.next.injEq] at hex
+            obtain ⟨rfl, rfl⟩ := hex
+            obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (pending := pending) (w' := w') hblock hq).1 hev
+            rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+                show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
+            dsimp only
+            rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hwr]
+            exact ⟨rfl, hp, hw⟩
+        | failed exc proc tr =>
+          rw [hev] at hex; dsimp only at hex ⊢
+          simp only [LiftSsaExt.exceptionEdge, TracedStep.prepend, TracedStep.next.injEq] at hex
+          obtain ⟨rfl, rfl⟩ := hex
+          rw [List.append_nil] at hq
+          obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (pending := pending) (w' := w') hblock hq).2 hev
+          rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+              show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
+          dsimp only
+          simp only [LiftSsaExt.exceptionEdge, TracedStep.prepend, TracedStep.next.injEq]
+          exact ⟨⟨rfl, rfl⟩, hp, hw⟩
+    | caughtCall call handler =>
+      rw [hfetch] at hblock
+      intro hex
+      rw [LiftSsaExt.exec_caughtCall_eq] at hex ⊢
+      by_cases hcond : (!s.frame.handlers.isEmpty) = true
+      · simp [hcond] at hex
+      · simp only [show (drainState s pending w').frame.handlers = s.frame.handlers from rfl,
+          hcond, Bool.false_eq_true, ↓reduceIte] at hex ⊢
+        let sInst : FullMachine.State World :=
+          { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] }
+        have hinstD :
+            { drainState s pending w' with
+              frame := { (drainState s pending w').frame with handlers := [handler.handler] },
+              stack := [] } = drainState sInst pending w' := rfl
+        rw [hinstD]
+        cases ht : FullSsa.execTerm runtime p.tables sInst call with
+        | next tev ts =>
+          rw [ht] at hex; simp only [TracedStep.next.injEq] at hex
+          obtain ⟨rfl, rfl⟩ := hex
+          have hnw : match call with
+            | .recvWait _ _ | .recvWaitForever _ => False
+            | _ => True := by
+            cases call <;> exact hblock
+          obtain ⟨hD, hp, hw⟩ := fullSsa_execTerm_drain_of_quiet (p := p.tables) (s := sInst)
+            (pending := pending) (w' := w') hnw hq ht
+          rw [hD]
+          exact ⟨rfl, hp, hw⟩
+        | done _ _ => rw [ht] at hex; cases hex
+        | blocked _ _ => rw [ht] at hex; cases hex
+        | stuck => rw [ht] at hex; cases hex
+    | _ => trivial
+
 end BeamcProofs.Top.CutEndToEndSync
