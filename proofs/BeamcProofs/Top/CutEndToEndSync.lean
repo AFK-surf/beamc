@@ -15601,7 +15601,8 @@ theorem atSyncChain_segment_prefix_to_call_drain
       rcases ih hcb with ⟨rfl, rfl, rfl, hcb'⟩ |
         ⟨k1, k2, tr1, tr2, m, hkEq, htrEq, htr1Q, hseg1, hseg1D, hseg2, hpM, hwM, hend⟩
       · exact Or.inr ⟨1, 0, head, [], t', by omega, by simp, by simpa using hqHead,
-          .cons hstep (.nil t'), fun pending w' => .cons (hstepD pending w') (.nil _),
+          by simpa using Opt.FullPassSound.Segment.cons hstep (.nil t'),
+          fun pending w' => by simpa using Opt.FullPassSound.Segment.cons (hstepD pending w') (.nil _),
           .nil t', hpidB, hworldB, Or.inr ⟨rfl, rfl, rfl, hcb'⟩⟩
       · exact Or.inr ⟨k1 + 1, k2, head ++ tr1, tr2, m, by omega,
           by rw [List.append_assoc, htrEq],
