@@ -119,14 +119,14 @@ theorem quietOps_all {ops : Slice beamc_core.mach.MachOp} {nt : Slice Bool}
 
 /-- `fn_calls_checked` accepting: `call_checked` at every op, with one label table. -/
 theorem fnCallsChecked_all {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
-    {mf : BeamcCore.Mach.mach.PhysMachFunction} {nblocks : Std.Usize} {arg1 arg2 cret : Std.U8}
-    (h : mach_verify.segprod.fn_calls_checked low nt mf nblocks arg1 arg2 cret = ok true) :
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {nblocks : Std.Usize} {arg1 arg2 r0 cret : Std.U8}
+    (h : mach_verify.segprod.fn_calls_checked low nt mf nblocks arg1 arg2 r0 cret = ok true) :
     ∃ labels : alloc.vec.Vec Std.Usize,
       mach_verify.segprod.label_table (alloc.vec.Vec.deref mf.ops) (UScalar.cast .Usize mf.num_labels) =
         ok labels ∧
       ∀ j, j < mf.ops.val.length → ∃ jj : Std.Usize, jj.val = j ∧
         mach_verify.segprod.call_checked low nt mf (alloc.vec.Vec.deref labels)
-          nblocks arg1 arg2 cret mf.frame_size jj = ok true := by
+          nblocks arg1 arg2 r0 cret mf.frame_size jj = ok true := by
   unfold mach_verify.segprod.fn_calls_checked at h
   dsimp only at h
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -137,10 +137,10 @@ theorem fnCallsChecked_all {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slic
   refine loop_ind _ (fun x => mf.ops.val.length - x.1.val)
     (fun x => x.2 = true → ∀ j, j < x.1.val → ∃ jj : Std.Usize, jj.val = j ∧
       mach_verify.segprod.call_checked low nt mf (alloc.vec.Vec.deref labels)
-        nblocks arg1 arg2 cret mf.frame_size jj = ok true)
+        nblocks arg1 arg2 r0 cret mf.frame_size jj = ok true)
     (fun y => y = true → ∀ j, j < mf.ops.val.length → ∃ jj : Std.Usize, jj.val = j ∧
       mach_verify.segprod.call_checked low nt mf (alloc.vec.Vec.deref labels)
-        nblocks arg1 arg2 cret mf.frame_size jj = ok true)
+        nblocks arg1 arg2 r0 cret mf.frame_size jj = ok true)
     ?_ (0#usize, true) true (fun _ j hj => absurd hj (by simp)) h rfl
   rintro ⟨k, b⟩ hI
   dsimp only at hI ⊢
@@ -274,27 +274,27 @@ theorem nothrowClosed_all {prog : BeamcCore.Mach.mach.PhysMachProgram} {nt : Sli
 
 /-- `calls_checked`'s loop reaching the end: `fn_calls_checked` accepts every function. -/
 theorem callsCheckedLoop_all {low : BeamcCore.Mach.lower_rt.LowProgram}
-    {prog : BeamcCore.Mach.mach.PhysMachProgram} {nt : alloc.vec.Vec Bool} {cret arg1 arg2 : Std.U8} {n : Std.Usize}
+    {prog : BeamcCore.Mach.mach.PhysMachProgram} {nt : alloc.vec.Vec Bool} {cret r0 arg1 arg2 : Std.U8} {n : Std.Usize}
     (h : mach_verify.segprod.calls_checked_loop low.atom_table low.functions low.exports low.literals
-      low.on_load low.records prog.functions nt cret arg1 arg2 0#usize true = ok n)
+      low.on_load low.records prog.functions nt cret r0 arg1 arg2 0#usize true = ok n)
     (hn : ¬ n.val < prog.functions.val.length) :
     ∀ g : Nat, g < prog.functions.val.length → ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (mf : BeamcCore.Mach.mach.PhysMachFunction),
         low.functions.val[g]? = some lf ∧
       prog.functions.val[g]? = some mf ∧
       mach_verify.segprod.fn_calls_checked low (alloc.vec.Vec.deref nt) mf (alloc.vec.Vec.len lf.ssa.blocks)
-        arg1 arg2 cret = ok true := by
+        arg1 arg2 r0 cret = ok true := by
   unfold mach_verify.segprod.calls_checked_loop at h
   refine loop_ind _ (fun x => 2 * (prog.functions.val.length - x.1.val) + (if x.2 = true then 1 else 0))
     (fun x => ∀ g : Nat, g < x.1.val → ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (mf : BeamcCore.Mach.mach.PhysMachFunction),
         low.functions.val[g]? = some lf ∧
       prog.functions.val[g]? = some mf ∧
       mach_verify.segprod.fn_calls_checked low (alloc.vec.Vec.deref nt) mf (alloc.vec.Vec.len lf.ssa.blocks)
-        arg1 arg2 cret = ok true)
+        arg1 arg2 r0 cret = ok true)
     (fun y => ¬ y.val < prog.functions.val.length → ∀ g : Nat, g < prog.functions.val.length →
       ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (mf : BeamcCore.Mach.mach.PhysMachFunction),
           low.functions.val[g]? = some lf ∧ prog.functions.val[g]? = some mf ∧
       mach_verify.segprod.fn_calls_checked low (alloc.vec.Vec.deref nt) mf (alloc.vec.Vec.len lf.ssa.blocks)
-        arg1 arg2 cret = ok true)
+        arg1 arg2 r0 cret = ok true)
     ?_ (0#usize, true) n (fun g hg => absurd hg (by simp)) h hn
   rintro ⟨k, b⟩ hI
   dsimp only at hI ⊢
@@ -365,14 +365,14 @@ structure CallProp (low : BeamcCore.Mach.lower_rt.LowProgram) (target : BeamcCor
     ∀ (k : Nat) op, mf.ops.val[k]? = some op → mach_verify.segprod.quiet_op op nt = ok true
   checked : ∀ g : Nat, g < prog.functions.val.length →
       ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (mf : BeamcCore.Mach.mach.PhysMachFunction)
-        (labels : alloc.vec.Vec Std.Usize) (arg1 arg2 : Std.U8),
+        (labels : alloc.vec.Vec Std.Usize) (arg1 arg2 r0 : Std.U8),
       low.functions.val[g]? = some lf ∧
     prog.functions.val[g]? = some mf ∧
     mach_verify.segprod.label_table (alloc.vec.Vec.deref mf.ops) (UScalar.cast .Usize mf.num_labels) =
       ok labels ∧
     ∀ k, k < mf.ops.val.length → ∃ kk : Std.Usize, kk.val = k ∧
       mach_verify.segprod.call_checked low nt mf (alloc.vec.Vec.deref labels)
-        (alloc.vec.Vec.len lf.ssa.blocks) arg1 arg2 cret mf.frame_size kk = ok true
+        (alloc.vec.Vec.len lf.ssa.blocks) arg1 arg2 r0 cret mf.frame_size kk = ok true
 
 private theorem valid_ne_callProp : certcheck_mach.path_check.CUT_CALL_PROP ≠ opt_verify.VALID := by
   unfold certcheck_mach.path_check.CUT_CALL_PROP opt_verify.VALID; decide
@@ -414,13 +414,14 @@ theorem callProp_of_cutCalls {low : BeamcCore.Mach.lower_rt.LowProgram} {target 
   · rename_i hbt
     rw [hbt] at hb
     obtain ⟨ri, hri, hfi⟩ := (bind_eq_ok _ _ _).mp hfi
+    obtain ⟨r0, -, hfi⟩ := (bind_eq_ok _ _ _).mp hfi
     obtain ⟨arg1, -, hfi⟩ := (bind_eq_ok _ _ _).mp hfi
     obtain ⟨arg2, -, hfi⟩ := (bind_eq_ok _ _ _).mp hfi
     obtain ⟨hlen, hcl⟩ := nothrowClosed_all hb
     refine ⟨alloc.vec.Vec.deref nt, ri.cret, ⟨ri, hri, rfl⟩, hlen, hcl, fun g hg => ?_⟩
     obtain ⟨lf, mf, h1, h2, h3⟩ := callsCheckedLoop_all hfi hge' g hg
     obtain ⟨labels, hl, hall⟩ := fnCallsChecked_all h3
-    exact ⟨lf, mf, labels, arg1, arg2, h1, h2, hl, hall⟩
+    exact ⟨lf, mf, labels, arg1, arg2, r0, h1, h2, hl, hall⟩
   · exact none_ (Result.ok_injective hfi).symm
 
 /-- **CALL-PROP-CHECK of an accepted `check_program_cut`.** -/
@@ -485,17 +486,154 @@ private theorem arithChecked_callFunc {ops : Slice beamc_core.mach.MachOp} {labe
   cases Result.ok_injective hb
   simp at h
 
+private theorem isPackedApply_inv {op : beamc_core.mach.MachOp}
+    (h : mach_verify.segprod.is_packed_apply op = ok true) :
+    ∃ n, op = .CallFunc mach_verify.segprod.THUNK_APPLY_MFA_PACKED n := by
+  unfold mach_verify.segprod.is_packed_apply at h
+  cases op <;> simp at h ⊢
+  rename_i f n
+  exact ⟨n, h⟩
+
+private theorem isCallIndReg_inv {op : beamc_core.mach.MachOp} {r : Std.U8}
+    (h : mach_verify.segprod.is_call_ind_reg op r = ok true) :
+    ∃ n, op = .CallInd r n := by
+  unfold mach_verify.segprod.is_call_ind_reg at h
+  cases op <;> simp at h ⊢
+  rename_i r' n
+  exact ⟨n, h⟩
+
+private theorem isCmpZero_inv {op : beamc_core.mach.MachOp} {r : Std.U8}
+    (h : mach_verify.segprod.is_cmp_zero op r = ok true) :
+    op = .CmpRI r 0#i32 := by
+  unfold mach_verify.segprod.is_cmp_zero at h
+  cases op <;> simp at h ⊢
+  exact h
+
+private theorem boundLabel_inv {op : beamc_core.mach.MachOp} {l : Std.U32}
+    (h : mach_verify.segprod.bound_label op = ok l) (hne : l ≠ opt_verify.seg.NONE) :
+    op = .Label l := by
+  unfold mach_verify.segprod.bound_label at h
+  cases op <;> simp at h ⊢
+  · exact (hne h.symm).elim
+  · exact h
+
+private theorem eqTarget_ne_none {op : beamc_core.mach.MachOp} {l : Std.U32}
+    (h : mach_verify.segprod.eq_target op = ok l) (hne : l ≠ opt_verify.seg.NONE) :
+    op = .Jcc .Eq l := by
+  unfold mach_verify.segprod.eq_target at h
+  cases op <;> simp at h ⊢
+  · exact (hne h.symm).elim
+  · rename_i c l'
+    cases c <;> simp at h ⊢
+    · exact h
+    · exact (hne h.symm).elim
+
+/-- **An accepted Option B cold trampoline** (`tramp_shape_at`). -/
+theorem trampShapeAt_inv {ops : Slice beamc_core.mach.MachOp} {labels : Slice Std.Usize}
+    {r0 cret : Std.U8} {pos : Std.Usize}
+    (h : mach_verify.segprod.tramp_shape_at ops labels r0 cret pos = ok true) :
+    ∃ (n n_ind : Std.U32) (l_rerr l_chk target : Std.U32),
+      ops.val[pos.val]? = some (.CallFunc mach_verify.segprod.THUNK_APPLY_MFA_PACKED n) ∧
+      ops.val[pos.val + 1]? = some (.CmpRI cret 0#i32) ∧
+      ops.val[pos.val + 2]? = some (.Jcc .Eq l_rerr) ∧
+      ops.val[pos.val + 3]? = some (.CallInd cret n_ind) ∧
+      ops.val[pos.val + 4]? = some (.Label l_chk) ∧
+      (∃ op5, ops.val[pos.val + 5]? = some op5 ∧
+        mach_verify.segprod.is_cmp_value op5 r0 abi.TERM_THE_NON_VALUE = ok true) ∧
+      ops.val[pos.val + 6]? = some (.Jcc .Eq target) ∧
+      mach_verify.segprod.not_prop ops labels cret target = ok true := by
+  unfold mach_verify.segprod.tramp_shape_at at h
+  obtain ⟨i6, hi6, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only at h
+  split at h
+  · simp at h
+  obtain ⟨mo0, hmo0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b0, hb0, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · simp at h
+  rename_i hb0t
+  rw [hb0t] at hb0
+  obtain ⟨n, en⟩ := isPackedApply_inv hb0
+  obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · simp at h
+  rename_i hb1t
+  rw [hb1t] at hb1
+  have e1 := isCmpZero_inv hb1
+  obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨l_rerr, hl_rerr, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · simp at h
+  rename_i hne_rerr
+  have e2 := eqTarget_ne_none hl_rerr hne_rerr
+  obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · simp at h
+  rename_i hb2t
+  rw [hb2t] at hb2
+  obtain ⟨n_ind, e3⟩ := isCallIndReg_inv hb2
+  obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨l_chk, hl_chk, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · simp at h
+  rename_i hne_chk
+  have e4 := boundLabel_inv hl_chk hne_chk
+  obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo5, hmo5, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · simp at h
+  rename_i hb3t
+  rw [hb3t] at hb3
+  obtain ⟨mo6, hmo6, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨target, htarget, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · simp at h
+  rename_i hne_tgt
+  have e6 := eqTarget_ne_none htarget hne_tgt
+  obtain ⟨b4, hb4, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · simp at h
+  rename_i hb4t
+  rw [hb4t] at hb4
+  have add_val' : ∀ {a b c : Std.Usize}, a + b = ok c → c.val = a.val + b.val := by
+    intro a b c hab
+    have e := UScalar.add_equiv a b
+    rw [hab] at e
+    exact e.2.1
+  refine ⟨n, n_ind, l_rerr, l_chk, target,
+    by rw [sget hmo0, en],
+    by rw [← add_val' hi1, sget hmo1, e1],
+    by rw [← add_val' hi2, sget hmo2, e2],
+    by rw [← add_val' hi3, sget hmo3, e3],
+    by rw [← add_val' hi4, sget hmo4, e4],
+    ⟨mo5, by rw [← add_val' hi5, sget hmo5], hb3⟩,
+    by rw [← add_val' hi6, sget hmo6, e6],
+    hb4⟩
+
 /-- **A direct call that passes**: the callee is in `nt`, the answer is returned as it is, the folded check
-follows, or the function's own does. -/
+follows, the function's own does, or it sits in an Option B cold trampoline (`tramp_checked`). -/
 theorem callFunc_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
-    {mf : BeamcCore.Mach.mach.PhysMachFunction} {labels : Slice Std.Usize} {nb : Std.Usize} {arg1 arg2 cret : Std.U8}
-    {frame : Std.U32} {k : Std.Usize} {f n : Std.U32}
-    (h : mach_verify.segprod.call_checked low nt mf labels nb arg1 arg2 cret frame k = ok true)
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {labels : Slice Std.Usize} {nb : Std.Usize}
+    {arg1 arg2 r0 cret : Std.U8} {frame : Std.U32} {k : Std.Usize} {f n : Std.U32}
+    (h : mach_verify.segprod.call_checked low nt mf labels nb arg1 arg2 r0 cret frame k = ok true)
     (hop : mf.ops.val[k.val]? = some (.CallFunc f n)) :
     nt.val[f.val]? = some true ∨ mach_verify.segprod.returned_as_is (alloc.vec.Vec.deref mf.ops) frame k = ok true ∨
       (∃ v, mach_verify.segprod.exc_value (.CallFunc f n) = ok (some v) ∧
         mach_verify.segprod.check_follows (alloc.vec.Vec.deref mf.ops) labels nb cret frame v k = ok true) ∨
-      mach_verify.segprod.own_checked (alloc.vec.Vec.deref mf.ops) labels cret k = ok true := by
+      mach_verify.segprod.own_checked (alloc.vec.Vec.deref mf.ops) labels cret k = ok true ∨
+      mach_verify.segprod.tramp_checked (alloc.vec.Vec.deref mf.ops) labels r0 cret k = ok true := by
   unfold mach_verify.segprod.call_checked at h
   obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hl, em⟩ := vidx_ok _ _ _ hmo
@@ -535,15 +673,20 @@ theorem callFunc_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool
         split at h
         · rename_i e
           rw [e] at hb4
-          exact .inr (.inr (.inr hb4))
-        · exact absurd h (arithChecked_callFunc (by rw [deref_val]; exact hop'))
+          exact .inr (.inr (.inr (.inl hb4)))
+        · obtain ⟨b5, hb5, h⟩ := (bind_eq_ok _ _ _).mp h
+          split at h
+          · rename_i e
+            rw [e] at hb5
+            exact absurd hb5 (arithChecked_callFunc (by rw [deref_val]; exact hop'))
+          · exact .inr (.inr (.inr (.inr h)))
     · simp at h
 
 /-- **A `send` that passes**: the folded check against the non-value follows. -/
 theorem send_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {labels : Slice Std.Usize} {nb : Std.Usize}
-    {arg1 arg2 cret : Std.U8} {frame : Std.U32} {k : Std.Usize} {n : Std.U32}
-    (h : mach_verify.segprod.call_checked low nt mf labels nb arg1 arg2 cret frame k = ok true)
+    {arg1 arg2 r0 cret : Std.U8} {frame : Std.U32} {k : Std.Usize} {n : Std.U32}
+    (h : mach_verify.segprod.call_checked low nt mf labels nb arg1 arg2 r0 cret frame k = ok true)
     (hop : mf.ops.val[k.val]? = some (.CallRt .Send n)) :
     mach_verify.segprod.check_follows (alloc.vec.Vec.deref mf.ops) labels nb cret frame abi.TERM_THE_NON_VALUE k = ok true := by
   unfold mach_verify.segprod.call_checked at h
@@ -580,7 +723,25 @@ theorem send_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
   | false =>
     unfold mach_verify.segprod.own_checked mach_verify.segprod.arith_checked at h
     simp [hats, mach_verify.segprod.is_bif_direct, mach_verify.segprod.is_compiled_call,
-      mach_verify.segprod.is_arith_call] at h
+      mach_verify.segprod.is_arith_call, mach_verify.segprod.tramp_checked] at h
+    obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b2 with
+    | true =>
+      obtain ⟨_, _, _, _, _, h0, -⟩ := trampShapeAt_inv hb2
+      rw [deref_val, hop] at h0
+      cases h0
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, _, _, _, _, -, -, -, h3, -⟩ := trampShapeAt_inv h
+        have hi3 : i.val + 3 = k.val := by
+          have e1 := UScalar.sub_equiv k 3#usize
+          rw [hi] at e1
+          omega
+        rw [hi3, deref_val, hop] at h3
+        cases h3
+      · simp at h
 
 /-- From op `a` the function leaves with the return register as it is. -/
 def Leaves (ops : List beamc_core.mach.MachOp) (frame : Std.U32) (a : Nat) : Prop :=
@@ -809,15 +970,17 @@ theorem ownChecked_inv {ops : Slice beamc_core.mach.MachOp} {labels : Slice Std.
       · simp at h
     · simp at h
 
-/-- **A call through an address, or a dynamic apply's resolver, that passes** has the folded check after it. -/
+/-- **A call through an address, or a dynamic apply's resolver, that passes** has the folded check after it,
+or sits in an Option B cold trampoline (`tramp_checked`). -/
 theorem indirect_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {labels : Slice Std.Usize} {nb : Std.Usize}
-    {arg1 arg2 cret : Std.U8} {frame : Std.U32} {k : Std.Usize} {op : beamc_core.mach.MachOp}
-    (h : mach_verify.segprod.call_checked low nt mf labels nb arg1 arg2 cret frame k = ok true)
+    {arg1 arg2 r0 cret : Std.U8} {frame : Std.U32} {k : Std.Usize} {op : beamc_core.mach.MachOp}
+    (h : mach_verify.segprod.call_checked low nt mf labels nb arg1 arg2 r0 cret frame k = ok true)
     (hop : mf.ops.val[k.val]? = some op)
     (hc : (∃ r n, op = .CallInd r n) ∨ (∃ n, op = .CallRt .ApplyMfa n) ∨ ∃ n, op = .CallRt .ApplyFun n) :
-    ∃ v, mach_verify.segprod.exc_value op = ok (some v) ∧
-      mach_verify.segprod.check_follows (alloc.vec.Vec.deref mf.ops) labels nb cret frame v k = ok true := by
+    (∃ v, mach_verify.segprod.exc_value op = ok (some v) ∧
+      mach_verify.segprod.check_follows (alloc.vec.Vec.deref mf.ops) labels nb cret frame v k = ok true) ∨
+      mach_verify.segprod.tramp_checked (alloc.vec.Vec.deref mf.ops) labels r0 cret k = ok true := by
   unfold mach_verify.segprod.call_checked at h
   obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hl, em⟩ := vidx_ok _ _ _ hmo
@@ -864,7 +1027,7 @@ theorem indirect_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool
     split at h
     · rename_i e
       rw [e] at hb3
-      exact ⟨v, ho, hb3⟩
+      exact .inl ⟨v, ho, hb3⟩
     · obtain ⟨b4, hb4, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
       · rename_i e
@@ -890,24 +1053,29 @@ theorem indirect_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool
            split at h
            · rename_i e
              rw [e] at hb6
-             exact ⟨v, ho, hb6⟩
+             exact .inl ⟨v, ho, hb6⟩
            · obtain ⟨b7, hb7, h⟩ := (bind_eq_ok _ _ _).mp h
              split at h
              · rename_i e
                rw [e] at hb7
                obtain ⟨⟨f, n, e, -⟩, -⟩ := ownChecked_inv hb7
                exact (nd f n (by rw [← deref_val]; exact e)).elim
-             · unfold mach_verify.segprod.arith_checked at h
-               obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
-               have hmo1' : mf.ops.val[k.val]? = some mo1 := by
-                 have := sget hmo1; rw [deref_val] at this; exact this
-               obtain rfl : mo1 = _ := Option.some.inj (hmo1'.symm.trans hop)
-               obtain ⟨b8, hb8, h⟩ := (bind_eq_ok _ _ _).mp h
-               have hb8f : b8 = false := by
-                 simp only [mach_verify.segprod.is_arith_call] at hb8
-                 exact (Result.ok_injective hb8).symm
-               subst hb8f
-               exact absurd (Result.ok_injective h) (by simp))
+             · obtain ⟨b8, hb8, h⟩ := (bind_eq_ok _ _ _).mp h
+               split at h
+               · rename_i e
+                 rw [e] at hb8
+                 unfold mach_verify.segprod.arith_checked at hb8
+                 obtain ⟨mo1, hmo1, hb8⟩ := (bind_eq_ok _ _ _).mp hb8
+                 have hmo1' : mf.ops.val[k.val]? = some mo1 := by
+                   have := sget hmo1; rw [deref_val] at this; exact this
+                 obtain rfl : mo1 = _ := Option.some.inj (hmo1'.symm.trans hop)
+                 obtain ⟨b9, hb9, hb8⟩ := (bind_eq_ok _ _ _).mp hb8
+                 have hb9f : b9 = false := by
+                   simp only [mach_verify.segprod.is_arith_call] at hb9
+                   exact (Result.ok_injective hb9).symm
+                 subst hb9f
+                 exact absurd (Result.ok_injective hb8) (by simp)
+               · exact .inr h)
   · simp at h
 
 private theorem comparedNext_of {ops : Slice beamc_core.mach.MachOp} {cret : Std.U8} {v : Std.U64}
@@ -935,9 +1103,9 @@ private theorem comparedNext_of {ops : Slice beamc_core.mach.MachOp} {cret : Std
 producer folds that comparison (T11) for every callee, and a result of another type can be the word
 with nothing raised. -/
 theorem callFunc_compared {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
-    {mf : BeamcCore.Mach.mach.PhysMachFunction} {labels : Slice Std.Usize} {nb : Std.Usize} {arg1 arg2 cret : Std.U8}
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {labels : Slice Std.Usize} {nb : Std.Usize} {arg1 arg2 r0 cret : Std.U8}
     {frame : Std.U32} {k : Std.Usize} {f n : Std.U32} {v : Std.U64} {op1 : beamc_core.mach.MachOp}
-    (h : mach_verify.segprod.call_checked low nt mf labels nb arg1 arg2 cret frame k = ok true)
+    (h : mach_verify.segprod.call_checked low nt mf labels nb arg1 arg2 r0 cret frame k = ok true)
     (hop : mf.ops.val[k.val]? = some (.CallFunc f n))
     (hv : mach_verify.segprod.exc_value (.CallFunc f n) = ok (some v))
     (h1 : mf.ops.val[k.val + 1]? = some op1)
@@ -1045,9 +1213,9 @@ theorem termResult_ret {low : BeamcCore.Mach.lower_rt.LowProgram} {f n : Std.U32
 
 /-- `callFunc_compared` for a callee of the program, on its type: it returns one term. -/
 theorem callFunc_compared_ret {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
-    {mf : BeamcCore.Mach.mach.PhysMachFunction} {labels : Slice Std.Usize} {nb : Std.Usize} {arg1 arg2 cret : Std.U8}
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {labels : Slice Std.Usize} {nb : Std.Usize} {arg1 arg2 r0 cret : Std.U8}
     {frame : Std.U32} {k : Std.Usize} {f n : Std.U32} {v : Std.U64} {op1 : beamc_core.mach.MachOp}
-    (h : mach_verify.segprod.call_checked low nt mf labels nb arg1 arg2 cret frame k = ok true)
+    (h : mach_verify.segprod.call_checked low nt mf labels nb arg1 arg2 r0 cret frame k = ok true)
     (hop : mf.ops.val[k.val]? = some (.CallFunc f n))
     (hv : mach_verify.segprod.exc_value (.CallFunc f n) = ok (some v))
     (h1 : mf.ops.val[k.val + 1]? = some op1)
