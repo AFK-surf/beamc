@@ -8040,15 +8040,28 @@ theorem invokeExport_done_drain_of_bif
       | blocked _ _ => simp [he, TracedStep.prepend] at hdone
       | stuck => simp [he, TracedStep.prepend] at hdone
       | done ev' fin' =>
-        unfold FullMachine.enterLocalFun at he
-        cases hf : funs m index arity with
-        | none =>
-          simp only [hf, FullMachine.State.raise] at he
-          simp [hf, FullMachine.State.raise, drainState] at hdone ⊢
-          exact unwind_done_drain he
-        | some _ =>
-          simp only [hf, FullMachine.enterCall] at he
-          cases mode <;> simp at he <;> (cases hst : (s.charge runtime cost).2.stack <;> simp [hst] at he)
+        rw [he] at hdone
+        have heD : FullMachine.enterLocalFun runtime funs
+            (drainState (s.charge runtime cost).2 pending w')
+            funVal m index arity captures xs mode = .done ev' fin' := by
+          unfold FullMachine.enterLocalFun at he ⊢
+          by_cases hlen : xs.length ≠ arity
+          · simp only [hlen, ne_eq, not_false_eq_true, ↓reduceIte, FullMachine.State.raise] at he ⊢
+            exact unwind_done_drain he
+          · simp only [hlen, ne_eq, not_not, ↓reduceIte] at he ⊢
+            cases hf : funs m index with
+            | none =>
+              simp only [hf, FullMachine.State.raise] at he ⊢
+              exact unwind_done_drain he
+            | some entry =>
+              simp only [hf] at he ⊢
+              by_cases hsig : entry.signature = ⟨arity, captures.length⟩
+              · simp only [hsig, ↓reduceIte, FullMachine.enterCall] at he ⊢
+                cases mode <;> simp at he <;> (cases hst : (s.charge runtime cost).2.stack <;> simp [hst] at he)
+              · simp only [hsig, ↓reduceIte, FullMachine.State.raise] at he ⊢
+                exact unwind_done_drain he
+        rw [heD]
+        exact hdone
     | raise exc evs cost =>
       rw [hu] at hdone
       dsimp only at hdone ⊢
