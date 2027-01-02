@@ -12870,7 +12870,7 @@ noncomputable def midHopSyncAt_of_quietClose_quiet_pw
       obtain ⟨r, hrel'⟩ := hrel
       exact pid_world_of_relR_quiet_only hrel'
         (fun hp => by
-          obtain ⟨_, _, _, _, _, hps⟩ := hp
+          have ⟨_, _, _, _, _, hps⟩ := hp
           rcases hps with ⟨hagree | hwait, _⟩ | ⟨rfl, rfl⟩
           · exact ⟨(statesAgree_pid_eq hagree).symm, (statesAgree_world_eq hagree).symm⟩
           · exact absurd hwait (hpairNoWait hp)
