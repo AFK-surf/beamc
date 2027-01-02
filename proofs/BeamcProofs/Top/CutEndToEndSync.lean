@@ -5883,4 +5883,132 @@ theorem relR_pre_resumableSyncOf_of_quiet_prefix
   have hrelD := relR_pre_drain_of_quiet_prefix pair0D pair'D spanD hpreD hkn hq hbound
   exact ⟨htgtPidWorld.1.trans hpid0, htgtPidWorld.2.trans hworld0, hrelD⟩
 
+/-- Construct a `LiftResumable.Span` (or erased step) directly from any `Pair rc s0 t0` whose
+source takes a `.next` step. Mirrors `LiftResumable.pair_rel` without modifying `LiftResumable`. -/
+theorem span_of_pair_next
+    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {rc : LiftResumable.ResumableCoverage core runtime folded lifted}
+    {s0 t0 s' : FullMachine.State World} {events : Trace}
+    (pair0 : LiftResumable.Pair rc s0 t0)
+    (hsrc : LiftGuard.sourceStep runtime folded s0 = .next events s') :
+    ∃ (raw : Trace) (t' : FullMachine.State World) (n : Nat),
+      LiftResumable.Pair rc s' t' ∧
+      Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted) t0 n raw t' ∧
+      eraseInternalEvents events = eraseInternalEvents raw ∧
+      (n = 0 → eraseInternalEvents events = [] ∧
+        LiftReverse.sourceRank folded s' < LiftReverse.sourceRank folded s0) ∧
+      (0 < n → ∃ j, LiftResumable.Span (runtime := runtime) (source := folded) (target := lifted)
+        s0 t0 s' t' events raw n j) := by
+  obtain ⟨e, l, entry, reached, targetReached, related⟩ := pair0
+  let coverage := rc.cover entry
+  obtain ⟨raw, t', observed, span, related'⟩ :=
+    coverage.continuing s0 t0 s' events reached targetReached related hsrc
+  have same := LiftReverse.observed_eq observed
+  have pair' : LiftResumable.Pair rc s' t' :=
+    ⟨e, l, entry,
+      reached.extend (Opt.Extracted.ProgramSimulation.Steps.next hsrc (.refl _)),
+      targetReached.extend observed.runs.2, related'⟩
+  obtain ⟨n, segment, advance, cuts⟩ := LiftReverse.Coverage.atomic span
+  refine ⟨raw, t', n, pair', segment, same, ?_, ?_⟩
+  · intro hn
+    subst n
+    cases segment
+    exact ⟨by simpa [eraseInternalEvents] using same, LiftReverse.Coverage.stutters (advance rfl)⟩
+  · intro hpos
+    by_cases quiet : eraseInternalEvents raw = []
+    · refine ⟨n - 1, hsrc, segment, same, by omega, ?_, ?_⟩
+      · intro k pre tk within prefix_
+        obtain ⟨_, _, _, before, _, eq⟩ := LiftResumable.segment_split segment (by omega : k ≤ n)
+        obtain ⟨rfl, rfl⟩ := LiftResumable.segment_unique prefix_ before
+        have := congrArg eraseInternalEvents eq
+        rw [eraseInternalEvents_append, quiet] at this
+        exact (List.append_eq_nil_iff.mp this.symm).1
+      · intro k pre tk _ within prefix_
+        obtain ⟨_, _, _, before, _, eq⟩ := LiftResumable.segment_split segment within
+        obtain ⟨rfl, rfl⟩ := LiftResumable.segment_unique prefix_ before
+        have := congrArg eraseInternalEvents eq
+        rw [eraseInternalEvents_append, quiet] at this
+        rw [quiet]
+        exact (List.append_eq_nil_iff.mp this.symm).1
+    · have exists_full : ∃ k, k ≤ n ∧
+          eraseInternalEvents (TracedStep.run (LiftSsaExt.step runtime lifted) k t0).1 =
+            eraseInternalEvents raw :=
+        ⟨n, le_refl n, by rw [LiftResumable.segment_run_prefix segment]⟩
+      classical
+      obtain ⟨firstLe, firstFull⟩ := Nat.find_spec exists_full
+      have firstPos : 0 < Nat.find exists_full := by
+        rcases Nat.eq_zero_or_pos (Nat.find exists_full) with zero | pos
+        · rw [zero] at firstFull
+          exact absurd firstFull.symm (by simpa [TracedStep.run, eraseInternalEvents] using quiet)
+        · exact pos
+      refine ⟨Nat.find exists_full - 1, hsrc, segment, same, by omega, ?_, ?_⟩
+      · intro k pre tk within prefix_
+        have kn : k ≤ n := by omega
+        have notFull : ¬ (k ≤ n ∧
+            eraseInternalEvents (TracedStep.run (LiftSsaExt.step runtime lifted) k t0).1 =
+              eraseInternalEvents raw) := Nat.find_min exists_full (by omega)
+        rw [← LiftResumable.segment_run_prefix prefix_]
+        rcases cuts k kn with empty | full
+        · exact empty
+        · exact (notFull ⟨kn, full⟩).elim
+      · intro k pre tk later within prefix_
+        rw [← LiftResumable.segment_run_prefix prefix_]
+        rcases cuts k within with empty | full
+        · obtain ⟨_, _, _, upto, _, eq⟩ :=
+            LiftResumable.segment_split prefix_ (show Nat.find exists_full ≤ k by omega)
+          rw [LiftResumable.segment_run_prefix upto] at firstFull
+          rw [LiftResumable.segment_run_prefix prefix_, eq, eraseInternalEvents_append,
+            firstFull] at empty
+          exact (quiet (List.append_eq_nil_iff.mp empty).1).elim
+        · exact full
+
+/-- End-to-end `RelR.pre` drain closure for `resumableSyncOf` when the drained source step at
+`s0` emits a non-quiet trace (such as `evBif` for `put/2` or `erase/0,1`): needs NO commutation
+assumption on the instruction at `t`, only on the quiet prefix `t0 → t`. -/
+theorem relR_pre_resumableSyncOf_of_nonquiet_next
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {start booted landed s0 t0 s'D t : FullMachine.State World}
+    {prefixEvents eventsD pre : Trace} {k : Nat}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
+      booted prefixEvents landed)
+    (quiet : eraseInternalEvents prefixEvents = [])
+    (covered : JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed
+      (fun a b => LiftMixed.StatesAgree core lifted a b ∨
+        LiftReceiveWait.WaitPair runtime folded lifted core a b))
+    (pair0 : LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) s0 t0)
+    (hnw : ¬ LiftReceiveWait.WaitPair runtime folded lifted core s0 t0)
+    (hnb : ¬ (s0 = start ∧ t0 = booted))
+    (hsync : SyncStep runtime s0.process.pid commutes drainPrefix s0.process.world pending w')
+    (hsrcD : LiftGuard.sourceStep runtime folded (drainState s0 pending w') = .next eventsD s'D)
+    (hneD : eraseInternalEvents eventsD ≠ [])
+    (htgtPidWorld : t.process.pid = t0.process.pid ∧ t.process.world = t0.process.world)
+    (hpreD : Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted)
+      (drainState t0 pending w') k pre (drainState t pending w'))
+    (hq : eraseInternalEvents pre = [])
+    (hkn : ∀ {n raw t'},
+      Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted) (drainState t0 pending w') n raw t' →
+      eraseInternalEvents raw = eraseInternalEvents eventsD →
+      k ≤ n) :
+    t.process.pid = s0.process.pid ∧
+    t.process.world = s0.process.world ∧
+    ∃ r', LiftResumable.RelR (resumableSyncOf prefixSteps quiet covered)
+      r' (drainState t pending w') (drainState s0 pending w') := by
+  obtain ⟨hpid0, hworld0, hpd⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered pair0 hnw hnb
+  have pair0D := hpd pending w' hsync
+  obtain ⟨rawD, t'D, nD, pair'D, segD, sameD, hzeroD, hposD⟩ := span_of_pair_next pair0D hsrcD
+  have hpos : 0 < nD := by
+    by_contra hz
+    have h0 : nD = 0 := by omega
+    exact hneD (hzeroD h0).1
+  obtain ⟨jD, spanD⟩ := hposD hpos
+  have hneRaw : eraseInternalEvents rawD ≠ [] := by rwa [← sameD]
+  have hrelD := relR_pre_drain_of_quiet_prefix pair0D pair'D spanD hpreD
+    (hkn segD sameD.symm) hq (.inl hneRaw)
+  exact ⟨htgtPidWorld.1.trans hpid0, htgtPidWorld.2.trans hworld0, jD - k, hrelD⟩
+
 end BeamcProofs.Top.CutEndToEndSync
