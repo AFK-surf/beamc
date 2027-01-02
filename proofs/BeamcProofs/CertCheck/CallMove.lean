@@ -1143,32 +1143,17 @@ private theorem atBarrier_of_pairsAt {X : CutCtx World} {pi ci : Std.Usize}
         rw [hb'] at hb''; cases hb''
         cases ins' <;> simp only [BeamcProofs.SsaSym.Ext.addSub]
         · unfold certcheck_mach.path_check.barrier_key at hk'
-          simp only [bind_ok] at hk'
-          split at hk'
-          · obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
-            obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
-            have e := Option.some.inj (Result.ok_injective hk')
-            have := congrArg Prod.fst e
-            exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inl h)
-          · cases Result.ok_injective hk'
+          obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
+          have := congrArg Prod.fst (Option.some.inj (Result.ok_injective hk'))
+          exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inl h)
         · unfold certcheck_mach.path_check.barrier_key at hk'
-          simp only [bind_ok] at hk'
-          split at hk'
-          · obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
-            obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
-            have e := Option.some.inj (Result.ok_injective hk')
-            have := congrArg Prod.fst e
-            exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inr h)
-          · cases Result.ok_injective hk'
+          obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
+          have := congrArg Prod.fst (Option.some.inj (Result.ok_injective hk'))
+          exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inr h)
         · unfold certcheck_mach.path_check.barrier_key at hk'
-          simp only [bind_ok] at hk'
-          split at hk'
-          · obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
-            obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
-            have e := Option.some.inj (Result.ok_injective hk')
-            have := congrArg Prod.fst e
-            exact absurd (hop.symm.trans (eo.trans this.symm)) nm
-          · cases Result.ok_injective hk'
+          obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
+          have := congrArg Prod.fst (Option.some.inj (Result.ok_injective hk'))
+          exact absurd (hop.symm.trans (eo.trans this.symm)) nm
       rcases hbr with ⟨-, s3, arb, -, -, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, hins_eq, -, -, -, -⟩
       · rcases hbn with ⟨-, key, _, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, key, _, _, _, _, _, hkey, hpb, -⟩
         · have hnas := key_not_addSub hkey hpb hbar
@@ -1180,7 +1165,7 @@ private theorem atBarrier_of_pairsAt {X : CutCtx World} {pi ci : Std.Usize}
             BeamcProofs.CertCheck.CutWalk.pair_notFunArity hpb hkey hbar (by rwa [hop, himm])
           exact .inl ⟨k'.val, ins, key, hins', at1.pc, hkey, hnas, hnfs⟩
       · subst hins_eq
-        exact .inl ⟨k'.val, .CallBif dst m fn bargs exc, _, hins', at1.pc, by
+        exact .inl ⟨k'.val, .CallBif dst m fn bargs exc, (bar.op, bar.imm, bargs), hins', at1.pc, by
           simp [certcheck_mach.path_check.barrier_key], rfl, rfl⟩
   · exact .inr ⟨by rw [at1.pc, hidx], hterm⟩
   · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
@@ -1191,16 +1176,13 @@ private theorem atBarrier_of_pairsAt {X : CutCtx World} {pi ci : Std.Usize}
         obtain ⟨bar', hb'', eo, -⟩ := BeamcProofs.CertCheck.CutWalk.pair_bar_op_imm hpb
         rw [hbar] at hb''; cases hb''
         cases ins <;> simp only [BeamcProofs.SsaSym.Ext.addSub] <;>
-          (unfold certcheck_mach.path_check.barrier_key at hkey; simp only [bind_ok] at hkey;
-           split at hkey
-           · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-             obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-             have := congrArg Prod.fst (Option.some.inj (Result.ok_injective hkey))
-             first
-             | exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inl h)
-             | exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inr h)
-             | exact absurd (hop.symm.trans (eo.trans this.symm)) nm
-           · cases Result.ok_injective hkey)
+          (unfold certcheck_mach.path_check.barrier_key at hkey;
+           obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey;
+           have := congrArg Prod.fst (Option.some.inj (Result.ok_injective hkey));
+           first
+           | exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inl h)
+           | exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inr h)
+           | exact absurd (hop.symm.trans (eo.trans this.symm)) nm)
       have hnfs : BeamcProofs.SsaSym.Ext.funArityPrim ins = false :=
         BeamcProofs.CertCheck.CutWalk.pair_notFunArity hpb hkey hbar (by rwa [hop, himm])
       exact .inl ⟨z.2.2.2.1.val, ins, key, hins, at1.pc, hkey, hnas, hnfs⟩
@@ -1208,16 +1190,13 @@ private theorem atBarrier_of_pairsAt {X : CutCtx World} {pi ci : Std.Usize}
         obtain ⟨bar', hb'', eo, -⟩ := BeamcProofs.CertCheck.CutWalk.pair_bar_op_imm hpb
         rw [hbar] at hb''; cases hb''
         cases ins <;> simp only [BeamcProofs.SsaSym.Ext.addSub] <;>
-          (unfold certcheck_mach.path_check.barrier_key at hkey; simp only [bind_ok] at hkey;
-           split at hkey
-           · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-             obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-             have := congrArg Prod.fst (Option.some.inj (Result.ok_injective hkey))
-             first
-             | exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inl h)
-             | exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inr h)
-             | exact absurd (hop.symm.trans (eo.trans this.symm)) nm
-           · cases Result.ok_injective hkey)
+          (unfold certcheck_mach.path_check.barrier_key at hkey;
+           obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey;
+           have := congrArg Prod.fst (Option.some.inj (Result.ok_injective hkey));
+           first
+           | exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inl h)
+           | exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inr h)
+           | exact absurd (hop.symm.trans (eo.trans this.symm)) nm)
       have hnfs : BeamcProofs.SsaSym.Ext.funArityPrim ins = false :=
         BeamcProofs.CertCheck.CutWalk.pair_notFunArity hpb hkey hbar (by rwa [hop, himm])
       exact .inl ⟨z.2.2.2.1.val, ins, key, hins, at1.pc, hkey, hnas, hnfs⟩
@@ -1416,7 +1395,10 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               obtain ⟨_, _, log1', cur1', -⟩ := src_sync_facts_of hA hs0
                 (srcSync_row (hpc := hpc) (hpx := hpx) h1' h2') hnb0 (fun _ he => absurd he hne_fb)
               have hat1' := atBarrier_of_pairsAt hA hpc hpx hs0 h1' h2' h5' at1'
-                (by rw [show _ = psS0.bars from congrArg (·.1) log1', cur1', hnp1', hbarS]; rfl) rfl rfl na nm nf
+                (by
+                  have hbq : _ = psS0.bars := (log1' : _).1
+                  change _ = some _
+                  rw [hbq, cur1', hnp1', hbarS]; rfl) rfl rfl na nm nf
               obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run st1' stop hat1'
               have hsb0 : X.f.blocks.val[b0.val]? = some sb := by rw [eb0, hbw]; exact h2.hsb
               have hpc_eq : BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b0.val + k0.val =
@@ -1446,7 +1428,10 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               obtain ⟨_, _, logR', curR', -⟩ := src_sync_facts_of hA hs0
                 (srcSync_row (hpc := hpc) (hpx := hpx) h1R' h2R') hnb0 (fun _ he => absurd he hne_fb)
               have hat1R := atBarrier_of_pairsAt hA hpc hpx hs0 h1R' h2R' h5R' at1R
-                (by rw [show _ = psS0.bars from congrArg (·.1) logR', curR', hnpR', hbarS]; rfl) rfl rfl na nm nf
+                (by
+                  have hbq : _ = psS0.bars := (logR' : _).1
+                  change _ = some _
+                  rw [hbq, curR', hnpR', hbarS]; rfl) rfl rfl na nm nf
               obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run st1R stop hat1R
               rcases hrcR with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, fn, xs, t, hcd, -⟩ | ⟨ds, pa, t, hprR⟩
               · exact hnoEdge sbR (.CallBif d m fn xs t) t h2R.hsb hcb rfl
