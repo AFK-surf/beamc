@@ -1100,7 +1100,8 @@ theorem srcPart_barrier_row_at (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) 
           exact ⟨bar, hps.2 bar hb, hop, himm, hr⟩
         · exact h0.2),
       pend.of_push n01 hps.1 hps.2, ?_, by
-        rw [hk1v]; exact BeamcProofs.SsaSym.Ext.preach_row hsb hkn at1.reach, safe1⟩
+        rw [hk1v]; exact BeamcProofs.SsaSym.Ext.preach_row hsb hkn at1.reach, safe1,
+      pre2.trans preZ', congrArg (·.1.val) logZ', by rw [curZ', hlen']; simp only; omega, rfl⟩
     -- no decision is recorded at a paired row
     have hdec1 : ps1.decided = ps.decided := by
       refine Eq.trans ?_ hdec
