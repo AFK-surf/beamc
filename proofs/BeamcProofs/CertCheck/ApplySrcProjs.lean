@@ -1675,7 +1675,8 @@ theorem cohAtP_apply_src_projs_barrier {P : WEnv → Prop} (hP : FrameStable P)
     (hMem : ∀ M a x, ma st.epoch.val = some M → hv.stable a = some x → M.read64 a = BitVec.ofNat 64 x.toNat)
     (hHasMem : ∃ M, ma st.epoch.val = some M)
     (hVal : ∀ w v x, w ∈ st.terms.val → ar.nodes.val[w.val]? = some (.Val v) →
-      vn w.val = some (.Term, x) → valOfStep 0 v.val = some x)
+      vn w.val = some (.Term, x) → (∃ q ∈ ps.src_projs.val, q.at = at_ ∧ q.obj = v) →
+      valOfStep 0 v.val = some x)
     (hTermTy : ∀ t ∈ st.terms.val, ((wArena ar)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
       ∀ ty x, vn t.val = some (ty, x) → ty = .Term)
     (hLen : (ps.src_projs.val.filter (fun p => p.at == at_)).length = rows.length)
@@ -2001,7 +2002,8 @@ theorem cohAtP_apply_src_projs_barrier {P : WEnv → Prop} (hP : FrameStable P)
               have hvn_eq0 : vn w2.val = some (ty, x) := by rw [← evnC]; exact hvnx
               have hty : ty = .Term := hTermTyC w2 htv.1 hval_node ty x hvn_eq0
               subst hty
-              have hvo0 : valOfStep 0 p.obj.val = some x := hValC w2 p.obj x htv.1 htv.2 hvn_eq0
+              have hvo0 : valOfStep 0 p.obj.val = some x :=
+                hValC w2 p.obj x htv.1 htv.2 hvn_eq0 ⟨p, hpmem, hpat', rfl⟩
               refine ⟨x, rbC.2.1 w2 htv.1, BeamcProofs.Sim.FullRepr.mono vwC hlr,
                 nfC.val w2 x hval_node hvn_eq0, hcov_w1,
                 by rw [hgap_cur p.obj.val, hklC p.obj hnot_kl hnot_ws]; exact hvo0,
@@ -2228,7 +2230,7 @@ theorem cohAtP_apply_src_projs_barrier {P : WEnv → Prop} (hP : FrameStable P)
           (BeamcProofs.CertCheck.TermCmpCoh.cmpInv_extend fa4.1 (wArena_prefix pre14) (by simp [wArena]) ciC)
           ecmC emaC evnC hpn1 (hP _ _ BeamcProofs.CertCheck.Walk.FrameAgree.ex hPEC)
           nf4
-          (fun t v x' ht hvt hvnt => by
+          (fun t v x' ht hvt hvnt hq => by
             rcases hv3_sub t ht with h0 | htw1
             · have hvt_a : a.nodes.val[t.val]? = some (.Val v) := by
                 have hlt0 := rbC.2.1 t h0
@@ -2237,7 +2239,7 @@ theorem cohAtP_apply_src_projs_barrier {P : WEnv → Prop} (hP : FrameStable P)
                 | some n0 =>
                   have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre14 hg
                   rw [hvt] at this; cases this; rfl
-              exact hValC t v x' h0 hvt_a hvnt
+              exact hValC t v x' h0 hvt_a hvnt hq
             · subst htw1
               split at hw1
               · exact absurd (Prod.mk.inj (Result.ok_injective hw1)).2.symm hne
@@ -2252,7 +2254,7 @@ theorem cohAtP_apply_src_projs_barrier {P : WEnv → Prop} (hP : FrameStable P)
                   have hv_a : a.nodes.val[w2.val]? = some (.Val v) := by
                     have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre14 htv.2
                     rw [hvt] at this; cases this; exact htv.2
-                  exact hValC w2 v x' htv.1 hv_a hvnt
+                  exact hValC w2 v x' htv.1 hv_a hvnt hq
                 · rename_i hwn
                   have e2 := Result.ok_injective hw1
                   simp only [Prod.mk.injEq] at e2; obtain ⟨_, hweq⟩ := e2
@@ -2581,6 +2583,6 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
       simp [wArena, ha', hw, BeamcProofs.SsaSym.W.isValueNode, ofExtracted,
         BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf,
         BeamcProofs.RouteB.Checker.MachInv.decodeLeaf] at hv0)
-    hpw0 zone hMem hHasMem hVal hTermTy hLen hPw hStep hFrame hGap
+    hpw0 zone hMem hHasMem (fun w v x h1 h2 h3 _ => hVal w v x h1 h2 h3) hTermTy hLen hPw hStep hFrame hGap
 
 end BeamcProofs.CertCheck.ApplySrcProjs

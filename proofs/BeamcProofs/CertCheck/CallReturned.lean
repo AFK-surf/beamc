@@ -2162,7 +2162,9 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
     (hVal : pc.f_blocks.val.Nodup → ∀ {arB stB psMid psAsp},
       certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
       ∀ w v x, w ∈ stB.terms.val → arB.nodes.val[w.val]? = some (.Val v) →
-        excVn psT ps' npin vn w.val = some (.Term, x) → σ0.frame.regs (slot X.entry v) = some x) :
+        excVn psT ps' npin vn w.val = some (.Term, x) →
+        (∃ q ∈ sp.val, q.at = step ∧ q.obj = v) →
+        σ0.frame.regs (slot X.entry v) = some x) :
     LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 vn npin fz mv := by
   obtain ⟨hnd_or_empty, n, m, rows, hmle, hopen, hpw, hrl, hflen, hidx, hline⟩ :=
     BeamcProofs.CertCheck.SrcProjSound.src_projs_step_seq hsp_src hstep huniq
@@ -2200,11 +2202,11 @@ theorem liftAsp_of_barrier {X : CutCtx World} {entryCsr' : Nat → BitVec 64}
   have hres := BeamcProofs.CertCheck.ApplySrcProjs.cohAtP_apply_src_projs_barrier
     (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _)
     hasp hco0 fa2 nfB hTags0 hSizes0 hpw0 hZone hMem hHasMem
-    (fun w v x hwm hw4 hvn => by
+    (fun w v x hwm hw4 hvn hq => by
       dsimp only [valOfStep]
       rw [dif_pos v.hBounds, show Std.U32.ofNatCore v.val v.hBounds = v from UScalar.eq_of_val_eq rfl,
         Nat.zero_sub, Nat.zero_min, hσ0]
-      exact hVal hnd hasp w v x hwm hw4 hvn)
+      exact hVal hnd hasp w v x hwm hw4 hvn (by rwa [← hsp_mid]))
     hTermTy
     (valOfStep := valOfStep) (rows := rows)
     (by rw [hsp_mid]; exact hflen) hpw

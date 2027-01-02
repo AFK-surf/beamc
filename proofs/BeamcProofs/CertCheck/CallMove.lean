@@ -1045,6 +1045,7 @@ theorem liftAsp_of_barrier_row (R0 : Reads) {X : CutCtx World} (S : CallStat X)
           certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
           ∀ w v x, w ∈ stB.terms.val → arB.nodes.val[w.val]? = some (.Val v) →
             excVn psT ps' npin vn w.val = some (.Term, x) →
+            (∃ q ∈ psT.src_projs.val, q.at = step ∧ q.obj = v) →
             σ0.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry v) = some x)) :
     LiftAsp X entryCsr' pin cm ma W σt' pi ci ar0 w0 psT ps' step ar2 st2 cur2 vn npin fz mv := by
   have ht_copy := ht
@@ -1089,7 +1090,8 @@ theorem liftAsp_of_barrier_row (R0 : Reads) {X : CutCtx World} (S : CallStat X)
       hsp_src hstep_ne huniq hrows_at hb0
       (fun ss' hss' hgt hopen b k sb ins hrow _ _ =>
         hrow_blk_of_open hrow0 hss' hgt hopen hrow)
-      hmod hpc_s hsafe fa2 hpsT hVal
+      hmod hpc_s hsafe fa2 hpsT
+      (fun hnd hasp w v x hwm hw4 hvn hq => hVal hnd hasp w v x hwm hw4 hvn (by rwa [hpsT]))
 
 /-- **One path's `EventPrem` when the paired call has returned** (`back`): `srcPart_barrier_back` gives the source's
 half, whatever the valuation. `pwE`: the run's prophecy is the one read off the target's run. -/
@@ -1360,7 +1362,8 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
           exact BeamcProofs.CertCheck.SrcProjSound.src_projs_step_empty_of_exc
             hsp_src hstep_ne huniq (.inr (.inl (by rw [ho_sr, ho_none])))
         · have hmax : z.2.1.step.val = 4294967295 := by
-            have hnb := z.2.1.step.hBounds; omega
+            have hnb : z.2.1.step.val < 2 ^ 32 := z.2.1.step.hBounds
+            omega
           exact BeamcProofs.CertCheck.SrcProjSound.src_projs_step_empty_of_exc
             hsp_src hstep_ne huniq (.inl hmax))
     · -- `Raised` (`RaisedAt`)
