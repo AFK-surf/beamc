@@ -3341,7 +3341,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         refine ⟨ops, pcs, ⟨h2, ?_, ?_, h4, stack.1.2, ?_⟩, h5, h6⟩
         · show P.prog.funcs[(R.T.st k.1).func]? = some ops; rw [fk]; exact h1
         · show CutUnwind.PropCode P.arch P.prog (R.T.st k.1).func ops pcs; rw [fk]; exact h3
-        · exact callers k.1 cl.pos.val (.rt .Prim) hin (by rw [fk]; exact hcal) (fun h => h)
+        · exact fun fr hfr => .inr (callers k.1 cl.pos.val (.rt .Prim) hin (by rw [fk]; exact hcal) (fun h => h) fr hfr)
       · show CutUnwind.RetSite P (R.T.st k.1).func (cl.pos.val + 1)
         rw [fk]
         exact BeamcProofs.RouteB.Checker.RetSiteOf.retSite_of F.table hg nx K cl.atOp

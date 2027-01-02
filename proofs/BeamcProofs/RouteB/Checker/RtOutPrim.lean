@@ -832,7 +832,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     · show PropCode P.arch P.prog (R.T.st k.1).func ops pcs
       rw [fk]
       exact h3
-    · exact callers k.1 cl.pos.val (.rt .Prim) hin (by rw [fk]; exact hcal) (fun h => h)
+    · exact fun fr hfr => .inr (callers k.1 cl.pos.val (.rt .Prim) hin (by rw [fk]; exact hcal) (fun h => h) fr hfr)
   · show RetSite P (R.T.st k.1).func (cl.pos.val + 1)
     rw [fk]
     exact retSite_of F.table hg nx K cl.atOp ops st

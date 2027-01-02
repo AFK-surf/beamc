@@ -632,7 +632,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       exact block.run
     · obtain ⟨rfl, a, imm, h, rfl⟩ := block.carries_zero first hc
       exact ⟨rfl, nvC a imm h⟩
-    · exact callers k.1 cl.pos.val (.rt .Send) hin (by rw [fk]; exact hcal) (fun h => h)
+    · exact fun fr hfr => .inr (callers k.1 cl.pos.val (.rt .Send) hin (by rw [fk]; exact hcal) (fun h => h) fr hfr)
     · show ¬ LocalCheck P (R.T.st k.1).func cl.pos.val
       rw [fk]
       exact nl

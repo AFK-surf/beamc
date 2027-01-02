@@ -1343,7 +1343,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         · show PropCode P.arch P.prog (R.T.st k.1).func ops pcs
           rw [fk]
           exact h3
-        · exact callers k.1 cl.pos.val (.thunk .applyMfaPacked) hin (by rw [fk]; exact hcal) (fun h => h)
+        · exact fun fr hfr => .inr (callers k.1 cl.pos.val (.thunk .applyMfaPacked) hin (by rw [fk]; exact hcal) (fun h => h) fr hfr)
       · obtain rfl : cal = .thunk .applyMfaPacked := Option.some.inj (h.symm.trans hcalS)
         refine CutUnwindEntry.rowRaises_packed K.sem ?_ ?_
         · intro m' f' a' hkey
