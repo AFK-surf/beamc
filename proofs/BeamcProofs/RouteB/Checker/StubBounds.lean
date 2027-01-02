@@ -211,7 +211,7 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State
 
 /-- Inside a packed resolver's cold trampoline (`i < k < i + 6`), `i + 2` is the `Jcc .Eq l_rerr`,
 and no position `k` branches to a cold stub. -/
-private theorem tramp_window_info (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i k : Nat} (hin : InLen τ.len k)
+theorem tramp_window_info (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i k : Nat} (hin : InLen τ.len k)
     (htr : TrampRaised P τ.st i) (hik : i < k) (hk6 : k < i + 6) :
     (k = i + 2 → ∃ l_rerr, opOf P (τ.st k) = some (.Jcc .Eq l_rerr)) ∧
       (∀ sb, ¬ AtStub P (τ.st k) sb) := by

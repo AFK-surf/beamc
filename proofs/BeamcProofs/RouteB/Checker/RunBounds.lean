@@ -196,7 +196,7 @@ private theorem tramp_rerr_facts {p : mach_verify.segprod.Prod} {mf : BeamcCore.
   obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo0, hmo0, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨packed, hpk, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨-, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -253,6 +253,7 @@ theorem tramp_not_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j 
     (ops : ∀ m, InLen τ.len m → InStub P τ.st m → ∃ op, opOf P (τ.st m) = some op ∧ StubLike op)
     (htr : TrampRaised P τ.st j) (h1 : j < k) (h2 : k < j + 6) (hB : B P τ.st k) (np : ¬ InProp P τ.st k) :
     False := by
+  have htr' := htr
   obtain ⟨-, op, ho, hdisj⟩ := tramp_at hP hin htr h1 h2
   obtain ⟨⟨⟨c, hcal, hcr⟩, q, hq, -⟩, ⟨qt, hqt, htr_ok⟩, hret0⟩ := htr
   have hqq : qt = q := UScalar.eq_of_val_eq (hqt.symm.trans hq)
@@ -265,28 +266,15 @@ theorem tramp_not_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j 
     | some ops' => rw [hP.ops _ _ hf', hq]; exact hcf
   rcases hB with ⟨⟨hlt, e, he, hpc⟩, -⟩ | ⟨i, sb, hi, hat, hbk, nobk⟩ | (⟨i, ri, hi⟩ | ⟨i, ti, hi⟩) | h |
       ⟨i, rfl, ⟨-, -, nw⟩ | ⟨op', ho', he⟩⟩
-  · -- Cut: only `j + 3` is a `Label`, and `l_rerr` is not a cut label
-    obtain ⟨l, hl⟩ := (CL _ hlt e he).1 (by omega)
-    obtain ⟨ops', hops'⟩ : ∃ ops', P.prog.funcs[(τ.st k).func]? = some ops' := by
-      cases hf' : P.prog.funcs[(τ.st k).func]? with
-      | some ops' => exact ⟨ops', rfl⟩
-      | none => unfold opOf at ho; simp [MachEv.Prog.opAt, hf'] at ho
-    have hmf := hP.ops _ _ hops'
-    have hlab_k : op = .Label l := by
-      have : P.prog.opAt (τ.st k).func (τ.st k).m.pc = some (.Label l) := by
-        rw [hpc]; simpa [MachEv.Prog.opAt, hops', hmf] using hl
-      exact Option.some.inj (ho.symm.trans this)
-    subst hlab_k
-    have hcut_l : BeamcProofs.CertCheck.SegprodOnPath.IsCut (P.W (τ.st k).func).p0 l :=
-      (CL _ hlt e he).2 l hl
+  · -- Cut: only `j + 3` is a `Label` (or `pc = 0`), and `l_rerr` is not a cut label
     obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (τ.step j (hin.le (by omega)))
     unfold MachEv.RowSat at hrow
     obtain ⟨hres, -, -⟩ := hrow
     rw [hP.next c hcr] at hres
     obtain ⟨hpc1, hfn1, -, -, -⟩ := hres
     obtain ⟨l_rerr', l_chk, atPos, r0, -, h1', h2', -, hlp, hno, hm, hj⟩ := tramp_ops htr_ok
-    have : l_rerr' = l_rerr := by cases Option.some.inj (h2'.symm.trans ho2); rfl
-    subst this
+    have hl_eq : l_rerr' = l_rerr := by cases Option.some.inj (h2'.symm.trans ho2); rfl
+    subst hl_eq
     obtain ⟨opsj, hopsj⟩ : ∃ opsj, P.prog.funcs[(τ.st j).func]? = some opsj := by
       cases hf' : P.prog.funcs[(τ.st j).func]? with
       | some opsj => exact ⟨opsj, rfl⟩
@@ -295,78 +283,86 @@ theorem tramp_not_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j 
     have atj : ∀ m, P.prog.opAt (τ.st j).func m = opsj[m]? := fun m => by simp [MachEv.Prog.opAt, hopsj]
     have o1 : P.prog.opAt (τ.st (j + 1)).func (τ.st (j + 1)).m.pc =
         some (.CmpRI (P.W (τ.st j).func).p0.ri.cret 0#i32) := by rw [hfn1, hpc1, atj, hmfj, hq]; exact h1'
-    have hne1 : k ≠ j + 1 := by rintro rfl; unfold opOf at ho; rw [o1] at ho; cases ho
+    have hne_nonlab : ∀ op0, opOf P (τ.st k) = some op0 → (∀ l, op0 ≠ .Label l) → (τ.st k).m.pc ≠ 0 → False := by
+      intro op0 hop0 nl hnz
+      obtain ⟨l, hl⟩ := (CL _ hlt e he).1 (by omega)
+      obtain ⟨ops', hops'⟩ : ∃ ops', P.prog.funcs[(τ.st k).func]? = some ops' := by
+        cases hf' : P.prog.funcs[(τ.st k).func]? with
+        | some ops' => exact ⟨ops', rfl⟩
+        | none => unfold opOf at hop0; simp [MachEv.Prog.opAt, hf'] at hop0
+      have hmf := hP.ops _ _ hops'
+      have : P.prog.opAt (τ.st k).func (τ.st k).m.pc = some (.Label l) := by
+        rw [hpc]; simpa [MachEv.Prog.opAt, hops', hmf] using hl
+      exact nl l (Option.some.inj (hop0.symm.trans this))
+    by_cases hk1 : k = j + 1
+    · subst hk1; exact hne_nonlab _ o1 (fun _ h => by cases h) (by rw [hpc1]; omega)
     obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI o1 (τ.step (j + 1) (hin.le (by omega)))
     have f2 : (τ.st (j + 2)).func = (τ.st j).func := by rw [e2]; exact hfn1
     have p2 : (τ.st (j + 2)).m.pc = (τ.st j).m.pc + 2 := by rw [e2]; simp [MState.adv, MState.setFlags, hpc1]
-    have o2 : P.prog.opAt (τ.st (j + 2)).func (τ.st (j + 2)).m.pc = some (.Jcc .Eq l_rerr) := by
+    have o2 : P.prog.opAt (τ.st (j + 2)).func (τ.st (j + 2)).m.pc = some (.Jcc .Eq l_rerr') := by
       rw [f2, p2, atj, hmfj, hq]; exact ho2
-    have hne2 : k ≠ j + 2 := by rintro rfl; unfold opOf at ho; rw [o2] at ho; cases ho
+    by_cases hk2 : k = j + 2
+    · subst hk2; exact hne_nonlab _ o2 (fun _ h => by cases h) (by rw [p2]; omega)
     have hcond : (τ.st (j + 2)).m.condition .Eq = some true := by
       rw [e2]; simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
       rw [hP.cret]; simpa using hret0
-    obtain ⟨l', hlab_mf, hlab_eq⟩ := (hP.lp _ _ hopsj).2 l_rerr.val atPos hlp hno
+    obtain ⟨l', hlab_mf, hlab_eq⟩ := (hP.lp _ _ hopsj).2 l_rerr'.val atPos hlp hno
     obtain ⟨q3, hlab_q, e3⟩ := step_of_jccTaken (f2 ▸ hopsj) (by rw [p2, hmfj, hq]; exact ho2) hcond
       (τ.step (j + 2) (hin.le (by omega)))
-    have hlab_at_mf : (P.W (τ.st j).func).mf.ops.val[atPos.val]? = some (.Label l_rerr) := by
+    have hlab_at_mf : (P.W (τ.st j).func).mf.ops.val[atPos.val]? = some (.Label l_rerr') := by
       rcases hlab_eq with h | h
-      · have : l' = l_rerr := UScalar.eq_of_val_eq h; rwa [this] at hlab_mf
-      · have hq_mf : (P.W (τ.st j).func).mf.ops.val[q3]? = some (.Label l_rerr) := by rwa [← hmfj]
-        have hbel : l_rerr.val < (P.W (τ.st j).func).mf.num_labels.val := (hP.below _ _ hopsj) q3 l_rerr hq_mf
+      · have : l' = l_rerr' := UScalar.eq_of_val_eq h; rwa [this] at hlab_mf
+      · have hq_mf : (P.W (τ.st j).func).mf.ops.val[q3]? = some (.Label l_rerr') := by rwa [← hmfj]
+        have hbel : l_rerr'.val < (P.W (τ.st j).func).mf.num_labels.val := (hP.below _ _ hopsj) q3 l_rerr' hq_mf
         have hlen_lp := (hP.lp _ _ hopsj).1
         omega
-    have hlab : opsj[atPos.val]? = some (.Label l_rerr) := by rw [hmfj]; exact hlab_at_mf
-    have hq3_eq : q3 = atPos.val := hP.uniq _ _ hopsj l_rerr q3 atPos.val hlab_q hlab
+    have hlab : opsj[atPos.val]? = some (.Label l_rerr') := by rw [hmfj]; exact hlab_at_mf
+    have hq3_eq : q3 = atPos.val := hP.uniq _ _ hopsj l_rerr' q3 atPos.val hlab_q hlab
     subst hq3_eq
     have f3 : (τ.st (j + 3)).func = (τ.st j).func := by rw [e3]; exact f2
     have p3 : (τ.st (j + 3)).m.pc = atPos.val := by rw [e3]; rfl
-    have o3 : P.prog.opAt (τ.st (j + 3)).func (τ.st (j + 3)).m.pc = some (.Label l_rerr) := by
+    have o3 : P.prog.opAt (τ.st (j + 3)).func (τ.st (j + 3)).m.pc = some (.Label l_rerr') := by
       rw [f3, p3, atj]; exact hlab
     by_cases hk3 : k = j + 3
     · subst hk3
-      have hll : l = l_rerr := by cases Option.some.inj (ho.symm.trans o3); rfl
-      subst hll
+      have hcut_l := (CL _ hlt e he).2 l_rerr' (by rw [f3, ← hpc, p3]; exact hlab_at_mf)
       rw [f3] at hcut_l
       obtain ⟨cc, hcc, hne⟩ := hcut_l
       exact hne (Result.ok_injective (hcc.symm.trans hcut_none))
-    · have e4 := step_of_label (f3 ▸ hopsj) (by rw [p3]; exact hlab) (τ.step (j + 3) (hin.le (by omega)))
-      have f4 : (τ.st (j + 4)).func = (τ.st j).func := by rw [e4]; exact f3
-      have p4 : (τ.st (j + 4)).m.pc = atPos.val + 1 := by rw [e4]; simp [MState.adv, p3]
-      have o4 : P.prog.opAt (τ.st (j + 4)).func (τ.st (j + 4)).m.pc = some (.MovRI r0 abi.TERM_THE_NON_VALUE) := by
-        rw [f4, p4, atj, hmfj]; exact hm
-      have hne4 : k ≠ j + 4 := by rintro rfl; unfold opOf at ho; rw [o4] at ho; cases ho
-      have e5 := step_of_movRI (f4 ▸ hopsj) (by rw [p4, hmfj]; exact hm) (τ.step (j + 4) (hin.le (by omega)))
-      have f5 : (τ.st (j + 5)).func = (τ.st j).func := by rw [e5]; exact f4
-      have p5 : (τ.st (j + 5)).m.pc = atPos.val + 2 := by rw [e5]; simp [MState.adv, MState.set, p4]
-      have o5 : P.prog.opAt (τ.st (j + 5)).func (τ.st (j + 5)).m.pc = some (.Jmp l_chk) := by
-        rw [f5, p5, atj, hmfj]; exact hj
-      obtain rfl : k = j + 5 := by omega
-      unfold opOf at ho; rw [o5] at ho; cases ho
+    have e4 := step_of_label (f3 ▸ hopsj) (by rw [p3]; exact hlab) (τ.step (j + 3) (hin.le (by omega)))
+    have f4 : (τ.st (j + 4)).func = (τ.st j).func := by rw [e4]; exact f3
+    have p4 : (τ.st (j + 4)).m.pc = atPos.val + 1 := by rw [e4]; simp [MState.adv, p3]
+    have o4 : P.prog.opAt (τ.st (j + 4)).func (τ.st (j + 4)).m.pc = some (.MovRI r0 abi.TERM_THE_NON_VALUE) := by
+      rw [f4, p4, atj, hmfj]; exact hm
+    by_cases hk4 : k = j + 4
+    · subst hk4; exact hne_nonlab _ o4 (fun _ h => by cases h) (by rw [p4]; omega)
+    have e5 := step_of_movRI (f4 ▸ hopsj) (by rw [p4, hmfj]; exact hm) (τ.step (j + 4) (hin.le (by omega)))
+    have f5 : (τ.st (j + 5)).func = (τ.st j).func := by rw [e5]; exact f4
+    have p5 : (τ.st (j + 5)).m.pc = atPos.val + 2 := by rw [e5]; simp [MState.adv, MState.set, p4]
+    have o5 : P.prog.opAt (τ.st (j + 5)).func (τ.st (j + 5)).m.pc = some (.Jmp l_chk) := by
+      rw [f5, p5, atj, hmfj]; exact hj
+    obtain rfl : k = j + 5 := by omega
+    exact hne_nonlab _ o5 (fun _ h => by cases h) (by rw [p5]; omega)
   · rcases Nat.lt_or_ge i j with hij | hij
     · obtain ⟨opj, hoj, hs⟩ := ops j (hin.le (by omega)) ⟨i, sb, hij, hat, fun m a b => nobk m a (by omega)⟩
       cases Option.some.inj (hoj.symm.trans hop_j)
       exact hs.2.1 f0 n0 rfl
     rcases Nat.eq_or_lt_of_le hij with rfl | hij
-    · obtain ⟨_, _, h'⟩ := hat
+    · obtain ⟨_, _, h', -⟩ := hat
       cases Option.some.inj (h'.symm.trans hop_j)
-    · have := tramp_at hP (hin.le (by omega)) htr hij (by omega)
-      exact absurd htr.1 (fun _ => by
-        obtain ⟨-, opi, hoi, hdi⟩ := this
-        obtain ⟨_, _, h'⟩ := hat
-        cases Option.some.inj (h'.symm.trans hoi)
-        rcases hdi with ⟨_, _, h''⟩ | ⟨_, _, h''⟩ | ⟨_, h''⟩ | ⟨_, _, h'', -⟩ | ⟨_, h''⟩ <;> cases h'')
+    · exact (tramp_window_info hP (hin.le (by omega)) htr' hij (by omega)).2 sb hat
   · rcases Nat.lt_trichotomy i j with h | rfl | h
-    · exact no_nested hP (hin.le (Nat.le_of_lt h1)) ri h (by omega) htr.1
+    · exact no_nested hP (hin.le (Nat.le_of_lt h1)) ri h (by omega) htr'.1
     · exact ri.2 hret0
-    · exact no_nested_tramp hP (hin.le (by omega)) htr h (by omega) ri.1.1
+    · exact no_nested_tramp hP (hin.le (by omega)) htr' h (by omega) ri.1.1
   · rcases Nat.lt_trichotomy i j with h | rfl | h
-    · exact no_nested_tramp hP (hin.le (Nat.le_of_lt h1)) ti h (by omega) htr.1
+    · exact no_nested_tramp hP (hin.le (Nat.le_of_lt h1)) ti h (by omega) htr'.1
     · omega
-    · exact no_nested_tramp hP (hin.le (by omega)) htr h (by omega) ti.1
+    · exact no_nested_tramp hP (hin.le (by omega)) htr' h (by omega) ti.1
   · exact np h
-  · exact nw (.inr ⟨j, h1, h2, htr⟩)
+  · exact nw (.inr ⟨j, h1, h2, htr'⟩)
   · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ h1) with h | rfl
-    · obtain ⟨-, op1, ho1, h5⟩ := tramp_at hP (hin.le (Nat.le_succ i)) htr h (by omega)
+    · obtain ⟨-, op1, ho1, h5⟩ := tramp_at hP (hin.le (Nat.le_succ i)) htr' h (by omega)
       cases Option.some.inj (ho1.symm.trans ho')
       rcases h5 with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl, -⟩ | ⟨_, rfl⟩ <;> exact he
     · cases Option.some.inj (ho'.symm.trans hop_j)
