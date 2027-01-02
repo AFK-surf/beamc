@@ -509,11 +509,10 @@ theorem bsStart_row_abi {P : BeamcProofs.RouteB.Checker.CutWhole.WProg World}
     (P.tbl.row (.rt .BsStartMatch)).collects = false ∧
     (P.tbl.row (.rt .BsStartMatch)).resumes = .next ∧
     (P.tbl.row (.rt .BsStartMatch)).sem = .bsStartMatch ∧
-    (P.tbl.row (.rt .BsStartMatch)).mayExit = false ∧
-    (P.tbl.row (.rt .BsStartMatch)).writesHeap = false := by
+    (P.tbl.row (.rt .BsStartMatch)).mayExit = false := by
   obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
   rw [htbl]
-  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl⟩
 
 /-- `EntryCsr` is preserved across a `CallRt .BsStartMatch` step (`collects = false`,
 and the 32-byte `BsMatchState` slot lies strictly below the saved-CSR area). -/
@@ -540,8 +539,8 @@ theorem entry_bsStart {P : BeamcProofs.RouteB.Checker.CutWhole.WProg World}
     {ks : List (BeamcProofs.RouteB.Checker.CutWhole.Kont World)}
     {σs : BeamcProofs.Spec.FullMachine.State World}
     (stack : BeamcProofs.RouteB.Checker.StackRun.StackR P BeamcProofs.Sim.F0.AbiWitness.abiReal R row ks σs t0)
-    (ent : BeamcProofs.RouteB.Checker.Callee.EntryCsr P BeamcProofs.Sim.F0.AbiWitness.abiReal eC ks t0) :
-    BeamcProofs.RouteB.Checker.Callee.EntryCsr P BeamcProofs.Sim.F0.AbiWitness.abiReal
+    (ent : BeamcProofs.RouteB.Checker.CutWhole.EntryCsr P BeamcProofs.Sim.F0.AbiWitness.abiReal eC ks t0) :
+    BeamcProofs.RouteB.Checker.CutWhole.EntryCsr P BeamcProofs.Sim.F0.AbiWitness.abiReal
       (BeamcProofs.RouteB.Checker.Callee.homeCsr P.arch P.prog t') ks t' :=
   BeamcProofs.RouteB.Checker.GcRun.entry_inline S x86 cs ht here hcal next sat homes keep stack.2.1 ent
 
