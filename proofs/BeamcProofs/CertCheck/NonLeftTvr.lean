@@ -515,4 +515,16 @@ theorem terms_val_of_branch_facts {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       obtain ⟨_, _, _, hld, -⟩ := BeamcProofs.CertCheck.NameField.isField_cases hif
       rw [hval] at hld; cases hld
 
+/-- A `.Gc` event in `tgt_event` leaves `ar` and `st` unchanged (`ar2 = ar ∧ st2 = st`). -/
+theorem tgt_event_gc_eq
+    {s : opt_verify.seg.Segment} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st2 : certcheck_mach.MState} {ps ps' : certcheck_mach.path_check.P}
+    {cur cur2 : certcheck_mach.Cursor} {k : Std.U32}
+    (hte : certcheck_mach.path_check.tgt_event ar s st ps cur (.Gc k) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) :
+    ar2 = ar ∧ st2 = st := by
+  obtain ⟨ep, -, -, h1, -⟩ := BeamcProofs.CertCheck.AliveStep.gc_alive hte
+  obtain ⟨-, -, ha, hs, -⟩ := BeamcProofs.CertCheck.AliveCollect.gc_table hte h1
+  exact ⟨ha, hs⟩
+
 end BeamcProofs.CertCheck.CutWalk
