@@ -2204,7 +2204,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           rw [hkj6]
           have hfl_eq : MachEv.frameLoc P.arch P.prog (movePc (R.T.st (j + 6)) (cl.pos.val + 1)) 0 0 (.reg r) =
               MachEv.frameLoc P.arch P.prog (R.T.st (j + 1)) 0 0 (.reg r) := by
-            simp only [MachEv.frameLoc, MachEv.youngerFrames, movePc, MState.goto, hfr6, hfn6,
+            simp only [MachEv.frameLoc, MachEv.youngerFrames, movePc, MState.goto, hfr6, hfn6, hent6,
               show (R.T.st (j + 6)).m.regs P.arch.spReg = (R.T.st (j + 1)).m.regs P.arch.spReg from
                 hregs6 _ (by rw [x86]; decide)]
           rw [hfl_eq]
@@ -2242,7 +2242,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
             | reg r =>
               simp only [entryWord]
               obtain rfl := Callee.lvlLoc_reg hloc
-              have := h_hc r (CalleeFrame.regRoot_csr S.ret.fc hrow0)
+              have := h_hc r (Callee.regRoot_csr S.ret.fc hrow0)
               rw [hkj6] at this
               exact this
             | slot a => simp only [entryWord, hmem6])
@@ -2262,8 +2262,10 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         rw [hc_eq] at he'
         cases Option.some.inj he'
         refine .inr ⟨rfl, ?_⟩
-        rw [hpc']
-        exact ⟨xt.handler, rfl⟩
+        unfold BeamcProofs.CertCheck.CaughtPos.LandPos BeamcProofs.CertCheck.CaughtPos.Before
+        refine ⟨_, _, ?_, ?_⟩
+        · exact hpc'
+        · exact rfl
       have hexc_k' : MachEv.ExcOf P.arch abiReal P.prog (R.T.st k'.1) e_c ∧ e_c.stacktrace = .nil := by
         exact ⟨by
           have : (R.T.st k'.1).m.regs P.arch.retReg = MachEv.theNonValue := hret_nv
