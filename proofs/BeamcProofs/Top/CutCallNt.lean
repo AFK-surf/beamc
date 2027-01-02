@@ -152,7 +152,7 @@ theorem resolver_checked (h : certcheck_mach.path_check.check_program_cut low .L
     obtain ⟨b, hb, h1⟩ := (bind_eq_ok _ _ _).mp h1
     cases b with
     | true =>
-      obtain ⟨f', _, hf', ho', -⟩ := trampShapeAt_inv hb
+      obtain ⟨f', _, _, _, _, _, hf', ho', -⟩ := trampShapeAt_inv hb
       rw [deref_val, hop] at ho'
       cases ho'
       exact ⟨hf', (A.mf g (List.getElem?_eq_some_iff.mp hmf).1).trans
@@ -178,8 +178,10 @@ private theorem propBlock_ne_of_notProp {p : mach_verify.segprod.Prod} {mf : Bea
   intro hp
   unfold mach_verify.segprod.not_prop at hnp
   obtain ⟨i0, hi0, hnp⟩ := (bind_eq_ok _ _ _).mp hnp
-  split at hnp
-  · simp at hnp
+  dsimp only at hnp
+  by_cases hge0 : i0 ≥ Slice.len labels
+  · rw [if_pos hge0] at hnp; simp at hnp
+  rw [if_neg hge0] at hnp
   obtain ⟨i2, hi2, hnp⟩ := (bind_eq_ok _ _ _).mp hnp
   obtain ⟨i3, hi3, hnp⟩ := (bind_eq_ok _ _ _).mp hnp
   dsimp only at hnp
@@ -313,59 +315,64 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     have hpos_tbl : ∀ (x : Usize), (alloc.vec.Vec.deref labels).val[target.val]? = some x →
         (W g).p0.label_pos.val[target.val]? = some x := fun x hx => by
       have X := A.calls g hg
-      have heq_lab := BeamcProofs.RouteB.Checker.LabelTables.labelPos_of_scan (em.symm ▸ hlab) (em ▸ X.scan)
+      have heq_lab := BeamcProofs.RouteB.Checker.LabelTables.labelPos_of_scan (em.symm ▸ hlab) X.scan
       rw [deref_val] at hx
       exact heq_lab target x hx
-    refine ⟨em, .inl (.inr ⟨r, n, l_chk, UScalar.ofNat (q.val + 1), target,
+    obtain ⟨q1, hq1v⟩ : ∃ q1 : Usize, q1.val = q.val + 1 :=
+      ⟨UScalar.ofNatCore (q.val + 1) (by omega), rfl⟩
+    obtain ⟨q2, hq2v⟩ : ∃ q2 : Usize, q2.val = q.val + 2 :=
+      ⟨UScalar.ofNatCore (q.val + 2) (by omega), rfl⟩
+    obtain ⟨q3, hq3v⟩ : ∃ q3 : Usize, q3.val = q.val + 3 :=
+      ⟨UScalar.ofNatCore (q.val + 3) (by omega), rfl⟩
+    refine ⟨em, .inl (.inr ⟨r, n, l_chk, q1, target,
       by rw [em]; exact hop,
       by rw [em, show q.val + 1 = pos.val + 4 by omega]; exact h4,
-      UScalar.ofNat_val_eq_of_le (by omega), ?_,
+      hq1v, ?_,
       by rw [em, show q.val + 3 = pos.val + 6 by omega]; exact h6, ?_⟩)⟩
     · rw [em, hcret_val]
       unfold mach_verify.segprod.own_check_at
-      have hq1v : (UScalar.ofNat (q.val + 1) : Usize).val = q.val + 1 := UScalar.ofNat_val_eq_of_le (by omega)
-      have hi2 : (UScalar.ofNat (q.val + 1) : Usize) + 2#usize = ok (UScalar.ofNat (q.val + 3)) := by
-        have e := UScalar.add_equiv (UScalar.ofNat (q.val + 1) : Usize) 2#usize
-        cases hadd : (UScalar.ofNat (q.val + 1) : Usize) + 2#usize with
+      have hi2 : q1 + 2#usize = ok q3 := by
+        have e := UScalar.add_equiv q1 2#usize
+        cases hadd : q1 + 2#usize with
         | ok res =>
           rw [hadd] at e; congr 1; apply UScalar.eq_of_val_eq
-          rw [e.2.1, hq1v, UScalar.ofNat_val_eq_of_le (by omega)]
+          rw [e.2.1, hq1v, hq3v]
         | fail _ =>
           have : q.val + 1 + 2 ≤ Usize.max := by
             have := mf.ops.property; omega
           simp [hadd, hq1v] at e; omega
         | div => simp [hadd] at e
-      have hlt_len : ¬ (UScalar.ofNat (q.val + 3) : Usize) ≥ Slice.len (alloc.vec.Vec.deref mf.ops) := by
+      have hlt_len : ¬ q3 ≥ Slice.len (alloc.vec.Vec.deref mf.ops) := by
         intro hge
-        have : (UScalar.ofNat (q.val + 3) : Usize).val ≥ mf.ops.val.length := by
+        have : q3.val ≥ mf.ops.val.length := by
           simpa [deref_val] using hge
-        rw [UScalar.ofNat_val_eq_of_le (by omega)] at this
+        rw [hq3v] at this
         omega
-      have hi1 : (UScalar.ofNat (q.val + 1) : Usize) + 1#usize = ok (UScalar.ofNat (q.val + 2)) := by
-        have e := UScalar.add_equiv (UScalar.ofNat (q.val + 1) : Usize) 1#usize
-        cases hadd : (UScalar.ofNat (q.val + 1) : Usize) + 1#usize with
+      have hi1 : q1 + 1#usize = ok q2 := by
+        have e := UScalar.add_equiv q1 1#usize
+        cases hadd : q1 + 1#usize with
         | ok res =>
           rw [hadd] at e; congr 1; apply UScalar.eq_of_val_eq
-          rw [e.2.1, hq1v, UScalar.ofNat_val_eq_of_le (by omega)]
+          rw [e.2.1, hq1v, hq2v]
         | fail _ =>
           have : q.val + 1 + 1 ≤ Usize.max := by
             have := mf.ops.property; omega
           simp [hadd, hq1v] at e; omega
         | div => simp [hadd] at e
       simp only [hi2, bind_ok, hlt_len, ↓reduceIte, hi1]
-      have hs5 : Slice.index_usize (alloc.vec.Vec.deref mf.ops) (UScalar.ofNat (q.val + 2)) = ok op5 := by
+      have hs5 : Slice.index_usize (alloc.vec.Vec.deref mf.ops) q2 = ok op5 := by
         unfold Slice.index_usize
-        rw [show (alloc.vec.Vec.deref mf.ops)[(UScalar.ofNat (q.val + 2) : Usize)]? = mf.ops.val[q.val + 2]? by
-          rw [show (alloc.vec.Vec.deref mf.ops)[(UScalar.ofNat (q.val + 2) : Usize)]? =
-            (alloc.vec.Vec.deref mf.ops).val[(UScalar.ofNat (q.val + 2) : Usize).val]? from rfl,
-            deref_val, UScalar.ofNat_val_eq_of_le (by omega)]]
+        rw [show (alloc.vec.Vec.deref mf.ops)[q2]? = mf.ops.val[q.val + 2]? by
+          rw [show (alloc.vec.Vec.deref mf.ops)[q2]? =
+            (alloc.vec.Vec.deref mf.ops).val[q2.val]? from rfl,
+            deref_val, hq2v]]
         rwa [show q.val + 2 = pos.val + 5 by omega]
-      have hs6 : Slice.index_usize (alloc.vec.Vec.deref mf.ops) (UScalar.ofNat (q.val + 3)) = ok (.Jcc .Eq target) := by
+      have hs6 : Slice.index_usize (alloc.vec.Vec.deref mf.ops) q3 = ok (.Jcc .Eq target) := by
         unfold Slice.index_usize
-        rw [show (alloc.vec.Vec.deref mf.ops)[(UScalar.ofNat (q.val + 3) : Usize)]? = mf.ops.val[q.val + 3]? by
-          rw [show (alloc.vec.Vec.deref mf.ops)[(UScalar.ofNat (q.val + 3) : Usize)]? =
-            (alloc.vec.Vec.deref mf.ops).val[(UScalar.ofNat (q.val + 3) : Usize).val]? from rfl,
-            deref_val, UScalar.ofNat_val_eq_of_le (by omega)]]
+        rw [show (alloc.vec.Vec.deref mf.ops)[q3]? = mf.ops.val[q.val + 3]? by
+          rw [show (alloc.vec.Vec.deref mf.ops)[q3]? =
+            (alloc.vec.Vec.deref mf.ops).val[q3.val]? from rfl,
+            deref_val, hq3v]]
         rwa [show q.val + 3 = pos.val + 6 by omega]
       simp only [hs5, hs6, bind_ok]
       -- `r0 = cret = 0#u8`: on x86-64 both are 0
@@ -381,7 +388,8 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       unfold mach_verify.segprod.not_prop at this
       rw [hnone] at this
       simp at this
-    · rw [em]
+    · change mach_verify.segprod.prop_block (W g).p0 (W g).mf target ≠ ok true
+      rw [em]
       exact propBlock_ne_of_notProp (by rwa [hcret_val]) hpos_tbl
 
 /-- **A dynamic apply's resolver has the producer's check**, where a `CallInd` follows (`up`). -/

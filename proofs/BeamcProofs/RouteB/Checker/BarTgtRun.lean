@@ -1340,7 +1340,7 @@ theorem callTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
       | none =>
         have hownF := (hstep rfl).1
         exact absurd hlc (BeamcProofs.RouteB.Checker.OwnCheck.not_localCheck_of_own ((I.ok _ cl H.call).pb.2) hownF
-          (fun rn n e => by obtain ⟨f, nf, hf⟩ := H.direct; rw [e] at hf; cases hf))
+          (fun rn n e => by rw [cl.atOp, H.isCall] at e; cases e))
       | some edge =>
         exact .inr ⟨hnv, (hxt edge rfl).2.1⟩
   have T := barTgt_run R0 gcG S r x86 hg G B hmf frame epo pwo H.toBarHere H.isCall (packed_ne H.direct) named ha
