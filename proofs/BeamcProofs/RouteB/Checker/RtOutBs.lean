@@ -798,7 +798,23 @@ theorem bsStart_barrier_key_inv {ins : BeamcCore.Opt.ssa.SsaInstr}
         cases pop <;> first | exact absurd rfl hpop | exact (Result.ok_injective hb).symm
       subst hbf
       simp only [Bool.false_eq_true, ↓reduceIte] at hkey
-      exact tail_ne hkey
+      obtain ⟨b2, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+      cases b2
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hkey
+        exact tail_ne hkey
+      · simp only [↓reduceIte] at hkey
+        split at hkey
+        · split at hkey
+          · split at hkey
+            · obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+              obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+              obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+              have e := Option.some.inj (Result.ok_injective hkey)
+              rw [← e] at hop
+              exact ne_bm hop
+            · exact tail_ne hkey
+          · exact tail_ne hkey
+        · exact tail_ne hkey
   | _ =>
     exfalso
     unfold certcheck_mach.path_check.barrier_key at hkey
