@@ -32,7 +32,7 @@ private theorem add1_usize {i j : Std.Usize} (h : i + 1#usize = ok j) : j.val = 
   rw [h] at e
   simpa using e.2.1
 
-/-- Specification of `read_uses` (`advance_smf_after_branch_loop0_loop0`, and by `rfl` all even loops). -/
+/-- Specification of `read_uses` (`smf_step_pure_loop0`, and by `rfl` all even loops). -/
 theorem read_uses_spec
     {v : alloc.vec.Vec Std.U32} {uses : alloc.vec.Vec ValId}
     {args args' : alloc.vec.Vec Std.U32} {missing : Bool} {ui : Std.Usize}
@@ -40,16 +40,16 @@ theorem read_uses_spec
     (h0 : ∀ (j : Nat) (w : Std.U32), args.val[j]? = some w →
       w ≠ ssa_sym.sym.NONE ∧
       ∃ (u : ValId), uses.val[j]? = some u ∧ v.val[u.val]? = some w)
-    (h : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0 v uses args missing ui =
+    (h : certcheck_mach.path_check.smf_step_pure_loop0 v uses args missing ui =
       ok (args', false)) :
     args'.val.length = uses.val.length ∧
     ∀ (j : Nat) (w : Std.U32), args'.val[j]? = some w →
       w ≠ ssa_sym.sym.NONE ∧
       ∃ (u : ValId), uses.val[j]? = some u ∧ v.val[u.val]? = some w := by
-  unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0 at h
+  unfold certcheck_mach.path_check.smf_step_pure_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : alloc.vec.Vec Std.U32 × Bool × Std.Usize) =>
-      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0.body v uses x.1 x.2.1 x.2.2)
+      certcheck_mach.path_check.smf_step_pure_loop0.body v uses x.1 x.2.1 x.2.2)
     (fun x => x.2.1 = false →
       x.1.val.length = x.2.2.val ∧
       ∀ (j : Nat) (w : Std.U32), x.1.val[j]? = some w →
@@ -62,7 +62,7 @@ theorem read_uses_spec
         ∃ (u : ValId), uses.val[j]? = some u ∧ v.val[u.val]? = some w)
     ?_ ?_ (args, missing, ui) (args', false) (fun _ => ⟨hlen0, h0⟩) h rfl
   · rintro ⟨a1, m1, i1⟩ ⟨a2, m2, i2⟩ hinv step
-    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0.body at step
+    unfold certcheck_mach.path_check.smf_step_pure_loop0.body at step
     dsimp only at hinv step ⊢
     rw [ite_eq_iff] at step; rcases step with ⟨hlt, step⟩ | ⟨_, step⟩
     · cases hm : m1
@@ -111,7 +111,7 @@ theorem read_uses_spec
       · rw [hm, if_pos rfl] at step; nomatch Result.ok_injective step
     · nomatch Result.ok_injective step
   · rintro ⟨a1, m1, i1⟩ r hinv step
-    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0.body at step
+    unfold certcheck_mach.path_check.smf_step_pure_loop0.body at step
     dsimp only at hinv step ⊢
     rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨hge, step⟩
     · cases hm : m1
@@ -149,17 +149,17 @@ private theorem bind_ok_2 {α β γ} {x : Result (α × β)}
     ∃ a b, x = ok (a, b) ∧ f a b = ok r := by
   rw [bind_eq_ok] at h; obtain ⟨⟨a, b⟩, hx, h⟩ := h; exact ⟨a, b, hx, h⟩
 
-/-- Specification of `write_defs` (`advance_smf_after_branch_loop0_loop1`, and by `rfl` all odd loops). -/
+/-- Specification of `write_defs` (`smf_step_pure_loop1`, and by `rfl` all odd loops). -/
 theorem write_defs_spec
     {v v' : alloc.vec.Vec Std.U32} {defs : alloc.vec.Vec (ValId × Std.U32)} {di : Std.Usize}
-    (h : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 v defs di = ok v') :
+    (h : certcheck_mach.path_check.smf_step_pure_loop1 v defs di = ok v') :
     v'.val.length = v.val.length ∧
     ∀ (u : Nat) (w : Std.U32), v'.val[u]? = some w →
       v.val[u]? = some w ∨ ∃ (d : ValId), (d, w) ∈ defs.val ∧ d.val = u := by
-  unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 at h
+  unfold certcheck_mach.path_check.smf_step_pure_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : alloc.vec.Vec Std.U32 × Std.Usize) =>
-      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body defs x.1 x.2)
+      certcheck_mach.path_check.smf_step_pure_loop1.body defs x.1 x.2)
     (fun x => x.1.val.length = v.val.length ∧
       ∀ (u : Nat) (w : Std.U32), x.1.val[u]? = some w →
         v.val[u]? = some w ∨ ∃ (d : ValId), (d, w) ∈ defs.val ∧ d.val = u)
@@ -168,7 +168,7 @@ theorem write_defs_spec
         v.val[u]? = some w ∨ ∃ (d : ValId), (d, w) ∈ defs.val ∧ d.val = u)
     ?_ ?_ (v, di) v' ⟨rfl, fun _ _ hu => .inl hu⟩ h
   · rintro ⟨v1, i1⟩ ⟨v2, i2⟩ ⟨hlen1, hinv1⟩ step
-    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body at step
+    unfold certcheck_mach.path_check.smf_step_pure_loop1.body at step
     dsimp only at hlen1 hinv1 step ⊢
     rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩
     · obtain ⟨d, node, hd_idx, step⟩ := bind_ok_2 step
@@ -205,7 +205,7 @@ theorem write_defs_spec
         exact ⟨hlen1, hinv1⟩
     · nomatch Result.ok_injective step
   · rintro ⟨v1, i1⟩ r hinv step
-    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body at step
+    unfold certcheck_mach.path_check.smf_step_pure_loop1.body at step
     dsimp only at hinv step ⊢
     rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩
     · obtain ⟨_, _, -, step⟩ := bind_ok_2 step
@@ -216,7 +216,7 @@ theorem write_defs_spec
     · have hr := ControlFlow.done.inj (Result.ok_injective step)
       subst hr; exact hinv
 
-/-- Specification of `gather_args` (`advance_smf_after_branch_loop0_loop58`). -/
+/-- Specification of `gather_args` (`advance_smf_after_branch_loop0_loop0`). -/
 theorem gather_args_spec
     {v : alloc.vec.Vec Std.U32} {args : alloc.vec.Vec ValId}
     {vals vals' : alloc.vec.Vec Std.U32} {ai : Std.Usize}
@@ -224,14 +224,14 @@ theorem gather_args_spec
     (hle0 : ai.val ≤ args.val.length)
     (h0 : ∀ (j : Nat) (w : Std.U32), vals.val[j]? = some w → w ≠ ssa_sym.sym.NONE →
       ∃ (u : ValId), args.val[j]? = some u ∧ v.val[u.val]? = some w)
-    (h : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop58 v args vals ai = ok vals') :
+    (h : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0 v args vals ai = ok vals') :
     vals'.val.length = args.val.length ∧
     ∀ (j : Nat) (w : Std.U32), vals'.val[j]? = some w → w ≠ ssa_sym.sym.NONE →
       ∃ (u : ValId), args.val[j]? = some u ∧ v.val[u.val]? = some w := by
-  unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop58 at h
+  unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : alloc.vec.Vec Std.U32 × Std.Usize) =>
-      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop58.body v args x.1 x.2)
+      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0.body v args x.1 x.2)
     (fun x => x.1.val.length = x.2.val ∧ x.2.val ≤ args.val.length ∧
       ∀ (j : Nat) (w : Std.U32), x.1.val[j]? = some w → w ≠ ssa_sym.sym.NONE →
         ∃ (u : ValId), args.val[j]? = some u ∧ v.val[u.val]? = some w)
@@ -240,7 +240,7 @@ theorem gather_args_spec
         ∃ (u : ValId), args.val[j]? = some u ∧ v.val[u.val]? = some w)
     ?_ ?_ (vals, ai) vals' ⟨hlen0, hle0, h0⟩ h
   · rintro ⟨a1, i1⟩ ⟨a2, i2⟩ ⟨hl1, hle1, hf1⟩ step
-    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop58.body at step
+    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0.body at step
     dsimp only at hl1 hle1 hf1 step ⊢
     rw [ite_eq_iff] at step; rcases step with ⟨hlt, step⟩ | ⟨_, step⟩
     · rw [bind_eq_ok] at step; obtain ⟨vi, hvi, step⟩ := step
@@ -277,7 +277,7 @@ theorem gather_args_spec
         · exact absurd hwn hne
     · nomatch Result.ok_injective step
   · rintro ⟨a1, i1⟩ r ⟨hl1, hle1, hf1⟩ step
-    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop58.body at step
+    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0.body at step
     dsimp only at hl1 hle1 hf1 step ⊢
     rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨hge, step⟩
     · rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
@@ -291,19 +291,19 @@ theorem gather_args_spec
       have hlen_le : args.val.length ≤ i1.val := by simpa [alloc.vec.Vec.len] using hge
       refine ⟨by omega, hf1⟩
 
-/-- Specification of `write_params` (`advance_smf_after_branch_loop0_loop59`). -/
+/-- Specification of `write_params` (`advance_smf_after_branch_loop0_loop1`). -/
 theorem write_params_spec
     {v v' : alloc.vec.Vec Std.U32} {prm : alloc.vec.Vec ValId}
     {vals : alloc.vec.Vec Std.U32} {pi : Std.Usize}
-    (h : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59 v prm vals pi = ok v') :
+    (h : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 v prm vals pi = ok v') :
     v'.val.length = v.val.length ∧
     ∀ (u : Nat) (w : Std.U32), v'.val[u]? = some w →
       v.val[u]? = some w ∨
       ∃ (k : Nat) (d : ValId), prm.val[k]? = some d ∧ d.val = u ∧ vals.val[k]? = some w := by
-  unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59 at h
+  unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : alloc.vec.Vec Std.U32 × Std.Usize) =>
-      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59.body prm vals x.1 x.2)
+      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body prm vals x.1 x.2)
     (fun x => x.1.val.length = v.val.length ∧
       ∀ (u : Nat) (w : Std.U32), x.1.val[u]? = some w →
         v.val[u]? = some w ∨
@@ -314,7 +314,7 @@ theorem write_params_spec
         ∃ (k : Nat) (d : ValId), prm.val[k]? = some d ∧ d.val = u ∧ vals.val[k]? = some w)
     ?_ ?_ (v, pi) v' ⟨rfl, fun _ _ hu => .inl hu⟩ h
   · rintro ⟨v1, i1⟩ ⟨v2, i2⟩ ⟨hlen1, hinv1⟩ step
-    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59.body at step
+    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body at step
     dsimp only at hlen1 hinv1 step ⊢
     rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩
     · rw [bind_eq_ok] at step; obtain ⟨vi, hvi, step⟩ := step
@@ -354,7 +354,7 @@ theorem write_params_spec
         exact ⟨hlen1, hinv1⟩
     · nomatch Result.ok_injective step
   · rintro ⟨v1, i1⟩ r hinv step
-    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59.body at step
+    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body at step
     dsimp only at hinv step ⊢
     rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩
     · rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
@@ -435,7 +435,7 @@ theorem RegsAgreeSmf.write_single_def
     {env env' : alloc.vec.Vec Std.U32} {defs : alloc.vec.Vec (ValId × Std.U32)}
     {di : Std.Usize} {dst : ValId} {node : Std.U32} {regs : RegFile} {val : FullVal}
     (hdefs : defs.val = [(dst, node)])
-    (hloop : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 env defs di = ok env')
+    (hloop : certcheck_mach.path_check.smf_step_pure_loop1 env defs di = ok env')
     (hagree : RegsAgreeSmf entry ar ev env.val regs)
     (hnew : ∀ w, env'.val[dst.val]? = some w → w = node)
     (hval : nodeOrig ar node ≠ ssa_sym.sym.NONE →
@@ -548,12 +548,12 @@ theorem maybe_advance_smf_loop_preserves_execAt
     {ev : Std.U32 → Option FullVal}
     {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {smf1 : certcheck_mach.path_check.SmfCur}
-    {n bi idx dec : Std.Usize} {dn : Bool} {env' : alloc.vec.Vec Std.U32}
+    {n bi idx dec bar : Std.Usize} {dn : Bool} {env' : alloc.vec.Vec Std.U32}
     (hpre : ar.nodes.val <+: ar1.nodes.val)
     (hn : n.val = ar.nodes.val.length)
     (h1 : SmfExecAt runtime p m f base entry pc ev ar1 smf1)
-    (hlp : certcheck_mach.path_check.maybe_advance_smf_loop smf1 n 0#usize = ok (bi, idx, dec, dn, env')) :
-    SmfExecAt runtime p m f base entry pc ev ar { bi := bi, idx := idx, dec := dec, done := dn, env := env' } := by
+    (hlp : certcheck_mach.path_check.maybe_advance_smf_loop smf1 n 0#usize = ok (bi, idx, dec, bar, dn, env')) :
+    SmfExecAt runtime p m f base entry pc ev ar { bi := bi, idx := idx, dec := dec, bar := bar, done := dn, env := env' } := by
   obtain ⟨rfl, rfl, rfl, rfl, hspec⟩ := BeamcProofs.CertCheck.SmfAt.maybe_advance_smf_loop_spec hlp
   refine ⟨fun u w hw hwne => by rw [← hn]; exact (hspec u w hw hwne).2, fun hd => ?_⟩
   obtain ⟨blk, b, σ, hb1, hb2, hm, hpc, hsafe, hagree⟩ := h1.atDone hd
@@ -577,9 +577,9 @@ theorem RegsAgreeSmf.write_params
     {args prm : alloc.vec.Vec ValId}
     {vals : alloc.vec.Vec Std.U32}
     {regs regs' : RegFile}
-    (hgather : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop58 env args (alloc.vec.Vec.new Std.U32) 0#usize =
+    (hgather : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0 env args (alloc.vec.Vec.new Std.U32) 0#usize =
       ok vals)
-    (hwrite : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59 env prm vals 0#usize =
+    (hwrite : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 env prm vals 0#usize =
       ok env')
     (hagree : RegsAgreeSmf entry ar ev env.val regs)
     (hother : ∀ (u : Std.U32), (∀ (k : Nat) (d : ValId), prm.val[k]? = some d → d ≠ u) →
@@ -617,18 +617,18 @@ theorem write_single_def_hit
     {dst : ValId} {node : Std.U32}
     (hdefs : defs.val = [(dst, node)])
     (hlt : dst.val < env.val.length)
-    (hloop : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 env defs 0#usize = ok env') :
+    (hloop : certcheck_mach.path_check.smf_step_pure_loop1 env defs 0#usize = ok env') :
     ∀ w, env'.val[dst.val]? = some w → w = node := by
-  unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 at hloop
+  unfold certcheck_mach.path_check.smf_step_pure_loop1 at hloop
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : alloc.vec.Vec Std.U32 × Std.Usize) =>
-      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body defs x.1 x.2)
+      certcheck_mach.path_check.smf_step_pure_loop1.body defs x.1 x.2)
     (fun x => x.1.val.length = env.val.length ∧
       (x.2.val ≥ 1 → ∀ w, x.1.val[dst.val]? = some w → w = node))
     (fun r => ∀ w, r.val[dst.val]? = some w → w = node)
     ?_ ?_ (env, 0#usize) env' ⟨rfl, fun h => by simp at h⟩ hloop
   · rintro ⟨v1, i1⟩ ⟨v2, i2⟩ ⟨hlen1, hinv1⟩ step
-    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body at step
+    unfold certcheck_mach.path_check.smf_step_pure_loop1.body at step
     dsimp only at hlen1 hinv1 step ⊢
     rw [ite_eq_iff] at step; rcases step with ⟨hilt, step⟩ | ⟨_, step⟩
     · have hi0 : i1.val = 0 := by
@@ -674,7 +674,7 @@ theorem write_single_def_hit
         omega
     · nomatch Result.ok_injective step
   · rintro ⟨v1, i1⟩ r ⟨_, hinv1⟩ step
-    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body at step
+    unfold certcheck_mach.path_check.smf_step_pure_loop1.body at step
     dsimp only at hinv1 step ⊢
     rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨hge, step⟩
     · obtain ⟨_, _, -, step⟩ := bind_ok_2 step
@@ -706,7 +706,7 @@ theorem SmfExecAt.step_pure_def
     (hdefs : defs.val = [(dst, node)])
     (hlt : dst.val < sm.env.val.length)
     (hnode_lt : node.val < ar'.nodes.val.length)
-    (hloop : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 sm.env defs 0#usize = ok env')
+    (hloop : certcheck_mach.path_check.smf_step_pure_loop1 sm.env defs 0#usize = ok env')
     (hidx : idx'.val = sm.idx.val + 1)
     (hval : nodeOrig ar' node ≠ ssa_sym.sym.NONE →
       ∀ v, ev (nodeOrig ar' node) = some v → v = val)
@@ -761,9 +761,9 @@ theorem SmfExecAt.step_jump
     (hnb : pc.f_blocks.val[bi'.val]? = some next_blk)
     (hsb : f.blocks.val[next_blk.val]? = some sb)
     (hprm : sb.params = prm)
-    (hgather : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop58 sm.env args (alloc.vec.Vec.new Std.U32) 0#usize =
+    (hgather : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0 sm.env args (alloc.vec.Vec.new Std.U32) 0#usize =
       ok vals)
-    (hwrite : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59 sm.env prm vals 0#usize =
+    (hwrite : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 sm.env prm vals 0#usize =
       ok env')
     (hwrite_hit : ∀ (k : Nat) (d : ValId) (w : Std.U32),
       prm.val[k]? = some d → env'.val[d.val]? = some w → vals.val[k]? = some w)
@@ -947,7 +947,7 @@ theorem EnvDenoteSmf.write_single_def {f : SsaFunction} {entry : List ValId}
     {env env' : alloc.vec.Vec Std.U32} {defs : alloc.vec.Vec (ValId × Std.U32)}
     {di : Std.Usize} {dst : ValId} {node : Std.U32} {regs : RegFile} {val : FullVal}
     (hdefs : defs.val = [(dst, node)])
-    (hloop : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 env defs di = ok env')
+    (hloop : certcheck_mach.path_check.smf_step_pure_loop1 env defs di = ok env')
     (hagree : EnvDenoteSmf f entry ar E env.val regs)
     (hnew : ∀ w, env'.val[dst.val]? = some w → w = node)
     (hnode_lt : node.val < ar.nodes.val.length)
@@ -979,9 +979,9 @@ theorem EnvDenoteSmf.write_params {f : SsaFunction} {entry : List ValId}
     {args prm : alloc.vec.Vec ValId}
     {vals : alloc.vec.Vec Std.U32}
     {regs regs' : RegFile}
-    (hgather : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop58 env args (alloc.vec.Vec.new Std.U32) 0#usize =
+    (hgather : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0 env args (alloc.vec.Vec.new Std.U32) 0#usize =
       ok vals)
-    (hwrite : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59 env prm vals 0#usize =
+    (hwrite : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 env prm vals 0#usize =
       ok env')
     (hagree : EnvDenoteSmf f entry ar E env.val regs)
     (hother : ∀ (u : Std.U32), (∀ (k : Nat) (d : ValId), prm.val[k]? = some d → d ≠ u) →
@@ -1107,12 +1107,12 @@ theorem maybe_advance_smf_loop_preserves_denoteAt
     {E : BeamcProofs.SsaSym.Env}
     {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {smf1 : certcheck_mach.path_check.SmfCur}
-    {n bi idx dec : Std.Usize} {dn : Bool} {env' : alloc.vec.Vec Std.U32}
+    {n bi idx dec bar : Std.Usize} {dn : Bool} {env' : alloc.vec.Vec Std.U32}
     (hpre : ar.nodes.val <+: ar1.nodes.val)
     (hn : n.val = ar.nodes.val.length)
     (h1 : SmfDenoteAt runtime p m f base entry pc E ar1 smf1)
-    (hlp : certcheck_mach.path_check.maybe_advance_smf_loop smf1 n 0#usize = ok (bi, idx, dec, dn, env')) :
-    SmfDenoteAt runtime p m f base entry pc E ar { bi := bi, idx := idx, dec := dec, done := dn, env := env' } := by
+    (hlp : certcheck_mach.path_check.maybe_advance_smf_loop smf1 n 0#usize = ok (bi, idx, dec, bar, dn, env')) :
+    SmfDenoteAt runtime p m f base entry pc E ar { bi := bi, idx := idx, dec := dec, bar := bar, done := dn, env := env' } := by
   obtain ⟨rfl, rfl, rfl, rfl, hspec⟩ := BeamcProofs.CertCheck.SmfAt.maybe_advance_smf_loop_spec hlp
   refine ⟨fun u w hw hwne => by rw [← hn]; exact (hspec u w hw hwne).2, fun hd => ?_⟩
   obtain ⟨blk, b, σ, hb1, hb2, hm, hpc, hsafe, hagree⟩ := h1.atDone hd
@@ -1286,17 +1286,17 @@ exact instruction / jump / branch step evidence. -/
 private theorem loop1_env_len
     {v v' : alloc.vec.Vec Std.U32}
     {defs : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)} {di : Std.Usize}
-    (h : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 v defs di = ok v') :
+    (h : certcheck_mach.path_check.smf_step_pure_loop1 v defs di = ok v') :
     v'.val.length = v.val.length := by
-  unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 at h
+  unfold certcheck_mach.path_check.smf_step_pure_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : alloc.vec.Vec Std.U32 × Std.Usize) =>
-      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body defs x.1 x.2)
+      certcheck_mach.path_check.smf_step_pure_loop1.body defs x.1 x.2)
     (fun x => x.1.val.length = v.val.length)
     (fun r => r.val.length = v.val.length)
     ?_ ?_ (v, di) v' rfl h
   · rintro ⟨e1, i1⟩ ⟨e2, i2⟩ he step
-    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body at step
+    unfold certcheck_mach.path_check.smf_step_pure_loop1.body at step
     dsimp only at he step ⊢
     split at step
     · obtain ⟨d, node, -, step⟩ := bind_ok_2 step
@@ -1315,7 +1315,7 @@ private theorem loop1_env_len
       · have := Result.ok_injective he1'; subst this; exact he
     · nomatch Result.ok_injective step
   · rintro ⟨e1, i1⟩ r he step
-    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body at step
+    unfold certcheck_mach.path_check.smf_step_pure_loop1.body at step
     dsimp only at he step ⊢
     split at step
     · obtain ⟨_, _, -, step⟩ := bind_ok_2 step
@@ -1328,17 +1328,17 @@ private theorem loop1_env_len
 private theorem loop59_env_len
     {v v' : alloc.vec.Vec Std.U32}
     {prm : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {vals : alloc.vec.Vec Std.U32} {pi : Std.Usize}
-    (h : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59 v prm vals pi = ok v') :
+    (h : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 v prm vals pi = ok v') :
     v'.val.length = v.val.length := by
-  unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59 at h
+  unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : alloc.vec.Vec Std.U32 × Std.Usize) =>
-      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59.body prm vals x.1 x.2)
+      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body prm vals x.1 x.2)
     (fun x => x.1.val.length = v.val.length)
     (fun r => r.val.length = v.val.length)
     ?_ ?_ (v, pi) v' rfl h
   · rintro ⟨e1, i1⟩ ⟨e2, i2⟩ he step
-    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59.body at step
+    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body at step
     dsimp only at he step ⊢
     rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩
     · rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
@@ -1358,7 +1358,7 @@ private theorem loop59_env_len
       · have := Result.ok_injective he1'; subst this; exact he
     · nomatch Result.ok_injective step
   · rintro ⟨e1, i1⟩ r he step
-    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59.body at step
+    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body at step
     dsimp only at he step ⊢
     rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩
     · rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
@@ -1396,14 +1396,14 @@ theorem advance_smf_after_branch_loop0_denote
       f.blocks.val[blk.val]? = some b →
       b.instrs.val[sm.idx.val]? = some ins →
       ssa.verify.instr_uses ins (alloc.vec.Vec.new ValId) = ok uses →
-      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0
+      certcheck_mach.path_check.smf_step_pure_loop0
         sm.env uses (alloc.vec.Vec.new Std.U32) false 0#usize = ok (args, false) →
       certcheck_mach.path_check.instr_sym a f ins (alloc.vec.Vec.deref args) = ok (isym, a') →
       a'.overflow = false →
       isym.kind = .Pure →
       isym.fails = ssa_sym.sym.NONE →
       isym.exit = none →
-      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1
+      certcheck_mach.path_check.smf_step_pure_loop1
         sm.env isym.defs 0#usize = ok env' →
       idx'.val = sm.idx.val + 1 →
       SmfDenoteAt runtime p m f base entry pc E a' { sm with idx := idx', env := env' } ∧
@@ -1429,9 +1429,9 @@ theorem advance_smf_after_branch_loop0_denote
       next_blk.val = target.val →
       sb.params.val.length = args.val.length →
       bi'.val = sm.bi.val + 1 →
-      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop58
+      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0
         sm.env args (alloc.vec.Vec.new Std.U32) 0#usize = ok vals →
-      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59
+      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1
         sm.env sb.params vals 0#usize = ok env' →
       SmfDenoteAt runtime p m f base entry pc E a { sm with bi := bi', idx := 0#usize, env := env' })
     (htake : ∀ ar0 a s sm (blk : Std.U32) b cond then_bb then_args else_bb else_args
@@ -1464,11 +1464,11 @@ theorem advance_smf_after_branch_loop0_denote
         (sm'.done = false → a'.nodes.val.length ≤ 2 ^ 20 ∧ (BeamcProofs.SsaSym.Ext.absArena a').WF) ∧
         sm'.env.val.length = sm.env.val.length)
     (h : certcheck_mach.path_check.advance_smf_after_branch_loop0 ar f pc px ps st smf work n0 hops steps pause =
-      ok (ar1, st1, bi, idx, dec, done1, env, work1)) :
+      ok (ar1, st1, bi, idx, dec, bar, done1, env, work1)) :
     ar.nodes.val <+: ar1.nodes.val ∧ st1.terms = st0.terms ∧ st1.raw = st0.raw ∧
       TagsSound ar1 st0 ev st1.tags.val ∧ SizesSound ar1 st0 ev st1.sizes.val ∧
       SmfDenoteAt runtime p m f base entry pc E ar1
-        { bi := bi, idx := idx, dec := dec, done := done1, env := env } := by
+        { bi := bi, idx := idx, dec := dec, bar := bar, done := done1, env := env } := by
   unfold certcheck_mach.path_check.advance_smf_after_branch_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState ×
