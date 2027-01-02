@@ -55,7 +55,7 @@ structure MacroFacts {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) 
   later : τ.len = none → ∀ k, ∃ k', k < k' ∧ F.B k'
   /-- 2. An emitting step ends at a boundary, or inside a resolver's call. -/
   emit : ∀ i, InLen τ.len (i + 1) → eraseInternalEvents (τ.ev i) ≠ [] →
-    F.B (i + 1) ∨ MacroBounds.Resolved P τ.st i
+    F.B (i + 1) ∨ MacroBounds.Resolved P τ.st i ∨ MacroBounds.TrampRaised P τ.st i
   /-- 3. An end inside a macro step that has not emitted is matched from the boundary before it. -/
   endsIn : ∀ {k j σ o w output final}, F.boundaries.Last k j → k < j → InLen τ.len j → Quiet τ k j →
     F.boundaries.rel k σ o w → MachEv.Ends P.arch mabi P.prog P.tbl (τ.st j) output final →
@@ -100,13 +100,17 @@ theorem quiet_or_window {τ : Traj (edgeW P mabi) s0} {F : Followed P mabi σ0 �
       intro hd
       have hs : eraseInternalEvents (τ.ev (k + d)) = [] := by
         by_contra hne
-        rcases h.emit (k + d) (hin.le (by omega)) hne with hB | hr
+        rcases h.emit (k + d) (hin.le (by omega)) hne with hB | hr | htr
         · exact hl.2.2 (k + d + 1) (by omega) (by omega) hB
         · by_cases hlt : j < k + d + 4
           · refine hw (.inl ⟨k + d, by omega, hlt, hr, fun ht => ?_⟩)
             by_contra hge
             exact hl.2.2 (k + d + 3) (by omega) (by omega) (b_of_tailWindow h.followed hr ht)
           · exact hl.2.2 (k + d + 4) (by omega) (by omega) (b_of_afterWindow h.followed hr)
+        · by_cases hlt : j < k + d + 6
+          · exact hw (.inr ⟨k + d, by omega, hlt, htr⟩)
+          · exact hl.2.2 (k + d + 6) (by omega) (by omega)
+              (by rw [h.followed.bounds]; exact .inr (.inr (.inl (.inr ⟨k + d, htr, rfl⟩))))
       have h1 := ih (by omega)
       unfold Quiet at h1 ⊢
       rw [← Nat.add_assoc, runEvents_succ, eraseInternalEvents_append, hs, List.append_nil]

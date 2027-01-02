@@ -232,7 +232,7 @@ structure ProducerOf (P : WProg World) : Prop where
   retNeHeap : P.arch.retReg ≠ P.arch.heapReg
   uniq : ∀ (g : Nat) ops, P.prog.funcs[g]? = some ops → BeamcProofs.Sim.F0.LabelsUnique ops
   below : ∀ g ops, P.prog.funcs[g]? = some ops →
-    BeamcProofs.CertCheck.SegprodAbsorbStep.LabelsBelow (P.W g).mf
+    BeamcProofs.CertCheck.SegprodTrace.LabelsBelow (P.W g).mf
 
 set_option maxHeartbeats 2000000 in
 /-- The cold-trampoline ops of a packed resolver (`resolver_tramp_at`). -/
@@ -363,7 +363,16 @@ theorem tramp_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysM
     · rw [if_pos hlt] at hatPos
       obtain ⟨il2, hil2, hatPos⟩ := (bind_eq_ok _ _ _).mp hatPos
       obtain ⟨lt, rfl⟩ := vidx_ok _ _ _ hatPos
-      have eil : il2.val = l_rerr.val := by simpa [UScalar.cast_val_eq] using congrArg UScalar.val (Result.ok_injective hil2)
+      have eil : il2.val = l_rerr.val := by
+        have h := congrArg UScalar.val (Result.ok_injective hil2)
+        rw [UScalar.cast_val_eq] at h
+        have hlt32 : l_rerr.val < 2 ^ 32 := l_rerr.hmax
+        have hbits : 32 ≤ System.Platform.numBits := by
+          cases System.Platform.numBits_eq <;> omega
+        have hltp : l_rerr.val < 2 ^ System.Platform.numBits :=
+          lt_of_lt_of_le hlt32 (Nat.pow_le_pow_right (by omega) hbits)
+        rw [Nat.mod_eq_of_lt hltp] at h
+        exact h.symm
       rw [← eil]
       exact List.getElem?_eq_getElem lt
     · rw [if_neg hlt] at hatPos
@@ -622,7 +631,7 @@ theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
       Produced P (τ.st i))
     {i : Nat} (hin : InLen τ.len (i + 1))
     (ne : BeamcProofs.Opt.FullPassSound.eraseInternalEvents (τ.ev i) ≠ []) :
-    B P τ.st (i + 1) ∨ Resolved P τ.st i := by
+    B P τ.st (i + 1) ∨ Resolved P τ.st i ∨ TrampRaised P τ.st i := by
   have key : ∀ (s s' : MachEv.State World) (tr : Trace),
       MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s' →
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ≠ [] →
@@ -644,9 +653,12 @@ theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
       · have := (window_state hP hi (.inl ⟨i0, h, by omega, hr, fun ht => by have := h3 ht; omega⟩)).2
         rw [hc] at this; cases this
       · obtain rfl : i0 = i := by omega
-        exact .inr hr
-    · have := (window_state hP hi (.inr ⟨i0, by omega, by omega, htr⟩)).2
-      rw [hc] at this; cases this
+        exact .inr (.inl hr)
+    · rcases Nat.lt_or_ge i0 i with h | h
+      · have := (window_state hP hi (.inr ⟨i0, h, by omega, htr⟩)).2
+        rw [hc] at this; cases this
+      · obtain rfl : i0 = i := by omega
+        exact .inr (.inr htr)
   · exact .inl (b_of_produced (called i c hin out hc loud) out' hw)
 
 theorem runEvents_congr {ev ev' : Nat → Trace} : ∀ n, (∀ k, k < n → ev k = ev' k) →
