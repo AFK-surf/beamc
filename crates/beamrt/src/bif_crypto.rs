@@ -761,7 +761,7 @@ pub fn hash_equals(p: &mut Process, x: &[Eterm]) -> BifResult {
             .fold(0, |diff, (l, r)| diff | (l ^ r));
         job.offset = end;
         charge(p, 1);
-        if p.ctx.reds_left <= 0 && job.offset < size {
+        if p.ctx.reds_left.get() <= 0 && job.offset < size {
             return Err(set_trap(p, BIF_CRYPTO_EQUALS, job));
         }
     }
@@ -852,7 +852,7 @@ pub fn strong_rand_bytes(p: &mut Process, x: &[Eterm]) -> BifResult {
         fill(&mut job.bytes[start..end])
             .map_err(|_| Exc::error(Eterm::from_atom(crate::atom::intern("low_entropy"))))?;
         charge(p, (CHUNK / IODATA_BYTES_PER_RED) as i64);
-        if p.ctx.reds_left <= 0 && end < job.len {
+        if p.ctx.reds_left.get() <= 0 && end < job.len {
             return Err(set_trap(p, BIF_CRYPTO_RAND, job));
         }
     }

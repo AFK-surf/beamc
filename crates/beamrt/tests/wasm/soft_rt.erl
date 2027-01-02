@@ -1,6 +1,9 @@
 -module(soft_rt).
 -export([main/1]).
 
+main(["meter", Case]) ->
+    meter(Case),
+    erlang:display(meter_done);
 main(["frozen"]) ->
     Parent = self(),
     spawn(fun() ->
@@ -40,6 +43,43 @@ main(["measure"]) ->
     receive {'DOWN', Watch, process, Worker, Reason} -> normal = Reason end,
     exit_case(),
     Ticker ! stop.
+
+%% Keep these sizes in sync with the overshoot limits in run-wasm-soft-rt.
+meter("shared") ->
+    Tree = shared(15, 0),
+    Tab = ets:new(shared, [set]),
+    true = ets:insert(Tab, {key, Tree}),
+    true = ets:member(Tab, key);
+meter("miss") ->
+    Bytes = binary:copy(<<0>>, 1048576),
+    %% Sixteen 1 MiB misses alone span a turn at one reduction per 4 KiB window.
+    misses(16, Bytes);
+meter("signals") ->
+    Parent = self(),
+    %% Avoid allocating a list on the sender. Its collection would mask
+    %% a drain that failed to suspend at the end of a turn.
+    spawn(fun() -> flood(16384, Parent) end),
+    drain(16384);
+meter("gc") ->
+    List = sequence(32768, []),
+    true = erlang:garbage_collect(),
+    32768 = length(List).
+
+misses(0, _) -> ok;
+misses(N, Bytes) ->
+    nomatch = binary:match(Bytes, <<1,2>>),
+    misses(N - 1, Bytes).
+
+flood(0, _) -> ok;
+flood(N, Parent) ->
+    Parent ! N,
+    flood(N - 1, Parent).
+
+drain(0) -> ok;
+drain(N) -> receive _ -> drain(N - 1) end.
+
+shared(0, X) -> X;
+shared(N, X) -> shared(N - 1, {X, X}).
 
 ticker() ->
     receive

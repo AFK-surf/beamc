@@ -619,6 +619,7 @@ fn wasm_command<T>(
     ])
     .arg(format!("--export={SYM_SET_STRESS}"))
     .arg(format!("--export={SYM_SET_SCHEDULE_SEED}"))
+    .arg("--export-if-defined=beamrt_wasm_last_step_reds")
     .arg(format!("--export={SYM_FATAL}"));
     let wasi = (target == BuildTarget::Wasm32Wasi)
         .then(|| wasi_link_libraries(config))

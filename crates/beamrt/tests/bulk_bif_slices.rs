@@ -28,7 +28,7 @@ fn sliced(p: &mut Proc, reds: i64, m: &str, f: &str, args: &[Eterm]) -> (Eterm, 
     let mut slices = 0;
     loop {
         slices += 1;
-        p.process().ctx.reds_left = reds;
+        p.process().ctx.reds_left.set(reds);
         match bif::call(p.process(), idx, args) {
             Ok(t) => return (t, slices),
             Err(e) if e.is_trap() => {}
@@ -111,7 +111,7 @@ fn iolist_size_counts_millions_of_cells_across_slices() {
         let idx = bif::lookup(atom::atom("erlang"), atom::atom("iolist_size"), 1).unwrap();
         let mut result = Err(bif::Exc::badarg());
         for _ in 0..10_000 {
-            p.process().ctx.reds_left = 4000;
+            p.process().ctx.reds_left.set(4000);
             result = bif::call(p.process(), idx, &[rows]);
             if !matches!(&result, Err(e) if e.is_trap()) {
                 break;
@@ -162,6 +162,33 @@ fn longest_common_affixes_compare_across_slices() {
             quantum(p, "binary", "longest_common_prefix", &[with_empty]).0,
             Eterm::small(0)
         );
+    });
+}
+
+#[test]
+fn portable_record_hashes_resume_in_field_and_atom_order() {
+    run(|p| {
+        // OTP 29.1.2 binary_to_term(RECORD_EXT), including nested records.
+        let m = atom::atom("erlang");
+        let f = Eterm::FALSE;
+        let t = Eterm::TRUE;
+        let empty = beamrt::record::make(p.process(), m, Eterm::OK, true, &[], &[]);
+        let one = beamrt::record::make(p.process(), m, Eterm::OK, true, &[t, f], &[Eterm::small(3), Eterm::small(2)]);
+        let nested = beamrt::record::make(p.process(), m, Eterm::OK, true, &[f, t], &[one, empty]);
+        let range = Eterm::small(1 << 32);
+        for (record, legacy, modern) in [
+            (empty, 2_954_884_749, 4_159_033_345),
+            (one, 3_597_725_676, 3_205_954_492),
+            (nested, 369_810_062, 1_585_849_084),
+        ] {
+            for (name, want) in [("phash", legacy), ("phash2", modern)] {
+                let (hash, slices) = sliced(p, 1, "erlang", name, &[record, range]);
+                assert_eq!(hash, Eterm::small(want), "{name} {record}");
+                if record != empty {
+                    assert!(slices > 1);
+                }
+            }
+        }
     });
 }
 
@@ -367,7 +394,7 @@ fn longest_common_affixes_of_many_binaries_across_slices() {
         }
         let bad = p.list(&[a, Eterm::small(1)]);
         let idx = bif::lookup(atom::atom("binary"), atom::atom("longest_common_prefix"), 1).unwrap();
-        p.process().ctx.reds_left = 4000;
+        p.process().ctx.reds_left.set(4000);
         assert_eq!(bif::call(p.process(), idx, &[bad]), Err(bif::Exc::badarg()));
     });
 }

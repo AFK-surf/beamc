@@ -179,7 +179,7 @@ pub(crate) fn send(from: Option<&mut Process>, id: u64, alias: Option<u64>, prio
         return Ok(());
     };
     if let Some(p) = from {
-        p.ctx.reds_left -= (packed.len() / BYTES_PER_RED) as i64;
+        crate::bif::charge(p, (packed.len() / BYTES_PER_RED) as i64);
     }
     (confined.deliver)(id, alias, priority, &packed)
 }
@@ -492,9 +492,9 @@ mod tests {
                 let before = used(h);
                 let after = Eterm::small(100);
                 for _ in 0..TIMERS - 1 {
-                    let reds = h.process().ctx.reds_left;
+                    let reds = h.process().ctx.reds_left.get();
                     assert!(crate::bif::b_send_after(h.process(), &[after, parent, big]).is_ok());
-                    let spent = reds - h.process().ctx.reds_left;
+                    let spent = reds - h.process().ctx.reds_left.get();
                     assert!(spent >= (MB as usize / BYTES_PER_RED) as i64, "{spent}");
                 }
                 assert!(crate::bif::b_start_timer(h.process(), &[after, parent, big]).is_ok());

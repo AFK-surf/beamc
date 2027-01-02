@@ -4046,7 +4046,7 @@ fn commute_body(p: &mut Process) {
     let before = receive(p);
     // One of the signals asks the process to suspend: once that is taken, a builtin that gave up the processor would not get it back.
     // So none has to here ([`YIELDING`] is about that).
-    p.ctx.reds_left = i64::MAX / 2;
+    p.ctx.reds_left.set(i64::MAX / 2);
     // Nothing but the call itself: what is sent while its answer is made into text does not count.
     let send = |p: &mut Process| call(p, beamrt_send_thunk as *const (), [args[0].0, args[1].0, 0]);
     let first = case + usize::from(trap) * KINDS / 2;
@@ -4400,7 +4400,7 @@ fn call_through(p: &mut Process, through: Through, (module, name): (&str, &str),
 
 /// The builtin yields at its first look at the budget, and then as often as its arguments make it.
 fn out_of_reductions(p: &mut Process) {
-    p.ctx.reds_left = 1;
+    p.ctx.reds_left.set(1);
 }
 
 /// Room in the young heap for the arguments of one case and its answer; or, without `room`, none for the answer: a collection is
@@ -4452,12 +4452,12 @@ fn a_builtin_that_yields_part_way_does_nothing_else() {
                 let given: Vec<_> = args.iter().map(|arg| show(*arg)).collect();
                 let index = bif::lookup(crate::atom::atom(module), crate::atom::atom(name), args.len()).unwrap();
                 let (top, off_heap) = (p.ctx.heap_top(), p.heap.mso.len());
-                p.ctx.reds_left = i64::MAX / 2;
+                p.ctx.reds_left.set(i64::MAX / 2);
                 let expected = loop {
                     match bif::call(p, index, &args) {
                         Ok(answer) => break show(answer),
                         Err(e) if e.is_trap() => {
-                            p.ctx.reds_left = i64::MAX / 2;
+                            p.ctx.reds_left.set(i64::MAX / 2);
                         }
                         Err(e) => break format!("{:?}", (e.class, show(e.reason))),
                     }
@@ -4524,12 +4524,12 @@ fn signals_that_come_while_a_builtin_yields_change_nothing_in_its_answer() {
                 let what = format!("case {case}, {module}:{name}, {through:?}");
                 let index = bif::lookup(crate::atom::atom(module), crate::atom::atom(name), args.len()).unwrap();
                 let (top, off_heap) = (p.ctx.heap_top(), p.heap.mso.len());
-                p.ctx.reds_left = i64::MAX / 2;
+                p.ctx.reds_left.set(i64::MAX / 2);
                 let quietly = loop {
                     match bif::call(p, index, &args) {
                         Ok(answer) => break show(answer),
                         Err(e) if e.is_trap() => {
-                            p.ctx.reds_left = i64::MAX / 2;
+                            p.ctx.reds_left.set(i64::MAX / 2);
                         }
                         Err(e) => break format!("{:?}", (e.class, show(e.reason))),
                     }

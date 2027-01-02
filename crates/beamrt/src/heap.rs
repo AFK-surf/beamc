@@ -1846,6 +1846,29 @@ impl HeapFrag {
         }
     }
 
+    /// Peel a bounded prefix off a ring whose off-heap references have
+    /// already been transferred. No pointer from the live heap refers to
+    /// any chunk here. Count and release in the same pass.
+    pub(crate) fn release_retired(&mut self, limit: usize) -> usize {
+        let mut count = 0;
+        while count < limit && !self.tail.is_null() {
+            // SAFETY: only this process owns the ring. Remove the oldest
+            // chunk before converting its header back to an allocation.
+            unsafe {
+                let head = (*self.tail).next;
+                debug_assert!((*head).mso.is_empty());
+                if head == self.tail {
+                    self.tail = core::ptr::null_mut();
+                } else {
+                    (*self.tail).next = (*head).next;
+                }
+                drop(Block { allocation: ManuallyDrop::new(MbufHeader::into_block_allocation(head)) });
+            }
+            count += 1;
+        }
+        count
+    }
+
     /// Releases attached blocks in a single TLS `BLOCK_POOL` borrow.
     /// Their off-heap references have already been transferred to the process.
     pub(crate) fn clear_attached_chunks(&mut self) {
@@ -2131,6 +2154,7 @@ impl HeapFrag {
 
     #[cold]
     fn alloc_words_slow(&mut self, words: usize) -> *mut u64 {
+        crate::work::count(words, crate::work::HEAP_WORDS);
         let prev = if self.tail.is_null() {
             0
         } else {
@@ -2179,8 +2203,10 @@ impl HeapFrag {
         // any implicit requirement that a tracked object header live in the same chunk as its
         // MSO slot.
         let mut cur = head;
+        let mut work = 0;
         while !cur.is_null() {
             let mso = unsafe { (*cur).mso.take() };
+            work += 1 + mso.as_slice().len();
             if !mso.is_empty() {
                 for &obj in mso.as_slice() {
                     unsafe { release_offheap_obj(obj) };
@@ -2189,6 +2215,7 @@ impl HeapFrag {
             drop(mso);
             cur = unsafe { (*cur).next };
         }
+        crate::work::count(work, crate::work::FRAGMENTS);
         // Pass 2: return every chunk's `BlockAllocation` now that all MSOs are empty.
         let mut cur = head;
         while !cur.is_null() {
@@ -2687,6 +2714,7 @@ pub fn copy_tuple_with<A: TermAlloc + ?Sized>(
 ) -> Eterm {
     let elems = tuple.tuple_elems();
     let n = elems.len() + usize::from(extra.is_some());
+    crate::work::count(n, crate::work::HEAP_WORDS);
     let p = a.alloc_words(1 + n);
     unsafe {
         *p = header(abi::HDR_TUPLE, n);
@@ -2714,6 +2742,7 @@ pub(crate) fn timestamp_parts(micros: i128) -> [i64; 3] {
 }
 
 pub fn make_tuple<A: TermAlloc + ?Sized>(a: &mut A, elems: &[Eterm]) -> Eterm {
+    crate::work::count(elems.len(), crate::work::HEAP_WORDS);
     let p = a.alloc_words(1 + elems.len());
     unsafe {
         *p = header(abi::HDR_TUPLE, elems.len());
@@ -2727,6 +2756,7 @@ pub fn make_tuple<A: TermAlloc + ?Sized>(a: &mut A, elems: &[Eterm]) -> Eterm {
 /// A tuple of the elements of `parts`, one after the other.
 pub(crate) fn concat_tuple<A: TermAlloc + ?Sized>(a: &mut A, parts: [&[Eterm]; 3]) -> Eterm {
     let n = parts.iter().map(|part| part.len()).sum();
+    crate::work::count(n, crate::work::HEAP_WORDS);
     let p = a.alloc_words(1 + n);
     // SAFETY: the words are new, and as many as the header and all parts are.
     unsafe {
@@ -2792,6 +2822,26 @@ pub fn make_cons<A: TermAlloc + ?Sized>(a: &mut A, head: Eterm, tail: Eterm) -> 
     Eterm::make_cons(p)
 }
 
+/// Materialize a list of dictionary entries. A local query reuses its
+/// terms, a remote one must also pay for each traversal into the new heap.
+pub(crate) fn make_pair_list<A: TermAlloc + ?Sized>(
+    out: &mut A, entries: impl DoubleEndedIterator<Item = (Eterm, Eterm)>, copy: bool,
+) -> Eterm {
+    let mut words = 0;
+    let mut list = Eterm::NIL;
+    for (mut key, mut value) in entries.rev() {
+        words += 5;
+        if copy {
+            key = copy_term(key, out);
+            value = copy_term(value, out);
+        }
+        let item = make_tuple(out, &[key, value]);
+        list = make_cons(out, item, list);
+    }
+    crate::work::count(words, crate::work::HEAP_WORDS);
+    list
+}
+
 /// Builds a proper list `[e0, e1, ...]` with tail `tail`.
 pub fn make_list_with_tail<A: TermAlloc + ?Sized>(
     a: &mut A,
@@ -2801,6 +2851,7 @@ pub fn make_list_with_tail<A: TermAlloc + ?Sized>(
     if elems.is_empty() {
         return tail;
     }
+    crate::work::count(elems.len(), crate::work::ELEMENTS);
     let p = a.alloc_words(2 * elems.len());
     unsafe {
         for (i, e) in elems.iter().enumerate() {
@@ -3289,6 +3340,7 @@ pub(crate) fn make_small_list<A: TermAlloc + ?Sized>(a: &mut A, len: usize, valu
     if len == 0 {
         return Eterm::NIL;
     }
+    crate::work::count(len, crate::work::ELEMENTS);
     let base = a.alloc_words(len * 2);
     for (i, value) in values.take(len).enumerate() {
         // SAFETY: `base` has two words for each of `len` cells.
@@ -3380,7 +3432,11 @@ fn within(words: usize, free: impl FnOnce() -> usize) -> usize {
 
 /// Number of words `copy_term` will allocate for `t` (no sharing preservation).
 pub fn size_of_term(t: Eterm) -> usize {
-    copy_words(t, usize::MAX).unwrap_or(0)
+    let words = copy_words(t, usize::MAX).unwrap_or(0);
+    if words >= 16 {
+        crate::work::after_pass(words, crate::work::COPY_WORDS, words > scope::WIDE);
+    }
+    words
 }
 
 /// [`size_of_term`], or `None` if `t` is too large for its scope: then a copy is [`stub`]'s, in all
@@ -3913,6 +3969,7 @@ fn try_copy_flat_list(
         return None;
     }
     let mut frag = HeapFrag::with_capacity(total_words);
+    crate::work::copy(total_words);
     let base = frag.alloc_words(total_words);
     let mut cursor = base;
     // SAFETY: `base` has `total_words` writable words inside `frag`'s single chunk.
@@ -4013,6 +4070,7 @@ fn try_copy_flat_tuple(
         return None;
     }
     let mut frag = HeapFrag::with_capacity(total_words);
+    crate::work::copy(total_words);
     let base = frag.alloc_words(total_words);
     let mut cursor = base;
     // SAFETY: `base` has `total_words` writable words inside `frag`'s single chunk.
@@ -4140,6 +4198,7 @@ fn plan_fragment_copy(t: Eterm, lits: &LiteralSnapshot) -> (Eterm, HeapFrag) {
     }
 
     let mut frag = HeapFrag::with_capacity(words);
+    crate::work::copy(words);
     let base = frag.alloc_words(words);
     let mut copied = t;
     // SAFETY: every copied object and every link occupies its assigned space
@@ -4245,6 +4304,9 @@ fn copy_sized_term_with<A: TermAlloc + ?Sized>(
     }
     if size >= REFUSED {
         return stub(t, a);
+    }
+    if size >= 16 {
+        crate::work::after_pass(size, crate::work::COPY_WORDS, size > scope::WIDE);
     }
     // Reserve the region up front, then hand out slices of it from a bump allocator.
     let base = a.alloc_words(size);

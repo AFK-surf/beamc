@@ -877,6 +877,7 @@ pub unsafe extern "C" fn beamrt_yield(ctx: *mut ProcessCtx) -> u64 {
 extern "C" fn gc_alloc_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let need = need as usize;
+    crate::work::count(need, crate::work::HEAP_WORDS);
     // beamc keeps every live value in StackMap'd frame slots at a heap check; the x registers
     // only hold stale call arguments, which must not be resurrected as roots.
     p.live_x = 0;
@@ -1687,12 +1688,12 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64, by_name
             // ApplyUnwrapRow treats unwrapping as part of the call. A
             // certified dispatch thunk cannot suspend between these layers.
             if !crate::certified::enabled() {
-                if p.ctx.reds_left <= 0 {
+                if p.ctx.reds_left.get() <= 0 {
                     p.apply_resume = Some((m, f, arity));
                     p.yield_reason = Y_YIELD;
                     return BLOCK;
                 }
-                p.ctx.reds_left -= 1;
+                p.ctx.reds_left.set(p.ctx.reds_left.get().saturating_sub(1));
             }
             let (call, args) = if arity == 3 {
                 (CallTarget::Mfa(p.x(0), p.x(1)), p.x(2))
@@ -2037,7 +2038,7 @@ extern "C" fn send_impl(ctx: *mut ProcessCtx, dest: u64, msg: u64, _move_unique:
     if crate::wasm::schedule::preempt(p) {
         return BLOCK;
     }
-    p.ctx.reds_left -= 1;
+    crate::bif::charge(p, 1);
     match scheduler::send(Some(p), Eterm(dest), Eterm(msg), false) {
         Ok(()) => msg,
         Err(_) => fail(p, Exc::badarg()),
@@ -3546,15 +3547,15 @@ mod resolve_call_tests {
         p.set_x(1, f);
         p.set_x(2, args);
         for remaining in (0..4).rev() {
-            p.ctx.reds_left = 1;
+            p.ctx.reds_left.set(1);
             assert_eq!(resolve_call(&mut p, CallTarget::Mfa(m, f), 3, false), BLOCK);
             // The last slice also enters the yield BIF (one more reduction).
-            assert_eq!(p.ctx.reds_left, -i64::from(remaining == 0));
+            assert_eq!(p.ctx.reds_left.get(), -i64::from(remaining == 0));
             assert_eq!(p.yield_reason, Y_YIELD);
             let target = if remaining == 0 { (m, crate::atom!("yield"), 0) } else { (m, f, 3) };
             assert_eq!(p.apply_resume, Some(target));
         }
-        p.ctx.reds_left = 5;
+        p.ctx.reds_left.set(5);
         assert_ne!(resolve_call(&mut p, CallTarget::Mfa(m, f), 3, false), BLOCK);
         assert_eq!(p.x(0), Eterm::TRUE);
         assert_eq!(p.apply_resume, None);

@@ -5,15 +5,27 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check  # noqa: E402
 
-F1 = [  # name, the row's `suspends`, fetches, context switches, red
-    ("quiet", False, 0, 0, False),
-    ("a fetch", False, 1, 0, True),
-    ("a fetch and a switch, the row says no", False, 1, 1, True),
-    ("no yield", True, 0, 0, False),
-    ("a fetch without a yield", True, 1, 0, True),
-    ("a fetch per turn", True, 3, 3, False),
-    ("turns without a fetch", True, 1, 3, False),
-    ("a fetch too many", True, 4, 3, True),
+DEBT = [(7, n, n) for n in range(-39419, 4000, 4000)]
+ZERO = [(8, 0, 0), (8, 4000, 4000)]
+F1 = [  # name, the row's `suspends`, fetches, context switches, scheduler turns, red
+    ("quiet", False, 0, 0, [], False),
+    ("a fetch", False, 1, 0, [], True),
+    ("a fetch and a switch, the row says no", False, 1, 1, [(0, 4000, 4000)], True),
+    ("no yield", True, 0, 0, [], False),
+    ("a fetch without a yield", True, 1, 0, [], True),
+    ("a fetch per turn", True, 3, 3, [(i, 4000, 4000) for i in range(3)], False),
+    ("turns without a fetch", True, 1, 3, [(0, 4000, 4000)], False),
+    ("a fetch too many", True, 4, 3, [(i, 4000, 4000) for i in range(3)], True),
+    ("debt-only turns", True, 11, 1, DEBT, False),
+    ("builtin fetch among debt turns", True, 11, 1, DEBT[:-1], True),
+    ("builtin fetch hidden by a switch", True, 1, 1, [], True),
+    ("prepare_slice without a switch", True, 1, 0, [(0, 4000, 4000)], True),
+    ("extra repayment", True, 12, 1, DEBT + [(7, 4000, 4000)], True),
+    ("extra switch group", True, 2, 1, [(1, 4000, 4000), (2, 4000, 4000)], True),
+    ("missing repayment", True, 10, 1, DEBT[:-1], True),
+    ("exact multiple", True, 2, 1, ZERO, False),
+    ("zero cannot resume", True, 1, 1, ZERO[:1], True),
+    ("new signal cost", True, 2, 1, [(1, 2, -1), (1, 3999, 3999)], False),
 ]
 ROWS = {"m:f/1": True, "m:g/1": True, "m:h/1": False}
 SEEN = [  # name, calls seen, exits meanwhile, how much is missing
@@ -27,8 +39,8 @@ SEEN = [  # name, calls seen, exits meanwhile, how much is missing
 
 def main():
     bad = 0
-    for name, suspends, fetches, switches, red in F1:
-        if (check.f1_check(suspends, fetches, switches) is not None) != red:
+    for name, suspends, fetches, switches, scheduled, red in F1:
+        if (check.f1_check(suspends, fetches, switches, scheduled) is not None) != red:
             print("FAIL F1 %s" % name); bad += 1
     for name, seen, killed, missing in SEEN:
         got = check.yielding_missing(ROWS, seen, killed)

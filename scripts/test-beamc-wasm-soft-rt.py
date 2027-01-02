@@ -58,7 +58,8 @@ def main():
         out = subprocess.run([scratch / "native", "recv_timers_schedulers"], stdout=subprocess.PIPE, check=True,
                              env={**os.environ, "BEAMRT_SCHEDULERS": "8"}, timeout=120).stdout.decode()
         assert "{schedulers_timer_wheel_len,0}" in out, out
-        runs = [("measure",), ("frozen",), ("recv_timers",), ("live_timers",)]
+        runs = [("meter", case) for case in ("shared", "miss", "signals", "gc")]
+        runs += [("measure",), ("frozen",), ("recv_timers",), ("live_timers",)]
         runs += [("bulk", group) for group in groups]
         runs += [("oom", group) for group in oom]
         for mode, *only in runs:

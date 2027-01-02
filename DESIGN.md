@@ -87,6 +87,23 @@ elimination. The [certified build](#certified-build) uses a narrower pipeline.
   and p99 scheduling latency at or below 20 µs. The [soft real-time
   measurements](#soft-real-time-under-load) below cover message delivery
   and timer wakeups, which include more than scheduling alone.
+- Runtime work is charged to the process that performs it. Bulk operations
+  accumulate work locally and charge at batch boundaries using the prices in
+  [work.rs](crates/beamrt/src/work.rs). A reactor step reports actual
+  reductions including any overrun. A single term copy or one collection of
+  a process heap can run past the budget. Both finish before suspension so
+  process inspection, cancellation and exit always see a complete heap.
+  This bounds work in reductions. On a cold heap even a segmented walk
+  can take about 6 ms per quantum. The reactor makes no wall-clock checks.
+- Charge only work that advances the operation. A retry with no progress
+  costs no additional reductions, even when a batch costs more than a
+  refill. Debt can postpone ordinary work. Each exit turn must advance
+  cleanup, including unwinding a Rust body or ending a scope. Once exit
+  is pending, the exit continuation owns the remaining signals.
+- Signal delivery counts every node and every message in a batch. A process
+  in reduction debt still handles its signals, including an exit request.
+  A pending limitation on Wasm is that a single drain still reverses and
+  delivers the entire detached list before the reactor can suspend.
 - The runtime implements EEP-76 priority messages, `recv_marker`, ETS, ports,
   distribution and the External Term Format (ETF).
 - Native targets support OTP 29's `erl_nif` C ABI (NIF 2.18) for dynamic

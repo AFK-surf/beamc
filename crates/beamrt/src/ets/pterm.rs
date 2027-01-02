@@ -170,6 +170,7 @@ impl Snapshot {
     }
 
     fn entries(&self) -> impl Iterator<Item = &SnapshotEntry> {
+        crate::work::count(self.slots.len(), crate::work::ELEMENTS);
         self.slots.iter().flatten()
     }
 }
@@ -533,8 +534,11 @@ pub(crate) fn erase_term(caller: Option<&mut Process>, key: Eterm) -> bool {
 /// `persistent_term:info/0`: live entries and storage, excluding retired slabs.
 pub fn info() -> (usize, usize) {
     read(crate::scope::current(), |s| {
-        crate::scope::pass_wide(s.slots.len());
-        s.entries().fold((0, 0), |(count, bytes), entry| {
+        if !crate::scope::pass_wide(s.slots.len()) {
+            return (0, 0);
+        }
+        crate::work::after_pass(s.slots.len(), crate::work::ELEMENTS, s.slots.len() > crate::scope::WIDE);
+        s.slots.iter().flatten().fold((0, 0), |(count, bytes), entry| {
             (
                 count + 1,
                 bytes + size_of::<PersistentSlab>() + entry.slab.storage.allocated_bytes(),

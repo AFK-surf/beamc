@@ -273,7 +273,11 @@ impl ProcDict {
     fn slots_for_list(&self) -> &[Slot] {
         // Allow for the snapshot and the resulting list of pairs.
         let room = self.len <= crate::scope::WIDE || crate::scope::has_room_for::<[Eterm; 7]>(self.len);
-        if room { &self.slots } else { &[] }
+        if !room {
+            return &[];
+        }
+        crate::work::count(self.slots.len(), crate::work::DICT_SLOTS);
+        &self.slots
     }
 
     pub(crate) fn entries(&self) -> impl DoubleEndedIterator<Item = (Eterm, Eterm)> + '_ {

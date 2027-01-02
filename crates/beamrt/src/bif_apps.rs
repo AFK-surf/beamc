@@ -500,42 +500,45 @@ fn ascii_head(list: Eterm) -> Option<u8> {
         .and_then(|value| u8::try_from(value).ok())
 }
 
-fn take_sign(list: &mut Eterm, out: &mut String) {
+fn take_sign(list: &mut Eterm, out: &mut Vec<u8>) -> Result<(), Exc> {
     if let Some(sign @ (b'+' | b'-')) = ascii_head(*list) {
-        out.push(char::from(sign));
+        crate::scope::push(out, sign)?;
         *list = list.tail();
     }
+    Ok(())
 }
 
 /// Moves past the bytes `list` begins with that `is` holds for, as long as the scope goes on.
-fn skip_bytes(list: &mut Eterm, mut is: impl FnMut(u8) -> bool) {
+fn skip_bytes(list: &mut Eterm, mut is: impl FnMut(u8) -> Result<bool, Exc>) -> Result<(), Exc> {
     loop {
-        for _ in 0..DIGITS_ASKED {
-            if !ascii_head(*list).is_some_and(&mut is) {
-                return;
+        for i in 0..DIGITS_ASKED {
+            if !ascii_head(*list).map(&mut is).transpose()?.unwrap_or(false) {
+                crate::work::count(i, crate::work::ELEMENTS);
+                return Ok(());
             }
             *list = list.tail();
         }
         if !crate::scope::pass(DIGITS_ASKED) {
-            return;
+            return Err(Exc::system_limit());
         }
+        crate::work::after_pass(DIGITS_ASKED, crate::work::ELEMENTS, true);
     }
 }
 
 /// After how many digits the scope is asked whether to go on.
 const DIGITS_ASKED: usize = 1 << 14;
 
-fn take_digits(list: &mut Eterm, radix: u32, out: &mut String) -> bool {
+fn take_digits(list: &mut Eterm, radix: u32, out: &mut Vec<u8>) -> Result<bool, Exc> {
     let start = out.len();
     skip_bytes(list, |byte| {
         let digit = char::from(byte);
         let is = digit.is_digit(radix);
         if is {
-            out.push(digit);
+            crate::scope::push(out, byte)?;
         }
-        is
-    });
-    out.len() != start
+        Ok(is)
+    })?;
+    Ok(out.len() != start)
 }
 
 // OTP's small-integer parsing bound, indexed by radix. The Erlang wrapper
@@ -570,7 +573,11 @@ pub fn binary_to_integer_small(_: &mut Process, args: &[Eterm]) -> BifResult {
         return Ok(Eterm::BADARG);
     }
     let digits = &digits[digits.iter().take_while(|&&byte| byte == b'0').count()..];
-    crate::scope::pass_wide((bytes.len() - digits.len()) / 64);
+    let scanned = bytes.len() - digits.len();
+    if !crate::scope::pass_wide(scanned / 64) {
+        return Err(Exc::system_limit());
+    }
+    crate::work::after_pass(scanned, crate::work::SCAN_BYTES, scanned / 64 > crate::scope::WIDE);
     if digits.len() > max {
         return Ok(a("big"));
     }
@@ -600,7 +607,7 @@ pub fn list_to_integer_prefix(p: &mut Process, args: &[Eterm]) -> BifResult {
         rest = rest.tail();
     }
     let leading_zeroes = ascii_head(rest) == Some(b'0');
-    skip_bytes(&mut rest, |byte| byte == b'0');
+    skip_bytes(&mut rest, |byte| Ok(byte == b'0'))?;
     let mut count = 0;
     let mut value = 0;
     while let Some(digit) = ascii_head(rest).and_then(|b| char::from(b).to_digit(radix)) {
@@ -618,30 +625,29 @@ pub fn list_to_integer_prefix(p: &mut Process, args: &[Eterm]) -> BifResult {
     Ok(heap::make_tuple(p, &[value, rest]))
 }
 
-fn float_prefix(mut list: Eterm) -> Option<(f64, Eterm)> {
-    let mut text = String::new();
-    take_sign(&mut list, &mut text);
-    if !take_digits(&mut list, 10, &mut text) || !matches!(ascii_head(list), Some(b'.' | b',')) {
-        return None;
+fn float_prefix(mut list: Eterm) -> Result<Option<(f64, Eterm)>, Exc> {
+    let mut text = Vec::new();
+    take_sign(&mut list, &mut text)?;
+    if !take_digits(&mut list, 10, &mut text)? || !matches!(ascii_head(list), Some(b'.' | b',')) {
+        return Ok(None);
     }
-    text.push('.');
+    crate::scope::push(&mut text, b'.')?;
     list = list.tail();
-    if !take_digits(&mut list, 10, &mut text) {
-        return None;
+    if !take_digits(&mut list, 10, &mut text)? {
+        return Ok(None);
     }
     if matches!(ascii_head(list), Some(b'e' | b'E')) {
         let mut rest = list.tail();
         let len = text.len();
-        text.push('e');
-        take_sign(&mut rest, &mut text);
-        if take_digits(&mut rest, 10, &mut text) {
+        crate::scope::push(&mut text, b'e')?;
+        take_sign(&mut rest, &mut text)?;
+        if take_digits(&mut rest, 10, &mut text)? {
             list = rest;
         } else {
             text.truncate(len);
         }
     }
-    let value: f64 = text.parse().ok()?;
-    value.is_finite().then_some((value, list))
+    Ok(std::str::from_utf8(&text).ok().and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite()).map(|v| (v, list)))
 }
 
 pub fn list_to_float_prefix(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -649,7 +655,7 @@ pub fn list_to_float_prefix(p: &mut Process, x: &[Eterm]) -> BifResult {
     if !list.is_list() {
         return Ok(heap::make_tuple(p, &[Eterm::ERROR, a("not_a_list")]));
     }
-    Ok(match float_prefix(list) {
+    Ok(match float_prefix(list)? {
         Some((value, rest)) => {
             let value = heap::make_float(p, value);
             heap::make_tuple(p, &[value, rest])
@@ -721,7 +727,7 @@ pub fn is_integer3(_: &mut Process, x: &[Eterm]) -> BifResult {
 /// Whether `x` is an integer from `low` to `high`; `None` if one of those is none.
 pub(crate) fn is_integer_within(x: Eterm, low: Eterm, high: Eterm) -> Option<bool> {
     (low.is_integer() && high.is_integer())
-        .then(|| x.is_integer() && term::cmp(low, x).is_le() && term::cmp(x, high).is_le())
+        .then(|| x.is_integer() && term::work_cmp(low, x, false).is_le() && term::work_cmp(x, high, false).is_le())
 }
 
 /// `erlang:delete_element(Index, Tuple)`.
@@ -952,7 +958,7 @@ impl IodataWalk {
                     self.offset = 0;
                 }
                 charge(p, 1);
-                p.ctx.reds_left <= 0
+                p.ctx.reds_left.get() <= 0
             } else {
                 return Err(Exc::badarg());
             };
@@ -1769,7 +1775,10 @@ pub fn mc_iterator(p: &mut Process, x: &[Eterm]) -> BifResult {
         it = it.tuple_elems()[2];
         links += 1;
     }
-    crate::scope::pass_wide(links);
+    if !crate::scope::pass_wide(links) {
+        return Err(Exc::system_limit());
+    }
+    crate::work::after_pass(links, crate::work::ELEMENTS, links > crate::scope::WIDE);
     let valid = it == a("none")
         || (it.is_cons()
             && crate::bif_ext::erts_internal_map_next(p, &[it.head(), it.tail(), a("iterator")])
@@ -1956,7 +1965,7 @@ mod tests {
             let (mut slices, mut job) = (0, Conversion::new(t, from, to));
             let answer = loop {
                 slices += 1;
-                p.ctx.reds_left = 5;
+                p.ctx.reds_left.set(5);
                 match job.resume(&mut p) {
                     Err(e) => assert!(e.is_trap()),
                     Ok(answer) => break answer,

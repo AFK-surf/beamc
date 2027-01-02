@@ -14,7 +14,7 @@ use crate::process::*;
 use crate::scheduler::{self, current_scheduler, runtime, SpawnOpts};
 use crate::sys::clock::{thread_cpu_ns, Instant};
 use crate::term::Eterm;
-use crate::{account, asm_ctx};
+use crate::asm_ctx;
 use beamc_core::abi;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -208,17 +208,21 @@ impl Runner {
         let _in = enter(scope);
         crate::ets::pterm::reap(scope);
         let worked = thread_cpu_ns();
+        let mut first = true;
         loop {
             if self.ending.is_none() {
                 let outcome = if p.pending_exit.is_some() { Some(Outcome::Stopped) } else { self.outcome() };
                 self.ending = outcome.map(|outcome| Ending { outcome, shard: 0, timers: Default::default() });
             }
-            if p.ctx.reds_left <= 0 {
+            // Debt delays ordinary work. Once ending, advance at least
+            // one shard, child exit or timer on every turn, even in debt.
+            if p.ctx.reds_left.get() <= 0 && !(first && self.ending.is_some()) {
                 return Some(Y_YIELD);
             }
+            first = false;
             if let Some(ending) = &mut self.ending {
                 if ending.shard < REG_SHARDS {
-                    p.ctx.reds_left -= VISIT_REDS * (1 + mark_dead(scope, ending.shard));
+                    crate::bif::charge(p, VISIT_REDS * (1 + mark_dead(scope, ending.shard)));
                     ending.shard += 1;
                     continue;
                 }
@@ -230,7 +234,8 @@ impl Runner {
                 next
             };
             if let Some((_, pr)) = next {
-                p.ctx.reds_left -= self.turn(p, pr, worked);
+                let cost = self.turn(p, pr, worked);
+                crate::bif::charge(p, cost);
             } else if self.ending.is_none() {
                 // What the processes let go of in this turn: nothing brings the scope back for it.
                 crate::ets::pterm::reap(scope);
@@ -238,7 +243,7 @@ impl Runner {
             } else if !self.cancel_timer(p) {
                 self.entry = None;
                 if !scope.close() {
-                    p.ctx.reds_left = 0;
+                    p.ctx.reds_left.set(0);
                     return Some(Y_YIELD);
                 }
                 scope.dissolve();
@@ -317,12 +322,12 @@ impl Runner {
         // sets timed_out, not recv_timer. Only the process consumes it.
         let armed = || unsafe { pr.proc_mut().recv_timer.is_some() };
         let had_timer = armed();
-        let used = account::preempt_at_limit(pr.ctx(), || sched.turn(
+        let used = sched.turn(
             pr.clone(),
             QUANTUM,
             #[cfg(not(target_arch = "wasm32"))]
             &raw mut *self.mfa_cache,
-        ));
+        );
         let has_timer = armed();
         if had_timer != has_timer {
             let bytes = size_of::<scheduler::TimerNode>() as i64;
@@ -338,7 +343,7 @@ impl Runner {
             // earlier turns of `worked` are less than one of the runner's together.
             took = took.min((thread_cpu_ns() - worked) / NS_PER_RED);
         }
-        used.max(took) as i64
+        used.max(took).min(i64::MAX as u64) as i64
     }
 
     /// The outcome of a scope that is ended from outside: by its owner, or for its memory.
@@ -382,7 +387,7 @@ impl Runner {
     /// Cancels one of the scope's timers, if there is one.
     fn cancel_timer(&mut self, p: &mut Process) -> bool {
         let timers = &mut self.ending.as_mut().expect("the scope is ending").timers;
-        p.ctx.reds_left -= VISIT_REDS;
+        crate::bif::charge(p, VISIT_REDS);
         if timers.len() == 0 {
             // All at once: to look for the first one left each time takes longer the more are gone.
             *timers = std::mem::take(&mut *self.scope.timer_refs.lock().unwrap_or_else(|e| e.into_inner())).into_iter();
@@ -563,7 +568,7 @@ pub(crate) mod tests {
                     // (The scope's queue has its first block from the first time on.)
                     let (bytes, blocks) = *before.get_or_insert_with(live);
                     // (This function reads it itself, as one does into which the allocator is inlined.)
-                    let own = account::allocations::with_active(|account| account.is_some_and(|own| std::ptr::eq(own, scope.account())));
+                    let own = crate::account::allocations::with_active(|account| account.is_some_and(|own| std::ptr::eq(own, scope.account())));
                     assert!(own, "another scope's thread");
                     assert_eq!(live(), (bytes, blocks), "with what it held");
                     held.reserve_exact(black_box(2 * SIZE - held.len()));

@@ -1355,7 +1355,7 @@ fn play(h: &mut Proc, calls: &Calls, total: usize) {
         // Calls take turns wherever they can.
         let brief = dice.once(2);
         if brief {
-            h.process().ctx.reds_left = 1 + dice.below(200) as i64;
+            h.process().ctx.reds_left.set(1 + dice.below(200) as i64);
         }
         let tell = |what: String| {
             if !scope.is_ending() {
@@ -1391,7 +1391,7 @@ fn play(h: &mut Proc, calls: &Calls, total: usize) {
                 let given = promise.as_mut().map(|promise| promise.given(&args));
                 let answer = loop {
                     if brief {
-                        h.process().ctx.reds_left = 1 + dice.below(200) as i64;
+                        h.process().ctx.reds_left.set(1 + dice.below(200) as i64);
                     }
                     let begun = std::time::Instant::now();
                     crate::account::unasked::anew();
