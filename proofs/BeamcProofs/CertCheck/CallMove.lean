@@ -1315,6 +1315,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       obtain ⟨-, -, -, ⟨_, hps0⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp0
       rw [show psS0.bars = psET.bars from congrArg (·.1) hlogT]
       exact BeamcProofs.CertCheck.CutWalk.bars_pairwise_lt (S.fwd _ hsg) wET rfl cr0 (by simp [CutWalk.startP, hps0])
+    have h5_keep := h5
     rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, ar', ps1, w', hterm, hst, hnp1⟩ | hrais
     · obtain ⟨arz, ps, w, k', left⟩ := z
       have hleft0 := h2.left; simp only at hleft0; subst hleft0
@@ -1410,7 +1411,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               obtain ⟨σ1', tr1', st1', er1', at1', pk1'⟩ :=
                 BeamcProofs.RouteB.Cut.Word.sil_quiet (S.stat Es envT hlit hnames) h3 σp ⟨hmod, hpcσ, env, reach, ok0, safe⟩
               obtain ⟨tr1', st1', -, -⟩ := sil.1.andThen st1' er1' pk1'
-              have hat1' := atBarrier_of_pairsAt hA hpc hpx hs0 h1 h2 (Or.inl ⟨z', hstep, hl, hq⟩) at1'
+              have hat1' := atBarrier_of_pairsAt hA hpc hpx hs0 h1 h2 h5_keep at1'
                 (by
                   have hbq := congrArg (·.1) logZ
                   dsimp only at hbq
