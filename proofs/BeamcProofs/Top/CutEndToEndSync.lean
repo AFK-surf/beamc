@@ -13793,9 +13793,10 @@ theorem callFun_done_drain_of_bif
     refine prepend_done_drain (fun ht => ?_) h
     cases target with
     | «local» modAtom index arity =>
+      dsimp only at ht ⊢
       by_cases har : args.length ≠ arity
-      · rw [if_pos har] at ht ⊢; exact raise_done_drain ht
-      · rw [if_neg har] at ht ⊢
+      · rw [ite_eq_left har] at ht ⊢; exact raise_done_drain ht
+      · rw [ite_eq_right har] at ht ⊢
         cases hfe : funs modAtom index with
         | none => simp only [hfe] at ht ⊢; exact raise_done_drain ht
         | some entry =>
@@ -13803,6 +13804,7 @@ theorem callFun_done_drain_of_bif
           · simp only [hfe, hsig, ↓reduceIte, FullMachine.enterCall] at ht; cases ht
           · simp only [hfe, hsig, ↓reduceIte] at ht ⊢; exact raise_done_drain ht
     | exported modAtom funAtom arity =>
+      dsimp only at ht ⊢
       by_cases har : args.length = arity
       · simp only [har, ↓reduceIte] at ht ⊢
         exact invokeExport_done_drain_of_bif
@@ -13814,7 +13816,7 @@ theorem callFun_done_drain_of_bif
               (hmb.trans (by simp [FullMachine.State.charge]))
               hexp hc) ht
       · simp only [har, ↓reduceIte] at ht ⊢; exact raise_done_drain ht
-    | legacy _ => exact raise_done_drain ht
+    | legacy _ => dsimp only at ht ⊢; exact raise_done_drain ht
   | _ => exact raise_done_drain h
 
 /-- `FullMachine.callFun` returning `.stuck` is preserved identically under `drainState`
@@ -13851,9 +13853,10 @@ theorem callFun_stuck_drain_of_bif
     refine prepend_stuck_drain (fun ht => ?_) h
     cases target with
     | «local» modAtom index arity =>
+      dsimp only at ht ⊢
       by_cases har : args.length ≠ arity
-      · rw [if_pos har] at ht ⊢; exact raise_stuck_drain ht
-      · rw [if_neg har] at ht ⊢
+      · rw [ite_eq_left har] at ht ⊢; exact raise_stuck_drain ht
+      · rw [ite_eq_right har] at ht ⊢
         cases hfe : funs modAtom index with
         | none => simp only [hfe] at ht ⊢; exact raise_stuck_drain ht
         | some entry =>
@@ -13861,6 +13864,7 @@ theorem callFun_stuck_drain_of_bif
           · simp only [hfe, hsig, ↓reduceIte, FullMachine.enterCall] at ht; cases ht
           · simp only [hfe, hsig, ↓reduceIte] at ht ⊢; exact raise_stuck_drain ht
     | exported modAtom funAtom arity =>
+      dsimp only at ht ⊢
       by_cases har : args.length = arity
       · simp only [har, ↓reduceIte] at ht ⊢
         exact invokeExport_stuck_drain_of_bif
@@ -13872,7 +13876,7 @@ theorem callFun_stuck_drain_of_bif
               (hmb.trans (by simp [FullMachine.State.charge]))
               hexp hc) ht
       · simp only [har, ↓reduceIte] at ht ⊢; exact raise_stuck_drain ht
-    | legacy _ => exact raise_stuck_drain ht
+    | legacy _ => dsimp only at ht ⊢; exact raise_stuck_drain ht
   | _ => exact raise_stuck_drain h
 
 /-- **`LiftGuard.sourceStep` returning `.done` is preserved identically under `drainState`**
@@ -13978,14 +13982,16 @@ theorem liftGuard_sourceStep_done_drain
       split at hdone <;> cases hdone
     | select sel =>
       dsimp only [LiftGuard.SourceSelect.step] at hdone
-      cases sel.operand.read s.frame.regs with
-      | none => cases hdone
+      cases h1 : sel.operand.read s.frame.regs with
+      | none => rw [h1] at hdone; cases hdone
       | some val =>
-        cases sel.readCases s.frame.regs with
-        | none => cases hdone
+        cases h2 : sel.readCases s.frame.regs with
+        | none => rw [h1, h2] at hdone; cases hdone
         | some cs =>
-          simp only [FullMachine.jump] at hdone
-          split at hdone <;> cases hdone
+          rw [h1, h2] at hdone; dsimp only at hdone
+          unfold FullMachine.jump at hdone
+          by_cases hle : LiftSsaExt.selectDestination sel.kind val cs sel.fallback ≤ s.frame.point.pc <;>
+            simp [hle] at hdone
     | raise r =>
       dsimp only [LiftGuard.SourceRaise.step] at hdone ⊢
       cases hr : r.reason s.frame.regs with
@@ -14109,14 +14115,16 @@ theorem liftGuard_sourceStep_stuck_drain
     | select sel =>
       dsimp only [LiftGuard.SourceSelect.step] at hstuck ⊢
       rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl]
-      cases sel.operand.read s.frame.regs with
+      cases h1 : sel.operand.read s.frame.regs with
       | none => rfl
       | some val =>
-        cases sel.readCases s.frame.regs with
+        cases h2 : sel.readCases s.frame.regs with
         | none => rfl
         | some cs =>
-          simp only [FullMachine.jump] at hstuck ⊢
-          split at hstuck <;> cases hstuck
+          rw [h1, h2] at hstuck; dsimp only at hstuck ⊢
+          unfold FullMachine.jump at hstuck
+          by_cases hle : LiftSsaExt.selectDestination sel.kind val cs sel.fallback ≤ s.frame.point.pc <;>
+            simp [hle] at hstuck
     | raise r =>
       dsimp only [LiftGuard.SourceRaise.step] at hstuck ⊢
       rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl]
