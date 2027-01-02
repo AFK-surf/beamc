@@ -1444,4 +1444,49 @@ theorem src_row_next_env_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         · exact callBifApply_env_frame hcb hne_res
             (hnd dst (by simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations]))
 
+/-- Along a `blkBody` run that stays in the block (`left = none`), `ps.readable` is unchanged. -/
+theorem blkRun_readable_eq {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize} {fr : Std.U32} {n : Std.Usize}
+    {s0 s1 : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × Std.U64 ×
+      Std.Usize × Option certcheck_mach.path_check.SrcOut}
+    (h : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) s0 s1)
+    (hl0 : s0.2.2.2.2 = none) (hl1 : s1.2.2.2.2 = none)
+    (hfr : ∀ k, s0.2.2.2.1.val ≤ k → k < s1.2.2.2.1.val → ¬ (fr ≠ ssa_sym.sym.NONE ∧ fr.val = k)) :
+    s1.2.1.readable = s0.2.1.readable := by
+  induction h with
+  | refl => rfl
+  | @tail mid fin hpre hstep ih =>
+    rcases mid with ⟨arM, psM, wM, kM, lM⟩
+    rcases fin with ⟨arF, psF, wF, kF, lF⟩
+    dsimp only at hl1 hfr ⊢
+    obtain ⟨_, hlm, takes, r, ar1, ps1, w1, left1, st1, k1, htakes, hrow, hleft, -, hk1, heq⟩ :=
+      blk_cont hstep
+    simp only [Prod.mk.injEq] at heq
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := heq
+    have hr := row_left_none (by rwa [hl1] at hleft)
+    have hlt_k : kM.val < k1.val := by
+      have := UScalar.add_equiv kM 1#usize
+      rw [hk1] at this; simp at this; omega
+    have hmono : ∀ a b, Relation.ReflTransGen (ContStep (blkBody f px b fr n)) a b →
+        a.2.2.2.1.val ≤ b.2.2.2.1.val := by
+      intro a b hab
+      induction hab with
+      | refl => exact Nat.le_refl _
+      | @tail x y _ hxy ihy =>
+        rcases x with ⟨ax, px', wx, kx, lx⟩
+        rcases y with ⟨ay, py', wy, ky, ly⟩
+        obtain ⟨_, -, _, _, _, _, _, _, _, ky1, -, -, -, -, hky, hye⟩ := blk_cont hxy
+        simp only [Prod.mk.injEq] at hye
+        have : ky = ky1 := hye.2.2.2.1
+        have hadd := UScalar.add_equiv kx 1#usize
+        rw [hky] at hadd; simp at hadd; omega
+    have hle0 := hmono _ _ hpre
+    have hnt : takes = false := by
+      cases takes
+      · rfl
+      · exact (hfr kM.val hle0 hlt_k (htakes.mp rfl)).elim
+    subst hnt; subst hr
+    have hr1 := src_row_next_readable_eq hrow
+    exact hr1.trans (ih hlm (fun k hk1' hk2' => hfr k hk1' (Nat.lt_trans hk2' hlt_k)))
+
 end BeamcProofs.CertCheck.CutWalk
