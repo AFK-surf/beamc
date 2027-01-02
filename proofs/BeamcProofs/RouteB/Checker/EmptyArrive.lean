@@ -529,8 +529,9 @@ theorem notCut_macro
       have hex : k' = i0 + 4 ∨ k' = i0 + 3 ∧ AtTailResolver P (τ.st i0) := by
         by_contra hx
         refine win (.inl ⟨i0, by omega, ?_, rs, fun ht => ?_⟩)
-        · omega
-        · have := hlt3 ht; omega
+        · by_contra h; exact hx (.inl (by omega))
+        · have hle := hlt3 ht
+          by_contra h; exact hx (.inr ⟨by omega, ht⟩)
       exact na (.inr (.inl ⟨.inl ⟨i0, rs, hex⟩, .inl ⟨i0, rs, hex, j, by omega, hjk, by rw [hsj]; exact fr⟩⟩))
     · have hlt6 : k' ≤ i0 + 6 := by
         by_contra h
