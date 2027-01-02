@@ -1464,7 +1464,7 @@ theorem blkRun_readable_eq {f : BeamcCore.Opt.ssa.SsaFunction}
     simp only [Prod.mk.injEq] at heq
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := heq
     have hr := row_left_none (by rwa [hl1] at hleft)
-    have hlt_k : kM.val < k1.val := by
+    have hlt_k : kM.val < kF.val := by
       have := UScalar.add_equiv kM 1#usize
       rw [hk1] at this; simp at this; omega
     have hmono : ∀ a b, Relation.ReflTransGen (ContStep (blkBody f px b fr n)) a b →
@@ -1477,7 +1477,7 @@ theorem blkRun_readable_eq {f : BeamcCore.Opt.ssa.SsaFunction}
         rcases y with ⟨ay, py', wy, ky, ly⟩
         obtain ⟨_, -, _, _, _, _, _, _, _, ky1, -, -, -, -, hky, hye⟩ := blk_cont hxy
         simp only [Prod.mk.injEq] at hye
-        have : ky = ky1 := hye.2.2.2.1
+        obtain ⟨-, -, -, rfl, -⟩ := hye
         have hadd := UScalar.add_equiv kx 1#usize
         rw [hky] at hadd; simp at hadd; omega
     have hle0 := hmono _ _ hpre
