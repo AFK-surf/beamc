@@ -176,8 +176,10 @@ theorem bs_call_nc_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
     rw [alloc.vec.Vec.index_slice_index] at hi
     unfold alloc.vec.Vec.index_usize at hi
     split at hi
-    · rw [List.getElem?_eq_getElem ‹_›, Result.ok_injective hi]
-    · simp at hi
+    · cases hi
+    · rename_i y hy
+      cases Result.ok_injective hi
+      simpa using hy
   exact ⟨rfl, rfl, rfl, r1, r2, nMs, nBin, ar1, ar2, hv_idx hr1, hv_idx hr2, hreg1, hreg2, hval2, hcc⟩
 
 /-! ## `atomTrue` / `atomFalse` facts -/
