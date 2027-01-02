@@ -7607,6 +7607,18 @@ mod path_check {
 
     /// Find the term node in `st.terms` for entry `Node::Val(orig_v)` and record a primary tag
     /// (and optional minimum boxed tuple word size `min_sz`) proved by `SafeFrom`.
+    fn record_must_tag_node(ar: &Arena, st: &mut MState, found: u32, tag: u64, min_sz: i64) {
+        if found == NONE || !contains(&st.terms, found) || raw_word(ar, st, found) {
+            return;
+        }
+        if !has_tag_fact(&st.tags, found, tag) {
+            st.tags.push((found, tag));
+        }
+        if min_sz > 0 && size_of_obj(&st.sizes, found) < min_sz {
+            st.sizes.push((found, min_sz));
+        }
+    }
+
     fn record_must_tag(ar: &Arena, st: &mut MState, orig_v: u32, tag: u64, min_sz: i64) {
         if orig_v == NONE {
             return;
@@ -7724,6 +7736,7 @@ mod path_check {
         bi: usize,
         idx: usize,
         dec: usize,
+        bar: usize,
         done: bool,
         env: Vec<u32>,
     }
@@ -7742,14 +7755,58 @@ mod path_check {
             i += 1;
         }
         let done = pc.f_blocks.is_empty() || pc.f_blocks[0] as usize != start_blk || start_blk >= f.blocks.len() || f.val_types.len() >= NONE as usize;
-        SmfCur { bi: 0, idx: 0, dec: 0, done, env }
+        SmfCur { bi: 0, idx: 0, dec: 0, bar: 0, done, env }
     }
 
     fn is_branch_event(ev: &Ev) -> bool {
         match ev {
-            Ev::Branch { .. } => true,
+            Ev::Branch { .. } | Ev::Barrier { .. } => true,
             _ => false,
         }
+    }
+
+    /// Skip target-only boundary barriers and bind the next paired barrier's results into `smf.env`
+    /// when its barrier opcode matches `want_op`.
+    /// Returns `0` = bound and advance, `1` = pause (waiting for barrier event), `2` = mismatch/done.
+    fn smf_bind_barrier_one(ps: &P, smf: &mut SmfCur, want_op: u32, dst: crate::ssa::ValId) -> u8 {
+        while smf.bar < ps.bars.len() && barrier_is_boundary(ps.bars[smf.bar].op) {
+            smf.bar += 1;
+        }
+        if smf.bar >= ps.bars.len() {
+            return 1;
+        }
+        if ps.bars[smf.bar].op != want_op || ps.bars[smf.bar].results.len() != 1 {
+            return 2;
+        }
+        let res = ps.bars[smf.bar].results[0];
+        if (dst.0 as usize) < smf.env.len() {
+            smf.env[dst.0 as usize] = res;
+        }
+        smf.bar += 1;
+        0
+    }
+
+    fn smf_bind_barrier_many(ps: &P, smf: &mut SmfCur, want_op: u32, dsts: &[crate::ssa::ValId]) -> u8 {
+        while smf.bar < ps.bars.len() && barrier_is_boundary(ps.bars[smf.bar].op) {
+            smf.bar += 1;
+        }
+        if smf.bar >= ps.bars.len() {
+            return 1;
+        }
+        if ps.bars[smf.bar].op != want_op || ps.bars[smf.bar].results.len() != dsts.len() {
+            return 2;
+        }
+        let mut i = 0;
+        while i < dsts.len() {
+            let u = dsts[i].0 as usize;
+            let res = ps.bars[smf.bar].results[i];
+            if u < smf.env.len() {
+                smf.env[u] = res;
+            }
+            i += 1;
+        }
+        smf.bar += 1;
+        0
     }
 
     fn env_get(env: &[u32], u: usize) -> u32 {
@@ -7855,6 +7912,128 @@ mod path_check {
         }
     }
 
+    fn record_smf_must_tag(ar: &Arena, st: &mut MState, env: &[u32], ins: &SsaInstr) {
+        match ins {
+            SsaInstr::TupleGet { tuple, idx: tidx, .. } => {
+                let w = env_get(env, tuple.0 as usize);
+                record_must_tag_node(ar, st, w, crate::abi::TAG_PRIMARY_BOXED, (*tidx as i64) + 2);
+            }
+            SsaInstr::ConsHead { list, .. } | SsaInstr::ConsTail { list, .. } => {
+                let w = env_get(env, list.0 as usize);
+                record_must_tag_node(ar, st, w, crate::abi::TAG_PRIMARY_LIST, 0);
+            }
+            _ => {}
+        }
+    }
+
+    /// Handle no-op checks and paired call barriers (`exc.is_none()`).
+    /// Returns `0` = continue, `1` = pause (waiting for barrier event), `2` = done, `3` = fallback to `smf_step_pure`.
+    fn smf_try_call(ps: &P, smf: &mut SmfCur, ins: &SsaInstr) -> u8 {
+        match ins {
+            SsaInstr::RedsCheck { .. } | SsaInstr::HeapCheck { .. } | SsaInstr::Line { .. } => {
+                smf.idx += 1;
+                0
+            }
+            SsaInstr::CallDirect { dsts, exc, .. } => {
+                if exc.is_some() {
+                    3
+                } else {
+                    let r = smf_bind_barrier_many(ps, smf, B_CALL_DIRECT, dsts);
+                    if r == 0 {
+                        smf.idx += 1;
+                    }
+                    r
+                }
+            }
+            SsaInstr::CallBif { dst, exc, .. } => {
+                if exc.is_some() {
+                    3
+                } else {
+                    let r = smf_bind_barrier_one(ps, smf, B_CALL_BIF, *dst);
+                    if r == 0 {
+                        smf.idx += 1;
+                    }
+                    r
+                }
+            }
+            SsaInstr::CallApply { dst, exc, .. } => {
+                if exc.is_some() {
+                    3
+                } else {
+                    let r = smf_bind_barrier_one(ps, smf, B_CALL_APPLY, *dst);
+                    if r == 0 {
+                        smf.idx += 1;
+                    }
+                    r
+                }
+            }
+            SsaInstr::CallFun { dst, exc, .. } => {
+                if exc.is_some() {
+                    3
+                } else {
+                    let r = smf_bind_barrier_one(ps, smf, B_CALL_FUN, *dst);
+                    if r == 0 {
+                        smf.idx += 1;
+                    }
+                    r
+                }
+            }
+            _ => 3,
+        }
+    }
+
+    fn smf_step_pure(ar: &mut Arena, f: &SsaFunction, smf: &mut SmfCur, ins: &SsaInstr) -> u8 {
+        let mut uses: Vec<crate::ssa::ValId> = Vec::new();
+        crate::ssa::verify::instr_uses(ins, &mut uses);
+        let mut args: Vec<u32> = Vec::new();
+        let mut missing = false;
+        let mut ui = 0;
+        while ui < uses.len() && !missing {
+            let u = uses[ui].0 as usize;
+            let v = env_get(&smf.env, u);
+            if v == NONE {
+                missing = true;
+            } else {
+                args.push(v);
+                ui += 1;
+            }
+        }
+        if missing {
+            2
+        } else {
+            let isym = instr_sym(ar, f, ins, &args);
+            if ar.overflow {
+                2
+            } else if isym.kind == Kind::Pure && isym.fails == NONE && isym.exit.is_none() {
+                let mut di = 0;
+                while di < isym.defs.len() {
+                    let (d, node) = isym.defs[di];
+                    if (d.0 as usize) < smf.env.len() {
+                        smf.env[d.0 as usize] = node;
+                    }
+                    di += 1;
+                }
+                smf.idx += 1;
+                0
+            } else {
+                2
+            }
+        }
+    }
+
+    /// Advance `smf` over one instruction `ins`, recording any must-tag fact proved by
+    /// `TupleGet`/`ConsHead`/`ConsTail` and binding paired barrier results on calls.
+    /// Returns `0` = continue, `1` = pause (waiting for barrier event), `2` = done.
+    fn smf_step_instr(ar: &mut Arena, f: &SsaFunction, ps: &P, st: &mut MState, smf: &mut SmfCur, ins: &SsaInstr) -> u8 {
+        record_smf_must_tag(ar, st, &smf.env, ins);
+        let r = smf_try_call(ps, smf, ins);
+        if r != 3 {
+            r
+        } else {
+            smf_step_pure(ar, f, smf, ins)
+        }
+    }
+
     #[allow(clippy::too_many_arguments, clippy::if_same_then_else)]
     fn advance_smf_after_branch(
         ar: &mut Arena,
@@ -7882,47 +8061,11 @@ mod path_check {
                     if smf.idx < b.instrs.len() {
                         steps += 1;
                         let ins = &b.instrs[smf.idx];
-                        match ins {
-                            SsaInstr::RedsCheck { .. } | SsaInstr::HeapCheck { .. } | SsaInstr::Line { .. } => {
-                                smf.idx += 1;
-                            }
-                            _ => {
-                                let mut uses: Vec<crate::ssa::ValId> = Vec::new();
-                                crate::ssa::verify::instr_uses(ins, &mut uses);
-                                let mut args: Vec<u32> = Vec::new();
-                                let mut missing = false;
-                                let mut ui = 0;
-                                while ui < uses.len() && !missing {
-                                    let u = uses[ui].0 as usize;
-                                    let v = env_get(&smf.env, u);
-                                    if v == NONE {
-                                        missing = true;
-                                    } else {
-                                        args.push(v);
-                                        ui += 1;
-                                    }
-                                }
-                                if missing {
-                                    smf.done = true;
-                                } else {
-                                    let isym = instr_sym(ar, f, ins, &args);
-                                    if ar.overflow {
-                                        smf.done = true;
-                                    } else if isym.kind == Kind::Pure && isym.fails == NONE && isym.exit.is_none() {
-                                        let mut di = 0;
-                                        while di < isym.defs.len() {
-                                            let (d, node) = isym.defs[di];
-                                            if (d.0 as usize) < smf.env.len() {
-                                                smf.env[d.0 as usize] = node;
-                                            }
-                                            di += 1;
-                                        }
-                                        smf.idx += 1;
-                                    } else {
-                                        smf.done = true;
-                                    }
-                                }
-                            }
+                        let r = smf_step_instr(ar, f, ps, st, smf, ins);
+                        if r == 1 {
+                            pause = true;
+                        } else if r != 0 {
+                            smf.done = true;
                         }
                     } else {
                         match &b.term {
@@ -8041,6 +8184,71 @@ mod path_check {
         let mut work = 0u64;
         advance_smf_after_branch(ar, f, pc, px, &ps, st, &mut smf, &mut work);
         smf.bi
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_record_must_tag_node(ar: &Arena, st: &mut MState, found: u32, tag: u64, min_sz: i64) {
+        record_must_tag_node(ar, st, found, tag, min_sz);
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_advance_smf_with_bars(
+        ar: &mut Arena,
+        f: &SsaFunction,
+        pc: &crate::certfmt::PathCert,
+        px: &crate::certfmt::PathExt,
+        st: &mut MState,
+        bars_in: Vec<(u32, Vec<u32>)>,
+        check_val: usize,
+    ) -> (u32, bool) {
+        let mut bars = Vec::new();
+        let mut i = 0;
+        while i < bars_in.len() {
+            bars.push(Bar {
+                op: bars_in[i].0,
+                imm: Vec::new(),
+                args: Vec::new(),
+                results: bars_in[i].1.clone(),
+                epoch: 0,
+                step: 0,
+            });
+            i += 1;
+        }
+        let ps = P {
+            env: Vec::new(),
+            readable: Vec::new(),
+            lits: Lits::new(),
+            lit_at: Vec::new(),
+            lits_ep: Vec::new(),
+            bars,
+            next_bar: 0,
+            next_pair: 0,
+            next_dec: 0,
+            step: 0,
+            epoch: 0,
+            bifs: Vec::new(),
+            mem: Vec::new(),
+            heap: NONE,
+            heap0: NONE,
+            room: 0,
+            bar_res: Vec::new(),
+            decided: Vec::new(),
+            term_res: Vec::new(),
+            gc_epochs: Vec::new(),
+            stack_lo: 0,
+            stack_hi: 0,
+            alive: Vec::new(),
+            moved: Vec::new(),
+            past: Vec::new(),
+            seed: Vec::new(),
+            lit_tuples: Vec::new(),
+            src_proj_words: Vec::new(),
+            src_projs: Vec::new(),
+        };
+        let mut smf = smf_cur_init(ar, f, st, 0, pc);
+        let mut work = 0u64;
+        advance_smf_after_branch(ar, f, pc, px, &ps, st, &mut smf, &mut work);
+        (env_get(&smf.env, check_val), smf.done)
     }
 
     fn path(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, pi: usize, ci: usize, bifs: &[(u32, u32, usize)], abi: &Abi, work: &mut u64) -> u8 {
@@ -16490,6 +16698,98 @@ mod cut_tests {
         assert_eq!(fact_of(&st_rm.tags, v1), crate::abi::TAG_PRIMARY_LIST);
         assert_eq!(fact_of(&st_rm.tags, v0), u64::MAX);
         assert_eq!(fact_of(&st_rm.tags, v2), u64::MAX);
+    }
+
+    #[test]
+    fn smf_barrier_fresh_binds_call_result_and_tags_tuple_get() {
+        use alloc::vec;
+        use crate::certfmt::{PathCert, PathEnd, PathExt};
+        use crate::ssa::{BlockId, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+        let mut ar = Arena::new();
+        let fr_term = ar.intern(Node::Fresh(42));
+        let fr_unlisted = ar.intern(Node::Fresh(99));
+        let raw_v = ar.intern(Node::Val(1));
+
+        let f = SsaFunction {
+            id: crate::ssa::FuncId(2),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 2,
+            conv: crate::ssa::CallConv::Boxed,
+            param_types: vec![ValType::Term; 2],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term; 6],
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0), ValId(1)],
+                instrs: vec![
+                    SsaInstr::CallBif {
+                        dst: ValId(2),
+                        mod_atom: 0,
+                        fun_atom: 0,
+                        args: vec![ValId(0)],
+                        exc: None,
+                    },
+                    SsaInstr::TupleGet {
+                        dst: ValId(3),
+                        tuple: ValId(2),
+                        idx: 0,
+                    },
+                ],
+                term: SsaTerm::Unreachable,
+            }],
+        };
+
+        let mut st = MState::new();
+        st.terms.push(fr_term);
+        st.terms.push(raw_v);
+        st.raw = vec![false, true];
+        let pc = PathCert { g_blocks: vec![], g_arms: vec![], f_blocks: vec![0], f_arms: vec![], end: PathEnd::Exit };
+        let px = PathExt {
+            pairs: vec![],
+            decisions: vec![],
+            tgt_decisions: vec![],
+            infeasible_fact: 0,
+            word_premises: vec![],
+            derive_steps: vec![],
+        };
+
+        // Direct guard checks: non-st.terms and raw_word nodes must NOT be tagged.
+        path_check::test_record_must_tag_node(&ar, &mut st, fr_unlisted, crate::abi::TAG_PRIMARY_BOXED, 2);
+        path_check::test_record_must_tag_node(&ar, &mut st, raw_v, crate::abi::TAG_PRIMARY_BOXED, 2);
+        assert_eq!(fact_of(&st.tags, fr_unlisted), u64::MAX);
+        assert_eq!(fact_of(&st.tags, raw_v), u64::MAX);
+
+        // End-to-end smf advance over boundary barrier (B_BIFCMP) + matching B_CALL_BIF -> TupleGet.
+        let (env_dst, done) = path_check::test_advance_smf_with_bars(
+            &mut ar,
+            &f,
+            &pc,
+            &px,
+            &mut st,
+            vec![(crate::mach_verify::segprod::B_BIFCMP, vec![]), (crate::certcheck_mach::path_check::B_CALL_BIF, vec![fr_term])],
+            2,
+        );
+        assert_eq!(env_dst, fr_term);
+        assert!(done); // stops at SsaTerm::Unreachable after TupleGet
+        assert_eq!(fact_of(&st.tags, fr_term), crate::abi::TAG_PRIMARY_BOXED);
+        assert_eq!(size_of_obj(&st.sizes, fr_term), 2);
+
+        // Mismatched barrier op must stop cleanly without tagging.
+        let mut st_bad = MState::new();
+        st_bad.terms.push(fr_term);
+        let (env_bad, done_bad) = path_check::test_advance_smf_with_bars(
+            &mut ar,
+            &f,
+            &pc,
+            &px,
+            &mut st_bad,
+            vec![(crate::certcheck_mach::path_check::B_CALL_DIRECT, vec![fr_term])],
+            2,
+        );
+        assert_eq!(env_bad, NONE);
+        assert!(done_bad);
+        assert_eq!(fact_of(&st_bad.tags, fr_term), u64::MAX);
     }
 
     #[test]
