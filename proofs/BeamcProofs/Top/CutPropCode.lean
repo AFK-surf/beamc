@@ -250,11 +250,12 @@ private theorem past_labels_to_mov {p : mach_verify.segprod.Prod}
       rw [loop.eq_1] at hl
       unfold mach_verify.segprod.past_labels_loop.body at hl
       have hlt : k < Slice.len (alloc.vec.Vec.deref mf.ops) := by
-        have := (List.getElem?_eq_some_iff.mp hi0).1
-        rw [hkeq] at *
+        have hlen := (List.getElem?_eq_some_iff.mp hi0).1
+        rw [← deref_val] at hlen
+        rw [← hkeq] at hlen
         scalar_tac
       obtain ⟨cf, hcf, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
-      unfold mach_verify.segprod.past_labels_loop.body at hcf
+      dsimp only at hcf
       rw [if_pos hlt] at hcf
       obtain ⟨mo, hmo, hcf⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcf
       have hmo' := BeamcProofs.CertCheck.RegRoles.sget hmo
@@ -276,10 +277,11 @@ private theorem past_labels_to_mov {p : mach_verify.segprod.Prod}
       rw [loop.eq_1] at hl
       unfold mach_verify.segprod.past_labels_loop.body at hl
       have hlt : k < Slice.len (alloc.vec.Vec.deref mf.ops) := by
-        have := (List.getElem?_eq_some_iff.mp hlbl).1
+        have hlen := (List.getElem?_eq_some_iff.mp hlbl).1
+        rw [← deref_val] at hlen
         scalar_tac
       obtain ⟨cf, hcf, hl⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
-      unfold mach_verify.segprod.past_labels_loop.body at hcf
+      dsimp only at hcf
       rw [if_pos hlt] at hcf
       obtain ⟨mo, hmo, hcf⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcf
       have hmo' := BeamcProofs.CertCheck.RegRoles.sget hmo
