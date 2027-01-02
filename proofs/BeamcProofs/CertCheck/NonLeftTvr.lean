@@ -1710,4 +1710,226 @@ theorem join_cond_env_readable_frame {ar arJ : BeamcCore.Opt.ssa_sym.sym.Arena}
   · exact e.trans he0
   · exact (hsv x hx he).elim
 
+private theorem switch_is_tuple_env_readable {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : certcheck_mach.path_check.P} {v : Std.U32} {kind : BeamcCore.Opt.ssa.SwitchKind}
+    {cs : Aeneas.Std.Slice BeamcCore.Opt.ssa.SwitchCase} {w w' : Std.U64} {t0 : Std.U8}
+    (h : certcheck_mach.path_check.switch_is_tuple ar f px ps v kind cs w =
+      ok (t0, ar', ps', w')) :
+    ps'.env = ps.env ∧ ps'.readable = ps.readable := by
+  unfold certcheck_mach.path_check.switch_is_tuple at h
+  cases kind <;> simp only at h
+  · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+  · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+  · split at h
+    · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+    split at h
+    · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨o, ps1⟩, hnd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
+    cases o with
+    | none =>
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+    | some d =>
+      obtain ⟨⟨jj, ar2, w1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases jj
+      · obtain ⟨⟨jj1, ar3, w2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        cases jj1
+        · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+        · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+      · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+
+/-- `src_switch` returning `Edge` preserves both `ps.env` and `ps.readable`. -/
+theorem src_switch_env_readable_eq {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : certcheck_mach.path_check.P} {val : BeamcCore.Opt.ssa.ValId}
+    {kind : BeamcCore.Opt.ssa.SwitchKind} {cs : Aeneas.Std.Slice BeamcCore.Opt.ssa.SwitchCase}
+    {dflt : BeamcCore.Opt.ssa.BlockId} {dargs : Aeneas.Std.Slice BeamcCore.Opt.ssa.ValId}
+    {arm : Std.U32} {w w' : Std.U64} {t : Std.U32} {a : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.src_switch ar f px ps val kind cs dflt dargs arm w =
+      ok (.Edge t a, ar', ps', w')) :
+    ps'.env = ps.env ∧ ps'.readable = ps.readable := by
+  have bad : ∀ {c : Std.U8} {a1 : BeamcCore.Opt.ssa_sym.sym.Arena} {p1 : certcheck_mach.path_check.P}
+      {d1 : Std.U64}, ok (certcheck_mach.path_check.SrcOut.Bad c, a1, p1, d1) ≠
+      ok (certcheck_mach.path_check.SrcOut.Edge t a, ar', ps', w') := fun e => by
+    have e' := Result.ok_injective e; simp at e'
+  unfold certcheck_mach.path_check.src_switch at h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨vi0, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  by_cases cv : vi0 >= alloc.vec.Vec.len f.val_types
+  · exact absurd (BeamcProofs.SsaSym.Ext.iteP_t cv h) bad
+  replace h := BeamcProofs.SsaSym.Ext.iteP_f cv h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨b10, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases hb10 : b10
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hb10 h) bad
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f hb10 h
+  obtain ⟨i, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  by_cases c2 : i > Aeneas.Std.Slice.len cs
+  · exact absurd (BeamcProofs.SsaSym.Ext.iteP_t c2 h) bad
+  replace h := BeamcProofs.SsaSym.Ext.iteP_f c2 h
+  obtain ⟨⟨v, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases c3 : ar1.overflow
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t c3 h) bad
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f c3 h
+  by_cases c4 : v = BeamcCore.CertCheck.ssa_sym.sym.NONE
+  · exact absurd (BeamcProofs.SsaSym.Ext.iteP_t c4 h) bad
+  replace h := BeamcProofs.SsaSym.Ext.iteP_f c4 h
+  obtain ⟨⟨t0, art, pst, wt⟩, ht, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases c4b : art.overflow
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t c4b h) bad
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f c4b h
+  by_cases ct2 : t0 = 2#u8
+  · replace h := BeamcProofs.SsaSym.Ext.iteP_t ct2 h
+    by_cases cne : (i != cs.len) = true
+    · exact absurd (BeamcProofs.SsaSym.Ext.iteP_t cne h) bad
+    replace h := BeamcProofs.SsaSym.Ext.iteP_f cne h
+    obtain ⟨⟨_, ar3⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases c7 : ar3.overflow
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t c7 h) bad
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f c7 h
+    obtain ⟨b3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases c8 : b3
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t c8 h) bad
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f c8 h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    rw [← e.2.2.1]
+    exact switch_is_tuple_env_readable ht
+  replace h := BeamcProofs.SsaSym.Ext.iteP_f ct2 h
+  obtain ⟨last, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _, _, ok1, ps1, _, _⟩, hlp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases c6 : ok1
+  · exact absurd (BeamcProofs.SsaSym.Ext.iteB_f c6 h) bad
+  replace h := BeamcProofs.SsaSym.Ext.iteB_t c6 h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases c7 : ar2.overflow
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t c7 h) bad
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f c7 h
+  obtain ⟨b3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases c8 : b3
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t c8 h) bad
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f c8 h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  rw [← e.2.2.1]
+  unfold certcheck_mach.path_check.src_switch_loop at hlp
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node × alloc.vec.Vec Std.U32 × Std.U32 × Bool ×
+      certcheck_mach.path_check.P × Std.U64 × Bool × Std.Usize) =>
+      st.2.2.2.2.1.env = ps.env ∧ st.2.2.2.2.1.readable = ps.readable)
+    (fun (r : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node × alloc.vec.Vec Std.U32 × Std.U32 × Bool ×
+      certcheck_mach.path_check.P × Std.U64 × Bool) =>
+      r.2.2.2.2.1.env = ps.env ∧ r.2.2.2.2.1.readable = ps.readable)
+    ?_ ?_ _ _ (switch_is_tuple_env_readable ht) hlp
+  · rintro ⟨n1, t1, f1, o1, p1, w1, k1, j1⟩ x' I1 step
+    dsimp only at step
+    unfold certcheck_mach.path_check.src_switch_loop.body at step
+    cases k1
+    · have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_f (c := false) rfl step); simp at e
+    replace step := BeamcProofs.SsaSym.Ext.iteB_t (c := true) rfl step
+    by_cases hlt : j1 < last
+    swap
+    · have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteP_f hlt step); simp at e
+    replace step := BeamcProofs.SsaSym.Ext.iteP_t hlt step
+    obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+    obtain ⟨⟨cd, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+    obtain ⟨⟨_, p3, _, _⟩, hmid, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+    obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+    obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+    cases ControlFlow.cont.inj (Result.ok_injective step)
+    show p3.env = ps.env ∧ p3.readable = ps.readable
+    by_cases hcn : cd = BeamcCore.CertCheck.ssa_sym.sym.NONE
+    · have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteP_t hcn hmid)
+      simp only [Prod.mk.injEq] at e
+      rw [← e.2.1]; exact I1
+    replace hmid := BeamcProofs.SsaSym.Ext.iteP_f hcn hmid
+    obtain ⟨⟨od, p2⟩, hnd, hmid⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hmid
+    obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
+    cases od with
+    | none =>
+      have e := Result.ok_injective hmid
+      simp only [Prod.mk.injEq] at e
+      rw [← e.2.1]; exact I1
+    | some d =>
+      obtain ⟨⟨jj, _, _⟩, -, hmid⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hmid
+      cases jj
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hmid
+        obtain ⟨⟨_, _, _⟩, -, hmid⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hmid
+        have e := Result.ok_injective hmid
+        simp only [Prod.mk.injEq] at e
+        rw [← e.2.1]; exact I1
+      · simp only [↓reduceIte] at hmid
+        obtain ⟨_, -, hmid⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hmid
+        have e := Result.ok_injective hmid
+        simp only [Prod.mk.injEq] at e
+        rw [← e.2.1]; exact I1
+  · rintro ⟨n1, t1, f1, o1, p1, w1, k1, j1⟩ r I1 step
+    dsimp only at step
+    unfold certcheck_mach.path_check.src_switch_loop.body at step
+    cases k1
+    · cases ControlFlow.done.inj (Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_f (c := false) rfl step)); exact I1
+    replace step := BeamcProofs.SsaSym.Ext.iteB_t (c := true) rfl step
+    by_cases hlt : j1 < last
+    swap
+    · cases ControlFlow.done.inj (Result.ok_injective (BeamcProofs.SsaSym.Ext.iteP_f hlt step)); exact I1
+    replace step := BeamcProofs.SsaSym.Ext.iteP_t hlt step
+    obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+    obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+    obtain ⟨⟨_, _, _, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+    obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+    obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+    have e := Result.ok_injective step
+    simp at e
+
+/-- `src_term` returning `Edge` preserves both `envOf[v]` and `readable[v]` for every value `v`
+not defined by any instruction in a joined block. -/
+theorem src_term_edge_env_readable_frame {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps1 : certcheck_mach.path_check.P} {bu : Std.Usize} {arm : Std.U32} {w w1 : Std.U64}
+    {t : Std.U32} {a : alloc.vec.Vec Std.U32} {blk : BeamcCore.Opt.ssa.SsaBlock}
+    (hb : f.blocks.val[bu.val]? = some blk) (ht : BeamcProofs.RouteB.Cut.Word.EdgeTerm blk.term)
+    (h : certcheck_mach.path_check.src_term ar f px ps bu arm w = ok (.Edge t a, ar1, ps1, w1))
+    (hdefs_sub : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1 ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins)
+    {v : Nat}
+    (hnot : ∀ (t0 : Nat) sb ins, f.blocks.val[t0]? = some sb → ins ∈ sb.instrs.val →
+      ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins, d.val ≠ v) :
+    (BeamcProofs.SsaSym.Ext.envOf ps1)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+    ps1.readable.val[v]? = ps.readable.val[v]? := by
+  rcases ht with hj | ⟨val, kind, cs, df, da, htm⟩
+  · obtain ⟨_, _, _, _, _, -, -, -, -, -, _, -, -, -, hcase⟩ :=
+      BeamcProofs.SsaSym.Ext.src_term_goto h hb hj
+    rcases hcase with ⟨-, -, rfl, -⟩ | ⟨-, -, d, ps2, hnd, -, -, _, -, hps⟩ |
+      ⟨-, -, d, ps2, ar2, w2, hnd, -, -, hbj, -⟩
+    · exact ⟨rfl, rfl⟩
+    · obtain ⟨_, hnd_eq⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
+      rw [hps, hnd_eq]; exact ⟨rfl, rfl⟩
+    · obtain ⟨_, hnd_eq⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
+      obtain ⟨c2, _, arJ, hjc, hc2, hps_eq⟩ := BeamcProofs.SsaSym.Ext.branch_join_step_join hbj
+      obtain ⟨he, hr⟩ := join_cond_env_readable_frame hjc hc2 hdefs_sub hnot
+      rw [hnd_eq] at he hr
+      exact ⟨by simpa [hps_eq] using he, by simpa [hps_eq] using hr⟩
+  · unfold certcheck_mach.path_check.src_term at h
+    obtain ⟨sb, hsb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+    have heq : f.blocks.val[bu.val]'lt = blk :=
+      Option.some.inj ((List.getElem?_eq_getElem lt).symm.trans hb)
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, arS⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases hov : arS.overflow
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov h) (fun e => by cases Result.ok_injective e)
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hov h
+    obtain ⟨hn⟩ := (by exact ⟨by rw [heq, htm]⟩ : True → (f.blocks.val[bu.val]'lt).term = .Switch val kind cs df da)
+    rw [hn] at h; dsimp only at h
+    obtain ⟨he, hr⟩ := src_switch_env_readable_eq h
+    exact ⟨by simp [BeamcProofs.SsaSym.Ext.envOf, he], by rw [hr]⟩
+
 end BeamcProofs.CertCheck.CutWalk
