@@ -3335,7 +3335,7 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
     swap
     · obtain ⟨ds0, pa0, t0, hins0⟩ : ∃ ds0 pa0 t0, ins = .Prim ds0 .MapGetElements pa0 (some t0) := by
         rcases raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais with
-          ⟨d0, m0, fn0, xs0, t0, hcb⟩ | ⟨ds0, fn0, xs0, t0, hcd, -⟩ | ⟨ds0, pa0, t0, hpr⟩
+          ⟨d0, m0, fn0, xs0, t0, hcb⟩ | ⟨d0, m0, fn0, xs0, t0, hca⟩ | ⟨ds0, fn0, xs0, t0, hcd, -⟩ | ⟨ds0, pa0, t0, hpr⟩
         · exfalso
           have e := Option.some.inj (hins.symm.trans hcb)
           subst e
@@ -3345,6 +3345,21 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
           unfold certcheck_mach.path_check.is_prim_branch_only at his
           rw [← hk] at his
           simp [certcheck_mach.path_check.B_CALL_BIF, certcheck_mach.path_check.B_PRIM] at his
+        · exfalso
+          have e := Option.some.inj (hins.symm.trans hca)
+          subst e
+          unfold certcheck_mach.path_check.barrier_key at hkey
+          iterate 6 (try (rw [bind_eq_ok] at hkey; obtain ⟨_, _, hkey⟩ := hkey))
+          split at hkey
+          · obtain ⟨_, _, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+            have hk := Option.some.inj (Result.ok_injective hkey)
+            unfold certcheck_mach.path_check.is_prim_branch_only at his
+            rw [← hk] at his
+            simp [certcheck_mach.path_check.B_CALL_APPLY, certcheck_mach.path_check.B_PRIM] at his
+          · have hk := Option.some.inj (Result.ok_injective hkey)
+            unfold certcheck_mach.path_check.is_prim_branch_only at his
+            rw [← hk] at his
+            simp [certcheck_mach.path_check.B_CALL_APPLY, certcheck_mach.path_check.B_PRIM] at his
         · exfalso
           have e := Option.some.inj (hins.symm.trans hcd)
           subst e
