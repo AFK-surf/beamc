@@ -1976,10 +1976,11 @@ theorem src_term_edge_env_readable_frame {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Are
       simp at e
     replace h := BeamcProofs.SsaSym.Ext.iteB_f hb1 h
     have hn : (f.blocks.val[bu.val]'lt).term = .TailCallDirect f.id args := by rw [heq, htm]
-    rw [hn] at h; dsimp only [ssa_sym.ssa.term_sym] at h
-    obtain ⟨tv, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain ⟨ts, hts, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    cases Result.ok_injective hts
+    rw [hn] at h
+    obtain ⟨tv, htv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    dsimp only [ssa_sym.ssa.term_sym] at htv
+    obtain ⟨v0, -, htv⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htv
+    cases Result.ok_injective htv
     cases ha : (arm != 0#u32)
     case true =>
       have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t ha h)
