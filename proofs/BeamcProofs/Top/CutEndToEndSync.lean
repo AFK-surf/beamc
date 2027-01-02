@@ -9425,7 +9425,7 @@ private theorem resolvedReturns_drain_of_invokeResolved_quiet
         obtain ⟨hcD, _, _⟩ := callBif_drain_of_quiet (pending := pending) (w' := w') htrQ hc
         change (match (runtime.callBif (drainProc s.process pending w') s.currentModule m f xs).1 with
           | .returned _ => true | .raised _ => false) = _
-        rw [hcD, hc]
+        rw [hcD]
 
 /-- If `invokeExport` returns a quiet `.next` step, `LiftSsaExt.builtinReturns` gives the
 exact same boolean on `drainState`. -/
@@ -9445,12 +9445,13 @@ private theorem builtinReturns_drain_of_invokeExport_quiet
     | call m' f' xs' _ cost =>
       rw [hu] at hnext
       dsimp only at hnext
-      obtain ⟨_, b, hb, hbQ⟩ := eraseInternalEvents_prepend_left hnext hq
+      obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
+      obtain ⟨_, b2, hb2, hb2Q⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
       have hchargeD : (drainState s pending w').charge runtime cost =
           ((s.charge runtime cost).1, drainState (s.charge runtime cost).2 pending w') := rfl
       dsimp only
       rw [hchargeD]
-      exact resolvedReturns_drain_of_invokeResolved_quiet hbQ hb
+      exact resolvedReturns_drain_of_invokeResolved_quiet hb2Q hb2
     | localFun _ => rfl
     | raise _ => rfl
   · simp only [happ, ↓reduceIte] at hnext ⊢
@@ -9538,7 +9539,7 @@ private theorem tailBuiltinReturns_drain_of_quiet
                 obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
                 obtain ⟨_, b2, hb2, hb2Q⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
                 exact builtinReturns_drain_of_invokeExport_quiet hb2Q hb2
-              · simp only [hlen, ↓reduceIte, Bool.false_and]
+              · simp only [hlen, decide_false, Bool.false_and]
             | _ => simp only
           | _ => simp only
   | _ => simp only [LiftSsaExt.Program.tailBuiltinReturns]
@@ -9547,46 +9548,74 @@ private theorem tailBuiltinReturns_drain_of_quiet
 private def isNonMailboxLiftPrim : LiftSsaExt.Primitive → Prop
   | .reference op => isNonMailboxPrim op
   | .checkTimeout => False
-  | .test op _ => isNonMailboxPrim op
+  | .test op _ =>
+    match op with
+    | .callBif _ _ | .callSizeBif _ _ | .callTotalBif _ _ => False
+    | _ => isNonMailboxPrim op
   | .boxBool inner => isNonMailboxLiftPrim inner
   | _ => True
 
-/-- Any quiet `Prim.eval` call on a non-mailbox, non-`send` primitive leaves `proc.mailbox`
-unchanged (derived in 4 lines from `Spec.Prim.eval_with_mailbox_world` + `callBif_eq_self_of_quiet`). -/
-private theorem prim_eval_mailbox_eq_of_quiet
+/-- Any quiet `Prim.eval` `.values` call on a non-mailbox, non-`send` primitive leaves
+`proc.mailbox` unchanged. -/
+private theorem prim_eval_values_mailbox_eq_of_quiet
     {runtime : Runtime World} {caller : Nat} {proc proc' : Process World}
-    {op : Prim} {args : List FullVal} {defs : List FullVal} {exc : Exception} {tr : Trace}
+    {op : Prim} {args : List FullVal} {defs : List FullVal} {tr : Trace}
     (hnm : isNonMailboxPrim op)
-    (hq : eraseInternalEvents tr = []) :
-    (Prim.eval runtime caller proc op args = .values defs proc' tr → proc'.mailbox = proc.mailbox) ∧
-    (Prim.eval runtime caller proc op args = .failed exc proc' tr → proc'.mailbox = proc.mailbox) := by
+    (hq : eraseInternalEvents tr = [])
+    (h : Prim.eval runtime caller proc op args = .values defs proc' tr) :
+    proc'.mailbox = proc.mailbox := by
   by_cases hbif : match op with
     | .callBif _ _ | .callSizeBif _ _ | .callTotalBif _ _ => True
     | _ => False
-  · constructor <;> (
-      intro h
-      cases op with
-      | callBif m f | callSizeBif m f | callTotalBif m f =>
-        simp only [Prim.eval] at h
-        split at h <;> (try simp at h)
-        all_goals
-          cases hc : runtime.callBif proc caller m f args with
-          | mk out rest =>
-            rcases rest with ⟨p1, t1⟩
-            rw [hc] at h; dsimp only at h
-            have ⟨hp1, _⟩ := callBif_eq_self_of_quiet (by cases out <;> simp_all) hc
-            cases out <;> simp_all
-      | _ => exact hbif.elim)
+  · cases op with
+    | callBif m f | callSizeBif m f | callTotalBif m f =>
+      simp only [Prim.eval] at h
+      split at h <;> (try simp at h)
+      all_goals
+        cases hc : runtime.callBif proc caller m f args with
+        | mk out rest =>
+          rcases rest with ⟨p1, t1⟩
+          rw [hc] at h; dsimp only at h
+          have ⟨hp1, _⟩ := callBif_eq_self_of_quiet (by cases out <;> simp_all) hc
+          cases out <;> simp_all
+    | _ => exact hbif.elim
   · have hw0 := Spec.Prim.eval_with_mailbox_world (runtime := runtime) (caller := caller)
       (proc := proc) (op := op) (args := args) proc.mailbox proc.world
       (by cases op <;> first | exact hnm | exact hbif trivial | trivial)
-    constructor
-    · intro h
-      rw [h] at hw0
-      exact (congrArg Process.mailbox (PrimOutcome.values.inj hw0.1).2.1 : proc'.mailbox = proc.mailbox)
-    · intro h
-      rw [h] at hw0
-      exact (congrArg Process.mailbox (PrimOutcome.failed.inj hw0.1).2.1 : proc'.mailbox = proc.mailbox)
+    rw [h] at hw0
+    have hEq := (PrimOutcome.values.inj hw0.1).2.1
+    exact congrArg (fun p => p.mailbox) hEq
+
+/-- Any quiet `Prim.eval` `.failed` call on a non-mailbox, non-`send` primitive leaves
+`proc.mailbox` unchanged. -/
+private theorem prim_eval_failed_mailbox_eq_of_quiet
+    {runtime : Runtime World} {caller : Nat} {proc proc' : Process World}
+    {op : Prim} {args : List FullVal} {exc : Exception} {tr : Trace}
+    (hnm : isNonMailboxPrim op)
+    (hq : eraseInternalEvents tr = [])
+    (h : Prim.eval runtime caller proc op args = .failed exc proc' tr) :
+    proc'.mailbox = proc.mailbox := by
+  by_cases hbif : match op with
+    | .callBif _ _ | .callSizeBif _ _ | .callTotalBif _ _ => True
+    | _ => False
+  · cases op with
+    | callBif m f | callSizeBif m f | callTotalBif m f =>
+      simp only [Prim.eval] at h
+      split at h <;> (try simp at h)
+      all_goals
+        cases hc : runtime.callBif proc caller m f args with
+        | mk out rest =>
+          rcases rest with ⟨p1, t1⟩
+          rw [hc] at h; dsimp only at h
+          have ⟨hp1, _⟩ := callBif_eq_self_of_quiet (by cases out <;> simp_all) hc
+          cases out <;> simp_all
+    | _ => exact hbif.elim
+  · have hw0 := Spec.Prim.eval_with_mailbox_world (runtime := runtime) (caller := caller)
+      (proc := proc) (op := op) (args := args) proc.mailbox proc.world
+      (by cases op <;> first | exact hnm | exact hbif trivial | trivial)
+    rw [h] at hw0
+    have hEq := (PrimOutcome.failed.inj hw0.1).2.1
+    exact congrArg (fun p => p.mailbox) hEq
 
 /-- Quiet `drainState` commutation + mailbox preservation for `LiftSsaExt.Primitive.eval`
 on all `isNonMailboxLiftPrim` primitives. -/
@@ -9610,11 +9639,11 @@ private theorem liftPrim_eval_drain_of_quiet
     constructor
     · intro h
       obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (op := p) (pending := pending) (w' := w') hnm hq).1 h
-      have hmb := (prim_eval_mailbox_eq_of_quiet (op := p) hnm hq).1 h
+      have hmb := prim_eval_values_mailbox_eq_of_quiet hnm hq h
       exact ⟨by simpa [LiftSsaExt.Primitive.eval, drainProc, hmb] using hD, hp, hw, hmb⟩
     · intro h
       obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (op := p) (pending := pending) (w' := w') hnm hq).2 h
-      have hmb := (prim_eval_mailbox_eq_of_quiet (op := p) hnm hq).2 h
+      have hmb := prim_eval_failed_mailbox_eq_of_quiet hnm hq h
       exact ⟨by simpa [LiftSsaExt.Primitive.eval, drainProc, hmb] using hD, hp, hw, hmb⟩
   | checkTimeout => exact hnm.elim
   | bsSkipInteger unit =>
@@ -9632,11 +9661,11 @@ private theorem liftPrim_eval_drain_of_quiet
             constructor
             · intro h
               obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (op := .bsSkip unit) (pending := pending) (w' := w') trivial hq).1 h
-              have hmb := (prim_eval_mailbox_eq_of_quiet (op := .bsSkip unit) trivial hq).1 h
+              have hmb := prim_eval_values_mailbox_eq_of_quiet (op := .bsSkip unit) trivial hq h
               exact ⟨by simpa [LiftSsaExt.Primitive.eval, drainProc, hmb] using hD, hp, hw, hmb⟩
             · intro h
               obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (op := .bsSkip unit) (pending := pending) (w' := w') trivial hq).2 h
-              have hmb := (prim_eval_mailbox_eq_of_quiet (op := .bsSkip unit) trivial hq).2 h
+              have hmb := prim_eval_failed_mailbox_eq_of_quiet (op := .bsSkip unit) trivial hq h
               exact ⟨by simpa [LiftSsaExt.Primitive.eval, drainProc, hmb] using hD, hp, hw, hmb⟩
           | _ =>
             constructor <;> (intro h; simp [LiftSsaExt.Primitive.eval] at h; try (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl, rfl⟩))
@@ -9644,46 +9673,45 @@ private theorem liftPrim_eval_drain_of_quiet
     constructor
     · intro h
       obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (op := .bsTestTail width) (pending := pending) (w' := w') trivial hq).1 h
-      have hmb := (prim_eval_mailbox_eq_of_quiet (op := .bsTestTail width) trivial hq).1 h
+      have hmb := prim_eval_values_mailbox_eq_of_quiet (op := .bsTestTail width) trivial hq h
       exact ⟨by simpa [LiftSsaExt.Primitive.eval, drainProc, hmb] using hD, hp, hw, hmb⟩
     · intro h
       obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (op := .bsTestTail width) (pending := pending) (w' := w') trivial hq).2 h
-      have hmb := (prim_eval_mailbox_eq_of_quiet (op := .bsTestTail width) trivial hq).2 h
+      have hmb := prim_eval_failed_mailbox_eq_of_quiet (op := .bsTestTail width) trivial hq h
       exact ⟨by simpa [LiftSsaExt.Primitive.eval, drainProc, hmb] using hD, hp, hw, hmb⟩
   | test p boxed =>
+    have hpure : match p with
+      | .send | .recvMarkerReserve | .recvMarkerBind | .recvMarkerUse | .recvMarkerClear
+      | .loopRec | .recvNext | .removeMessage | .recvTimeout
+      | .callBif _ _ | .callSizeBif _ _ | .callTotalBif _ _ => False
+      | _ => True := by
+      cases p <;> first | exact hnm | exact hnm.elim | trivial
+    have hnm' : isNonMailboxPrim p := by
+      cases p <;> first | exact hnm | exact hnm.elim | trivial
     constructor
     · intro h
       simp only [LiftSsaExt.Primitive.eval, FullSsa.ExtPrim.eval] at h ⊢
+      have hw := Spec.Prim.eval_with_mailbox_world (runtime := runtime) (caller := caller)
+        (proc := proc) (op := p) (args := args)
+        (CertCheck.WorldAhead.enqueueAll proc.mailbox pending) w' hpure
       cases hev : Prim.eval runtime caller proc p args with
       | malformed => simp [hev] at h
       | values ds p1 t1 =>
-        simp only [hev] at h
-        cases ds with
-        | nil =>
-          simp only [PrimOutcome.values.injEq] at h
-          obtain ⟨rfl, rfl, rfl⟩ := h
-          obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w') hnm hq).1 hev
-          have hmb := (prim_eval_mailbox_eq_of_quiet hnm hq).1 hev
-          exact ⟨by simp [hD, drainProc, hmb], hp, hw, hmb⟩
-        | cons _ _ =>
-          split at h <;> simp_all
-          obtain ⟨rfl, rfl, rfl⟩ := h
-          obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w') hnm hq).1 hev
-          have hmb := (prim_eval_mailbox_eq_of_quiet hnm hq).1 hev
-          exact ⟨by simp [hD, drainProc, hmb], hp, hw, hmb⟩
+        simp only [hev, PrimOutcome.values.injEq] at h
+        obtain ⟨rfl, rfl, rfl⟩ := h
+        rw [hev] at hw
+        have hmb := prim_eval_values_mailbox_eq_of_quiet hnm' hq hev
+        exact ⟨by simpa [drainProc, hmb] using hw.1, hw.2.1, hw.2.2, hmb⟩
       | failed ex p1 t1 =>
         simp only [hev, PrimOutcome.values.injEq] at h
         obtain ⟨rfl, rfl, rfl⟩ := h
-        obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (op := p) (exc := ex) (pending := pending) (w' := w') hnm hq).2 hev
-        have hmb := (prim_eval_mailbox_eq_of_quiet (op := p) (exc := ex) hnm hq).2 hev
-        exact ⟨by simp [hD, drainProc, hmb], hp, hw, hmb⟩
+        rw [hev] at hw
+        exact ⟨by simp [drainProc, hw.1], rfl, rfl, rfl⟩
     · intro h
       simp only [LiftSsaExt.Primitive.eval, FullSsa.ExtPrim.eval] at h ⊢
       cases hev : Prim.eval runtime caller proc p args with
       | malformed => simp [hev] at h
-      | values ds p1 t1 =>
-        simp only [hev] at h
-        cases ds <;> try (split at h <;> simp at h)
+      | values ds p1 t1 => simp [hev] at h
       | failed ex p1 t1 => simp [hev] at h
   | boxBool inner ih =>
     constructor
@@ -9717,11 +9745,49 @@ private theorem liftPrim_eval_drain_of_quiet
         obtain ⟨rfl, rfl, rfl⟩ := h
         obtain ⟨hD, hp, hw, hmb⟩ := (ih hnm hq).2 hev
         exact ⟨by simp [hD], hp, hw, hmb⟩
-  | _ =>
-    constructor <;> (
-      intro h
-      simp only [LiftSsaExt.Primitive.eval] at h ⊢
-      repeat (first | exact ⟨rfl, rfl, rfl, rfl⟩ | split at h | simp_all [drainProc] | (obtain ⟨rfl, rfl, rfl⟩ := h)))
+  | comparison names kind =>
+    constructor <;> (intro h; simp only [LiftSsaExt.Primitive.eval] at h ⊢;
+      cases args with
+      | cons a rest => cases rest with
+        | cons b rest2 => cases rest2 with
+          | nil =>
+            dsimp only at h ⊢
+            cases hc : LiftCompare.comparisonResult names a b kind with
+            | none => simp [hc] at h
+            | some ans => simp [hc] at h ⊢; try (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl, rfl⟩)
+          | cons _ _ => simp at h
+        | nil => simp at h
+      | nil => simp at h)
+  | isAtom | isTuple | isMap | isCons | isNil =>
+    constructor <;> (intro h; simp only [LiftSsaExt.Primitive.eval] at h ⊢;
+      cases args with
+      | cons a rest => cases rest with
+        | nil => dsimp only at h ⊢; simp at h ⊢; try (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl, rfl⟩)
+        | cons _ _ => simp at h
+      | nil => simp at h)
+  | makeCons =>
+    constructor <;> (intro h; simp only [LiftSsaExt.Primitive.eval] at h ⊢;
+      cases args with
+      | cons a rest => cases rest with
+        | cons b rest2 => cases rest2 with
+          | nil => dsimp only at h ⊢; simp at h ⊢; try (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl, rfl⟩)
+          | cons _ _ => simp at h
+        | nil => simp at h
+      | nil => simp at h)
+  | tupleArity n =>
+    constructor <;> (intro h; simp only [LiftSsaExt.Primitive.eval] at h ⊢;
+      cases args with
+      | cons a rest => cases rest with
+        | nil => cases a <;> simp at h ⊢; try (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl, rfl⟩)
+        | cons _ _ => simp at h
+      | nil => simp at h)
+  | raise kind =>
+    constructor <;> (intro h; simp only [LiftSsaExt.Primitive.eval] at h ⊢;
+      cases args with
+      | cons a rest => cases rest with
+        | nil => dsimp only at h ⊢; simp at h ⊢; try (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl, rfl⟩)
+        | cons _ _ => simp at h
+      | nil => simp at h)
 
 /-- **Any quiet `LiftSsaExt.exec` on a non-receive, non-`ext`, non-mailbox block commutes
 unconditionally with `drainState`** (zero `hbif` premise!). -/
@@ -9762,6 +9828,7 @@ theorem liftSsaExt_exec_drain_of_quiet
         | none => simp [hargs] at hnext
         | some vals =>
           rw [hargs] at hnext
+          dsimp only at hnext
           cases hev : pb.op.eval runtime s.currentModule s.process vals with
           | malformed => simp [hev] at hnext
           | values defs proc tr =>
@@ -9770,16 +9837,15 @@ theorem liftSsaExt_exec_drain_of_quiet
               cases hwr : FullSsa.bindResults s.frame.regs pb.writes defs with
               | none => simp [hwr] at hnext
               | some regs => simp [hwr] at hnext; obtain ⟨rfl, rfl⟩ := hnext; exact hq
-            have hpw := prim_eval_drain_of_quiet (pending := pending) (w' := w') hblock htrQ
             cases hwr : FullSsa.bindResults s.frame.regs pb.writes defs with
             | none => simp [hwr] at hnext
             | some regs =>
               simp [hwr] at hnext; obtain ⟨rfl, rfl⟩ := hnext
-              exact (prim_eval_mailbox_eq_of_quiet hblock htrQ).1 hev
+              exact prim_eval_values_mailbox_eq_of_quiet hblock htrQ hev
           | failed exc proc tr =>
             rw [hev] at hnext
             obtain ⟨htrQ, b, hb, _⟩ := eraseInternalEvents_prepend_left hnext hq
-            have hmb0 := (prim_eval_mailbox_eq_of_quiet hblock htrQ).2 hev
+            have hmb0 := prim_eval_failed_mailbox_eq_of_quiet hblock htrQ hev
             cases pb.failure with
             | some target =>
               exact (unwind_mailbox_eq hb).trans hmb0
@@ -9788,7 +9854,7 @@ theorem liftSsaExt_exec_drain_of_quiet
       have hst : drainState s' pending w' =
           { s' with process := { pid := s'.process.pid, reds := s'.process.reds, heap := s'.process.heap, mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending, world := w' } } := by
         simp [drainState, drainProc, hmb]
-      exact ⟨by rwa [hst] at hD, hp, hw⟩
+      exact ⟨by rwa [← hst] at hD, hp, hw⟩
     | ext _ => exact hblock.elim
     | control term =>
       cases term with
