@@ -2007,4 +2007,160 @@ theorem clear_defs_env_readable_frame {ps ps' : certcheck_mach.path_check.P}
       cases Result.ok_injective step
     · ok_inj step; subst step; exact I1
 
+/-- If `src_projs_start_ok ps start_rd = ok true`, every barrier-keyed projection (`p.at ≠ NONE`)
+whose object value was readable at start (`start_rd[p.obj] = true`) still satisfies
+`envOf ps[p.obj] = some NONE ∧ ps.readable[p.obj] = some true`. -/
+theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : Slice Bool}
+    (h : certcheck_mach.path_check.src_projs_start_ok ps start_rd = ok true) :
+    ∀ p ∈ ps.src_projs.val, p.at ≠ ssa_sym.sym.NONE →
+      start_rd.val[p.obj.val]? = some true →
+      (BeamcProofs.SsaSym.Ext.envOf ps)[p.obj.val]? = some BeamcProofs.SsaSym.NONE ∧
+      ps.readable.val[p.obj.val]? = some true := by
+  unfold certcheck_mach.path_check.src_projs_start_ok certcheck_mach.path_check.src_projs_start_ok_loop at h
+  have hlen_sp : (alloc.vec.Vec.len ps.src_projs).val = ps.src_projs.val.length := rfl
+  have hres := BeamcProofs.Opt.Escape.loop_success _
+    (fun i : Std.Usize =>
+      ∀ j, j < i.val → ∀ p, ps.src_projs.val[j]? = some p → p.at ≠ ssa_sym.sym.NONE →
+        start_rd.val[p.obj.val]? = some true →
+        (BeamcProofs.SsaSym.Ext.envOf ps)[p.obj.val]? = some BeamcProofs.SsaSym.NONE ∧
+        ps.readable.val[p.obj.val]? = some true)
+    (fun r : Bool => r = true →
+      ∀ p ∈ ps.src_projs.val, p.at ≠ ssa_sym.sym.NONE →
+        start_rd.val[p.obj.val]? = some true →
+        (BeamcProofs.SsaSym.Ext.envOf ps)[p.obj.val]? = some BeamcProofs.SsaSym.NONE ∧
+        ps.readable.val[p.obj.val]? = some true) ?_ ?_ _ _
+    (fun j hj => absurd hj (Nat.not_lt_zero j)) h
+  · exact hres rfl
+  · rintro i i' inv step
+    unfold certcheck_mach.path_check.src_projs_start_ok_loop.body at step; dsimp only at step
+    split at step
+    · obtain ⟨p, hp, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨lt_p, hget_p⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
+      have hcur : ∀ (q : certcheck_mach.path_check.SrcProj),
+          (q.at ≠ ssa_sym.sym.NONE → start_rd.val[q.obj.val]? = some true →
+            (BeamcProofs.SsaSym.Ext.envOf ps)[q.obj.val]? = some BeamcProofs.SsaSym.NONE ∧
+            ps.readable.val[q.obj.val]? = some true) →
+          ∀ i6 : Std.Usize, i + 1#usize = ok i6 → i6 = i' →
+          ∀ j, j < i'.val → ∀ p0, ps.src_projs.val[j]? = some p0 → p0.at ≠ ssa_sym.sym.NONE →
+            start_rd.val[p0.obj.val]? = some true →
+            (BeamcProofs.SsaSym.Ext.envOf ps)[p0.obj.val]? = some BeamcProofs.SsaSym.NONE ∧
+            ps.readable.val[p0.obj.val]? = some true := by
+        intro q hq i6 hi6 heq j hj p0 hp0 hat hsrd
+        have hi6v : i'.val = i.val + 1 := by
+          subst heq
+          have := UScalar.add_equiv i 1#usize
+          rw [hi6] at this; simp at this; omega
+        by_cases hlt : j < i.val
+        · exact inv j hlt p0 hp0 hat hsrd
+        · have hji : j = i.val := by omega
+          subst hji
+          rw [List.getElem?_eq_getElem lt_p] at hp0
+          cases hp0
+          exact hq hat hsrd
+      split at step
+      · rename_i hne_at
+        have hat_ne : p.at ≠ ssa_sym.sym.NONE := by simpa using hne_at
+        obtain ⟨u, hu, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        have huv : u.val = p.obj.val := by
+          simpa [lift] using congrArg UScalar.val (Result.ok_injective hu).symm
+        split at step
+        · obtain ⟨b, hb, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+          have hb_get : start_rd.val[p.obj.val]? = some b := by
+            rw [← huv]
+            unfold Slice.index_usize at hb
+            rcases hx : start_rd.val[u.val]? with _ | y
+            · have : start_rd[u]? = start_rd.val[u.val]? := rfl
+              rw [this, hx] at hb; simp at hb
+            · have : start_rd[u]? = start_rd.val[u.val]? := rfl
+              rw [this, hx] at hb
+              exact congrArg some (Result.ok_injective hb)
+          split at step
+          · rename_i hbt
+            have hb_true : b = true := by simpa using hbt
+            subst hb_true
+            split at step
+            · cases Result.ok_injective step
+            · obtain ⟨i4, hi4, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+              split at step
+              · cases Result.ok_injective step
+              · rename_i hi4_eq
+                have hi4_none : i4 = ssa_sym.sym.NONE := by simpa using hi4_eq
+                subst hi4_none
+                obtain ⟨lt_e, hget_e⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi4
+                split at step
+                · cases Result.ok_injective step
+                · obtain ⟨b1, hb1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                  split at step
+                  · rename_i hb1t
+                    have hb1_true : b1 = true := by simpa using hb1t
+                    subst hb1_true
+                    obtain ⟨lt_r, hget_r⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb1
+                    obtain ⟨i6, hi6, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                    have heq := ControlFlow.cont.inj (Result.ok_injective step)
+                    exact hcur p (fun _ _ => ⟨by
+                        unfold BeamcProofs.SsaSym.Ext.envOf
+                        rw [← huv]
+                        rw [List.getElem?_map, List.getElem?_eq_getElem lt_e, hget_e]
+                        rfl,
+                      by
+                        rw [← huv, List.getElem?_eq_getElem lt_r, hget_r]⟩) i6 hi6 heq
+                  · cases Result.ok_injective step
+          · rename_i hbf
+            have hb_false : b = false := by simpa using hbf
+            subst hb_false
+            obtain ⟨i3, hi3, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+            have heq := ControlFlow.cont.inj (Result.ok_injective step)
+            exact hcur p (fun _ hsrd => by rw [hb_get] at hsrd; cases hsrd) i3 hi3 heq
+        · rename_i hge
+          obtain ⟨i3, hi3, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+          have heq := ControlFlow.cont.inj (Result.ok_injective step)
+          exact hcur p (fun _ hsrd => by
+            have hlt := (List.getElem?_eq_some_iff.mp hsrd).1
+            have : (Slice.len start_rd).val = start_rd.val.length := rfl
+            rw [← huv] at hlt
+            omega) i3 hi3 heq
+      · rename_i heq_at
+        have hat_eq : p.at = ssa_sym.sym.NONE := by simpa using heq_at
+        obtain ⟨i2, hi2, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        have heq := ControlFlow.cont.inj (Result.ok_injective step)
+        exact hcur p (fun hne _ => (hne hat_eq).elim) i2 hi2 heq
+    · cases Result.ok_injective step
+  · rintro i r inv step hr
+    subst hr
+    unfold certcheck_mach.path_check.src_projs_start_ok_loop.body at step; dsimp only at step
+    split at step
+    · obtain ⟨p, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      split at step
+      · obtain ⟨u, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        split at step
+        · obtain ⟨b, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+          split at step
+          · split at step
+            · simp at step
+            · obtain ⟨i4, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+              split at step
+              · simp at step
+              · split at step
+                · simp at step
+                · obtain ⟨b1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                  split at step
+                  · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+                    cases Result.ok_injective step
+                  · simp at step
+          · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+            cases Result.ok_injective step
+        · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+          cases Result.ok_injective step
+      · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+    · rename_i hge
+      intro p hp hat hsrd
+      obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hp
+      have hj_lt : j < ps.src_projs.val.length := (List.getElem?_eq_some_iff.mp hj).1
+      have : j < i.val := by
+        have h1 : ¬ (i.val < ps.src_projs.val.length) := by
+          simpa [hlen_sp] using hge
+        omega
+      exact inv j this p hj hat hsrd
+
 end BeamcProofs.CertCheck.CutWalk
