@@ -4539,7 +4539,7 @@ theorem liftSsaExt_step_drain_of_bif
     rw [hfetch]
     cases blk with
     | prim pb => exact hblk
-    | control term => exact ⟨hblk, hbif⟩
+    | control term => dsimp only at hblk ⊢; exact ⟨hblk, hbif⟩
     | ext _ => exact hblk.elim
   | extended tables blocks =>
     obtain ⟨blk, hfetch, hnr, hevalPrim, hbif, htailBif, hextra⟩ := hstep
@@ -4548,7 +4548,9 @@ theorem liftSsaExt_step_drain_of_bif
     dsimp only [LiftSsaExt.step] at hnext ⊢
     rw [hfetch] at hnext
     rw [hfetchD]
-    exact liftSsaExt_exec_drain_of_bif (p := .extended tables blocks) hnr hevalPrim hbif htailBif hextra hnext
+    exact liftSsaExt_exec_drain_of_bif (p := .extended tables blocks) hnr
+      (by cases blk with | reference rb => cases rb <;> exact hevalPrim | _ => exact trivial)
+      hbif htailBif hextra hnext
 
 /-- **End-to-end `RelR.pre` branch for `canSyncOfSyncWeak_of_relR`**:
 given `drainState` commutation across the `Span` (both source step and target segment),
