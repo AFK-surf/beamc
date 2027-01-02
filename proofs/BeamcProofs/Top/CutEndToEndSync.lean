@@ -6613,7 +6613,9 @@ theorem unwind_done_drain
     | cons h hs => simp [FullMachine.unwind, hh] at hdone
     | nil =>
       simp only [FullMachine.unwind, hh] at hdone ⊢
-      exact ih hdone
+      cases hc : cont.callHandler with
+      | some _ => simp [hc] at hdone
+      | none => simp only [hc] at hdone ⊢; exact ih hdone
 
 /-- `FullMachine.unwind` never produces `.stuck` (it either pops a handler or exits). -/
 theorem unwind_stuck_drain
@@ -6632,7 +6634,9 @@ theorem unwind_stuck_drain
     | cons h hs => simp [FullMachine.unwind, hh] at hstuck
     | nil =>
       simp only [FullMachine.unwind, hh] at hstuck ⊢
-      exact ih hstuck
+      cases hc : cont.callHandler with
+      | some _ => simp [hc] at hstuck
+      | none => simp only [hc] at hstuck ⊢; exact ih hstuck
 
 /-- `FullMachine.returnValues` returning `.done` is preserved identically under `drainState`. -/
 theorem returnValues_done_drain
@@ -6650,6 +6654,7 @@ theorem returnValues_done_drain
       | cons _ _ => simp [FullMachine.returnValues, hs] at hdone
   | cons cont rest =>
     unfold FullMachine.returnValues at hdone ⊢
+    dsimp only [drainState]
     rw [hs] at hdone ⊢
     cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) vs <;>
       simp [drainState, hw] at hdone ⊢
@@ -6670,6 +6675,7 @@ theorem returnValues_stuck_drain
       | cons _ _ => simp [FullMachine.returnValues, hs, drainState]
   | cons cont rest =>
     unfold FullMachine.returnValues at hstuck ⊢
+    dsimp only [drainState]
     rw [hs] at hstuck ⊢
     cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) vs <;>
       simp [drainState, hw] at hstuck ⊢
