@@ -15307,4 +15307,114 @@ theorem atSyncChain_liftSsaExt_to_call_drain
       exact .cons hs1D' (segD pending w')
     · rw [eraseInternalEvents_append, hq0, hq]; rfl
 
+/-- Any `isSyncCallSite (LiftVertical.project p)` state (excluding degenerate
+`caughtCall (.recvWait | .recvWaitForever)`) satisfies the `hblock` precondition of
+`liftSsaExt_step_drain_of_quiet_closed`. -/
+theorem isSyncCallSite_project_hblock
+    {p : LiftSsaExt.Program} {s : FullMachine.State World}
+    (hcall : isSyncCallSite (LiftVertical.project p) s)
+    (hnoExtCaught : match p.fetch s.frame.point with
+      | some (.reference (.ext (.caughtCall _ _))) => False
+      | some (.caughtCall (.recvWait _ _) _)
+      | some (.caughtCall (.recvWaitForever) _) => False
+      | _ => True) :
+    match p.fetch s.frame.point with
+    | some (.reference (.prim pb)) => isNonMailboxPrim pb.op
+    | some (.reference (.control (.recvWait _ _)))
+    | some (.reference (.control (.recvWaitForever _))) => False
+    | some (.reference (.control _)) => True
+    | some (.reference (.ext _)) => False
+    | some (.primitive op _ _ _) => isNonMailboxLiftPrim op
+    | some (.caughtPrimitive op _ _ _) => isNonMailboxLiftPrim op
+    | some (.caughtCall (.recvWait _ _) _)
+    | some (.caughtCall (.recvWaitForever _) _) => False
+    | some (.caughtCall _ _) => True
+    | some (.select _ _ _ _) => True
+    | some (.landing _ _) => True
+    | _ => False := by
+  unfold RouteB.Checker.CutWhole.isSyncCallSite at hcall
+  cases p with
+  | reference code =>
+    simp only [LiftVertical.project] at hcall
+    simp only [LiftSsaExt.Program.fetch] at hnoExtCaught ⊢
+    cases hb : (code.blocks s.currentModule)[s.frame.point.pc]? with
+    | none => rw [hb] at hcall; exact absurd hcall id
+    | some blk =>
+      rw [hb] at hcall hnoExtCaught
+      cases blk with
+      | prim pb =>
+        cases pb with | mk op _ _ _ => cases op <;> simp_all [isNonMailboxPrim]
+      | control c =>
+        cases c <;> simp_all
+      | ext e =>
+        cases e <;> simp_all
+  | extended tables blocks =>
+    simp only [LiftVertical.project, Array.getElem?_mapIdx] at hcall
+    simp only [LiftSsaExt.Program.fetch] at hnoExtCaught ⊢
+    cases hb : (blocks s.currentModule)[s.frame.point.pc]? with
+    | none => rw [hb] at hcall; exact absurd hcall id
+    | some raw =>
+      simp only [hb, Option.map_some] at hcall hnoExtCaught ⊢
+      dsimp only [LiftVertical.projectRow, LiftVertical.rowOf] at hcall
+      cases raw with
+      | reference r =>
+        simp only [LiftVertical.lowerBlock, Option.getD_some] at hcall
+        cases r with
+        | prim pb =>
+          cases pb with | mk op _ _ _ => cases op <;> simp_all [isNonMailboxPrim]
+        | control c =>
+          cases c <;> simp_all
+        | ext e =>
+          cases e <;> simp_all
+      | primitive op args writes fail =>
+        cases op with
+        | reference old =>
+          cases old <;>
+            simp_all [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt,
+              isNonMailboxLiftPrim]
+        | raise kind =>
+          simp only [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt,
+            Option.getD_some] at hcall
+          split at hcall <;> simp_all
+        | _ =>
+          simp_all [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt,
+            isNonMailboxLiftPrim]
+      | caughtPrimitive op args writes handler =>
+        simp_all [LiftVertical.lowerBlock, LiftVertical.extRow]
+      | caughtCall call handler =>
+        cases call <;> simp_all
+      | select kind operand cases fallback =>
+        simp only [LiftVertical.lowerBlock, CoreToFullSsa.lowerSelect, Option.getD_some] at hcall
+        simp
+      | landing _ _ =>
+        simp_all [LiftVertical.lowerBlock, LiftVertical.extRow]
+      | recvPeek _ _ =>
+        simp_all [LiftVertical.lowerBlock, LiftVertical.extRow]
+      | recvWait _ _ =>
+        cases hres : LiftVertical.resumeOf (blocks s.currentModule)[s.frame.point.pc + 1]? <;>
+          simp_all [LiftVertical.lowerBlock, LiftVertical.extRow, hres]
+      | recvWaitForever =>
+        cases hres : LiftVertical.resumeOf (blocks s.currentModule)[s.frame.point.pc + 1]? <;>
+          simp_all [LiftVertical.lowerBlock, LiftVertical.extRow, hres]
+
+/-- **Every quiet `LiftSsaExt.step` at `isSyncCallSite (LiftVertical.project p)` commutes
+unconditionally with `drainState` and preserves `process.pid` and `process.world`.** -/
+theorem isSyncCallSite_project_drain_of_quiet
+    {runtime : Runtime World} {p : LiftSsaExt.Program}
+    {s s' : FullMachine.State World} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hcall : isSyncCallSite (LiftVertical.project p) s)
+    (hnoExtCaught : match p.fetch s.frame.point with
+      | some (.reference (.ext (.caughtCall _ _))) => False
+      | some (.caughtCall (.recvWait _ _) _)
+      | some (.caughtCall (.recvWaitForever) _) => False
+      | _ => True)
+    (hq : eraseInternalEvents ev = [])
+    (hnext : LiftSsaExt.step runtime p s = .next ev s') :
+    LiftSsaExt.step runtime p (drainState s pending w') =
+      .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world :=
+  liftSsaExt_step_drain_of_quiet_closed (isSyncCallSite_project_hblock hcall hnoExtCaught) hq hnext
+
 end BeamcProofs.Top.CutEndToEndSync
