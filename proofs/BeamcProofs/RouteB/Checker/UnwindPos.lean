@@ -491,8 +491,10 @@ theorem enter_of
       (∃ f n, P.prog.opAt fr.func (fr.retOp - 1) = some (.CallFunc f n)) ∨
         ∃ r n, P.prog.opAt fr.func (fr.retOp - 1) = some (.CallInd r n)) :
     ∀ L σs σs' L' (k : Nat), (∀ n, R.T.len = some n → k < n) → P.unw L (L - 1) σs (R.T.st k) →
-      R.UnwPos L (L - 1) k → L' ∈ P.ulens → P.unw L' 0 σs' (R.T.st (k + 1)) → R.UnwPos L' 0 (k + 1) := by
-  intro L σs σs' L' k hk hu _ hL' hu'
+      R.UnwPos L (L - 1) k → L' ∈ P.ulens → P.unw L' 0 σs' (R.T.st (k + 1)) →
+      (∀ fr rest, (R.T.st k).frames = fr :: rest → ¬ CutUnwind.LocalCheckOrLabel P fr.func (fr.retOp - 1)) →
+      R.UnwPos L' 0 (k + 1) := by
+  intro L σs σs' L' k hk hu _ hL' hu' hno_lc
   have hin : InLen R.T.len (k + 1) := fun n hn => hk n hn
   rw [hP] at hu hu'
   have hr := code_last (by have := code_pos hu; omega) hu
@@ -503,7 +505,7 @@ theorem enter_of
     rw [hst] at h
     cases h
   obtain ⟨-, -, ⟨ops', pcs', hf', -, -, -, a, imm, hcmp, himm⟩, site⟩ :=
-    code_frames hu fr (by rw [hfrs]; exact List.mem_cons_self ..)
+    (code_frames hu fr (by rw [hfrs]; exact List.mem_cons_self ..)).resolve_left (hno_lc fr rest hfrs)
   obtain ⟨-, -, -, hpcm, -⟩ := hpost
   have ef : (R.T.st (k + 1)).func = fr.func := by rw [hst]
   have ep : (R.T.st (k + 1)).m.pc = fr.retOp := by rw [hst]; exact hpcm

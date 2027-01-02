@@ -967,7 +967,13 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           show WContract P R (StackR P mabi R row) (wc (.unwind L')) σs' k'
           simp only [WContract, dec_wc]
           obtain rfl : j = L - 1 := by omega
-          refine ⟨hL', hu', by rw [hk1]; exact enter L σs σs' L' k.1 hin hu hp hL' (by rw [← hk1]; exact hu'), ?_⟩
+          refine ⟨hL', hu', by rw [hk1]; exact enter L σs σs' L' k.1 hin hu hp hL' (by rw [← hk1]; exact hu')
+            (fun fr' rest' hfrs hlc => by
+              have hf := RetMach.top_frame st
+              rw [hf] at hfrs
+              injection hfrs with hfr_eq
+              subst hfr_eq
+              exact absurd hlc (fr (by simp [hch]))), ?_⟩
           rw [hσ] at hu' ⊢
           obtain ⟨n, x⟩ := k
           obtain ⟨n', x'⟩ := k'
