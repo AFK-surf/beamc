@@ -1844,7 +1844,7 @@ theorem enter_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : R
       exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1)
       ⟨fun h => by simp [applyCont] at h, fun hl => by
         rw [f3] at hl
-        exact absurd hl (noLocalInd _ _ (by rw [← p3]; rwa [f3] at hop3))⟩
+        exact absurd (p3 ▸ hl) (noLocalInd _ _ (by rw [← p3]; rwa [f3] at hop3))⟩
   · exact ahead3.keep rfl rfl rfl (by rw [E.proc]) (by rw [E.proc]) (by rw [E.proc]) le34
   · show RetChain P _ (R.T.st (j + 4)).func
     rw [E.func]
