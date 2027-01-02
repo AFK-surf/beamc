@@ -11520,4 +11520,163 @@ theorem invokeResolved_nonquiet_drain
       simp only [hh, TracedStep.prepend]
       exact ⟨trD ++ [], _, rfl, by rwa [List.append_nil]⟩
 
+/-- Helper: `TracedStep.prepend tr x = .next ev s'` unpacks `ev = tr ++ ev1` and `x = .next ev1 s'`. -/
+private theorem tracedStep_prepend_next {tr ev : Trace}
+    {x : TracedStep (FullMachine.State World)} {s' : FullMachine.State World}
+    (h : TracedStep.prepend tr x = .next ev s') :
+    ∃ ev1, ev = tr ++ ev1 ∧ x = .next ev1 s' := by
+  cases x with
+  | next ev1 s1 =>
+    simp only [TracedStep.prepend, TracedStep.next.injEq] at h
+    exact ⟨ev1, h.1.symm, congrArg (TracedStep.next ev1) h.2⟩
+  | done _ _ => simp [TracedStep.prepend] at h
+  | blocked _ _ => simp [TracedStep.prepend] at h
+  | stuck => simp [TracedStep.prepend] at h
+
+/-- **Non-quiet `FullMachine.invokeResolved` stays non-quiet `.next` under `drainState`**
+across all 3 export arms (`.function`, `.undefined`, and `.builtin`). -/
+theorem invokeResolved_nonquiet_drain_any
+    {runtime : Runtime World} {exports : FullMachine.Exports}
+    {s s' : FullMachine.State World} {modAtom funAtom : Nat}
+    {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hne : eraseInternalEvents ev ≠ [])
+    (hcont : exports modAtom funAtom args.length = .builtin →
+      ∀ outD procD trD,
+        runtime.callBif (drainProc s.process pending w') s.currentModule modAtom funAtom args =
+          (outD, procD, trD) →
+        match outD with
+        | .returned _ => ∃ dst, mode = .keep dst ∨ mode = .keepMany [dst]
+        | .raised _ => s.frame.handlers ≠ [])
+    (hnext : FullMachine.invokeResolved runtime exports s modAtom funAtom args mode = .next ev s') :
+    ∃ evD s'D,
+      FullMachine.invokeResolved runtime exports (drainState s pending w')
+        modAtom funAtom args mode = .next evD s'D ∧
+      eraseInternalEvents evD ≠ [] := by
+  have hnext0 := hnext
+  unfold FullMachine.invokeResolved at hnext
+  cases hexp : exports modAtom funAtom args.length with
+  | function pc =>
+    rw [hexp] at hnext
+    have hD : FullMachine.invokeResolved runtime exports (drainState s pending w')
+        modAtom funAtom args mode = .next ev (drainState s' pending w') := by
+      unfold FullMachine.invokeResolved
+      rw [hexp]
+      unfold FullMachine.enterCall at hnext ⊢
+      simpa only [FullMachine.State.charge, FullMachine.State.withRegs,
+        drainState, drainProc] using hnext
+    exact ⟨ev, drainState s' pending w', hD, hne⟩
+  | undefined =>
+    rw [hexp] at hnext
+    obtain ⟨hD, _, _⟩ := unwind_drain (pending := pending) (w' := w') hnext
+    refine ⟨ev, drainState s' pending w', ?_, hne⟩
+    unfold FullMachine.invokeResolved
+    rw [hexp]
+    exact hD
+  | builtin =>
+    rw [hexp] at hnext
+    dsimp only at hnext
+    cases hc : runtime.callBif s.process s.currentModule modAtom funAtom args with
+    | mk out rest =>
+      cases rest with
+      | mk proc tr =>
+        rw [hc] at hnext
+        dsimp only at hnext
+        obtain ⟨ev1, rfl, hinner⟩ := tracedStep_prepend_next hnext
+        by_cases htrQ : eraseInternalEvents tr = []
+        · obtain ⟨hcD, _, _⟩ := callBif_drain_of_quiet (pending := pending) (w' := w') htrQ hc
+          rw [eraseInternalEvents_append, htrQ, List.nil_append] at hne
+          unfold FullMachine.invokeResolved
+          rw [hexp]
+          dsimp only
+          change TracedStep.prepend _ _ = _
+          rw [show (drainState s pending w').process = drainProc s.process pending w' from rfl,
+              show (drainState s pending w').currentModule = s.currentModule from rfl, hcD]
+          dsimp only
+          cases out with
+          | returned val =>
+            have hev1 : eraseInternalEvents ev1 ≠ [] := hne
+            cases mode with
+            | keep dst => simp [FullMachine.returnCall] at hinner; obtain ⟨rfl, _⟩ := hinner; simp [eraseInternalEvents] at hev1
+            | keepMany dsts =>
+              rcases dsts with _ | ⟨dst, _ | ⟨o, r⟩⟩ <;> simp [FullMachine.returnCall] at hinner
+              obtain ⟨rfl, _⟩ := hinner; simp [eraseInternalEvents] at hev1
+            | tail =>
+              cases hs : s.stack with
+              | nil => simp [FullMachine.returnCall, FullMachine.returnValue, hs] at hinner
+              | cons k ks =>
+                simp [FullMachine.returnCall, FullMachine.returnValue, hs] at hinner
+                obtain ⟨rfl, _⟩ := hinner; simp [eraseInternalEvents] at hev1
+          | raised exc =>
+            have ⟨hD, _, _⟩ := unwind_drain (pending := pending) (w' := w') hinner
+            exact ⟨tr ++ ev1, drainState s' pending w', by
+              simpa [FullMachine.State.raise, drainState, TracedStep.prepend] using
+                congrArg (TracedStep.prepend tr) hD, by
+              rw [eraseInternalEvents_append, htrQ, List.nil_append]; exact hne⟩
+        · exact invokeResolved_nonquiet_drain hexp ⟨out, proc, tr, hc, htrQ⟩ (hcont hexp) hnext0
+
+/-- **Non-quiet `FullMachine.invokeExport` stays non-quiet `.next` under `drainState`.** -/
+theorem invokeExport_nonquiet_drain_any
+    {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
+    {s s' : FullMachine.State World} {modAtom funAtom : Nat}
+    {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hne : eraseInternalEvents ev ≠ [])
+    (hcont : ∀ m f xs (next : FullMachine.State World),
+      exports m f xs.length = .builtin →
+      ∀ outD procD trD,
+        runtime.callBif (drainProc next.process pending w') next.currentModule m f xs =
+          (outD, procD, trD) →
+        match outD with
+        | .returned _ => ∃ dst, mode = .keep dst ∨ mode = .keepMany [dst]
+        | .raised _ => next.frame.handlers ≠ [])
+    (hnext : FullMachine.invokeExport runtime exports funs s modAtom funAtom args mode = .next ev s') :
+    ∃ evD s'D,
+      FullMachine.invokeExport runtime exports funs (drainState s pending w')
+        modAtom funAtom args mode = .next evD s'D ∧
+      eraseInternalEvents evD ≠ [] := by
+  by_cases ha : runtime.isApply modAtom funAtom args.length = true
+  · rw [FullMachine.invokeExport_of_apply runtime exports funs s mode ha] at hnext
+    rw [FullMachine.invokeExport_of_apply runtime exports funs (drainState s pending w') mode ha]
+    cases hu : FullMachine.unwrapApply runtime modAtom funAtom args with
+    | call m f xs evs cost =>
+      rw [hu] at hnext ⊢
+      rw [state_charge_drainState]
+      obtain ⟨ev1, rfl, h1⟩ := tracedStep_prepend_next hnext
+      obtain ⟨ev2, rfl, h2⟩ := tracedStep_prepend_next h1
+      by_cases hev2Q : eraseInternalEvents ev2 = []
+      · obtain ⟨hD, _, _⟩ := invokeResolved_drain_of_quiet
+          (pending := pending) (w' := w') hev2Q h2
+        exact ⟨(s.charge runtime cost).1 ++ (evs ++ ev2), drainState s' pending w',
+          by simp [hD, TracedStep.prepend], hne⟩
+      · obtain ⟨ev2D, s'D, hD, hneD⟩ := invokeResolved_nonquiet_drain_any
+          (pending := pending) (w' := w') hev2Q (hcont m f xs (s.charge runtime cost).2) h2
+        refine ⟨(s.charge runtime cost).1 ++ (evs ++ ev2D), s'D, ?_, ?_⟩
+        · simp [hD, TracedStep.prepend]
+        · intro heq
+          rw [eraseInternalEvents_append, eraseInternalEvents_append] at heq
+          have hrest := (List.append_eq_nil_iff.mp heq).2
+          exact hneD (List.append_eq_nil_iff.mp hrest).2
+    | localFun funVal m index arity captures xs evs cost =>
+      rw [hu] at hnext ⊢
+      rw [state_charge_drainState]
+      obtain ⟨ev1, rfl, h1⟩ := tracedStep_prepend_next hnext
+      obtain ⟨ev2, rfl, h2⟩ := tracedStep_prepend_next h1
+      obtain ⟨hD, _, _⟩ := enterLocalFun_drain (pending := pending) (w' := w') h2
+      exact ⟨(s.charge runtime cost).1 ++ (evs ++ ev2), drainState s' pending w',
+        by simp [hD, TracedStep.prepend], hne⟩
+    | raise exc evs cost =>
+      rw [hu] at hnext ⊢
+      rw [state_charge_drainState]
+      obtain ⟨ev1, rfl, h1⟩ := tracedStep_prepend_next hnext
+      obtain ⟨ev2, rfl, h2⟩ := tracedStep_prepend_next h1
+      obtain ⟨hD, _, _⟩ := unwind_drain (pending := pending) (w' := w') h2
+      exact ⟨(s.charge runtime cost).1 ++ (evs ++ ev2), drainState s' pending w',
+        by simp [FullMachine.State.raise, drainState, hD, TracedStep.prepend], hne⟩
+  · have haf : runtime.isApply modAtom funAtom args.length = false := by
+      cases h : runtime.isApply modAtom funAtom args.length <;> simp_all
+    rw [FullMachine.invokeExport_of_not_apply runtime exports funs s mode haf] at hnext
+    rw [FullMachine.invokeExport_of_not_apply runtime exports funs (drainState s pending w') mode haf]
+    exact invokeResolved_nonquiet_drain_any hne (hcont modAtom funAtom args s) hnext
+
 end BeamcProofs.Top.CutEndToEndSync
