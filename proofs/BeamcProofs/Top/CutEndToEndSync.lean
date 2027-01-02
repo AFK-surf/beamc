@@ -13794,8 +13794,8 @@ theorem callFun_done_drain_of_bif
     cases target with
     | «local» modAtom index arity =>
       by_cases har : args.length ≠ arity
-      · simp only [har, ↓reduceIte] at ht ⊢; exact raise_done_drain ht
-      · simp only [har, ↓reduceIte] at ht ⊢
+      · rw [if_pos har] at ht ⊢; exact raise_done_drain ht
+      · rw [if_neg har] at ht ⊢
         cases hfe : funs modAtom index with
         | none => simp only [hfe] at ht ⊢; exact raise_done_drain ht
         | some entry =>
@@ -13852,8 +13852,8 @@ theorem callFun_stuck_drain_of_bif
     cases target with
     | «local» modAtom index arity =>
       by_cases har : args.length ≠ arity
-      · simp only [har, ↓reduceIte] at ht ⊢; exact raise_stuck_drain ht
-      · simp only [har, ↓reduceIte] at ht ⊢
+      · rw [if_pos har] at ht ⊢; exact raise_stuck_drain ht
+      · rw [if_neg har] at ht ⊢
         cases hfe : funs modAtom index with
         | none => simp only [hfe] at ht ⊢; exact raise_stuck_drain ht
         | some entry =>
@@ -13979,13 +13979,13 @@ theorem liftGuard_sourceStep_done_drain
     | select sel =>
       dsimp only [LiftGuard.SourceSelect.step] at hdone
       cases sel.operand.read s.frame.regs with
-      | none => simp at hdone
+      | none => cases hdone
       | some val =>
         cases sel.readCases s.frame.regs with
-        | none => simp at hdone
+        | none => cases hdone
         | some cs =>
           simp only [FullMachine.jump] at hdone
-          split_ifs at hdone <;> cases hdone
+          split at hdone <;> cases hdone
     | raise r =>
       dsimp only [LiftGuard.SourceRaise.step] at hdone ⊢
       cases hr : r.reason s.frame.regs with
@@ -14116,7 +14116,7 @@ theorem liftGuard_sourceStep_stuck_drain
         | none => rfl
         | some cs =>
           simp only [FullMachine.jump] at hstuck ⊢
-          split_ifs at hstuck <;> cases hstuck
+          split at hstuck <;> cases hstuck
     | raise r =>
       dsimp only [LiftGuard.SourceRaise.step] at hstuck ⊢
       rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl]
