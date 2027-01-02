@@ -1168,14 +1168,16 @@ private theorem atBarrier_of_pairsAt {X : CutCtx World} {pi ci : Std.Usize}
         have hbk : ∃ key, certcheck_mach.path_check.barrier_key (.CallBif dst m fn bargs exc) = ok (some key) := by
           unfold certcheck_mach.path_check.barrier_key
           simp only [hexc, bind_ok]
-          obtain ⟨v, hv⟩ : ∃ v, mach_verify.segprod.bif_imm m fn (ssa_sym.sym.NONE != ssa_sym.sym.NONE) = ok v := by
+          have hv : ∃ v, mach_verify.segprod.bif_imm m fn (ssa_sym.sym.NONE != ssa_sym.sym.NONE) = ok v := by
             unfold mach_verify.segprod.bif_imm
             simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, bind_ok]
             unfold mach_verify.segprod.two
-            exact ⟨_, by simp [alloc.vec.Vec.new, alloc.vec.Vec.push]⟩
+            exact ⟨_, by simp [alloc.vec.Vec.new, alloc.vec.Vec.push, bind_ok]⟩
+          obtain ⟨v, hv⟩ := hv
           rw [hv]; simp only [bind_ok]
-          have hcl : ∃ v1, alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone bargs = ok v1 :=
-            ⟨bargs, by simp [alloc.vec.CloneVec.clone, Core.Clone.Clone.clone]⟩
+          have hcl : ∃ v1, alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone bargs = ok v1 := by
+            unfold alloc.vec.CloneVec.clone Slice.clone
+            exact ⟨bargs, by simp⟩
           obtain ⟨v1, hv1⟩ := hcl
           rw [hv1]; exact ⟨_, rfl⟩
         obtain ⟨key, hkey⟩ := hbk
