@@ -569,11 +569,11 @@ theorem bsStart_bar_nc {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
     {σs : BeamcProofs.Spec.FullMachine.State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {tr : List (Nat × Nat)}
-    (hA : BeamcProofs.CertCheck.CutChecked.Accepted X pi ci ar0 w0)
-    (ct : BeamcProofs.CertCheck.CutChecked.PathTrace X pi ci tr) {i : Nat} (hlt : i + 1 < tr.length)
+    (hA : BeamcProofs.CertCheck.CutWalk.Accepted X pi ci ar0 w0)
+    (ct : BeamcProofs.CertCheck.CutWalk.PathTrace X pi ci tr) {i : Nat} (hlt : i + 1 < tr.length)
     {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
-    (ht : BeamcProofs.CertCheck.CutChecked.TgtAt X pi ci ar0 w0 i y psT lits)
+    (ht : BeamcProofs.CertCheck.CutWalk.TgtAt X pi ci ar0 w0 i y psT lits)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
     {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
     {cur cur2 : certcheck_mach.Cursor} {ps' : certcheck_mach.path_check.P}
@@ -585,7 +585,7 @@ theorem bsStart_bar_nc {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
       (.Barrier step mach_verify.segprod.B_BS_START imm args) =
         ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (fa2 : BeamcProofs.CertCheck.Walk.Facts ar2)
-    (uq2 : BeamcProofs.CertCheck.ValUniq ar2)
+    (uq2 : BeamcProofs.CertCheck.Walk.ValUniq ar2)
     (sia2 : BeamcProofs.CertCheck.Walk.InArena (ar2, st2))
     {stp : opt_verify.seg.SymStep} {imm' : alloc.vec.Vec U64}
     {args' : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
