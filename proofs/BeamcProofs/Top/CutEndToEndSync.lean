@@ -3948,4 +3948,57 @@ theorem fullSsa_step_drain_of_bif
     | control term => exact fullSsa_execTerm_drain_of_bif hblock.1 hblock.2 hnext
     | ext _ => exact hblock.elim
 
+/-- `FullSsa.execExt` on `.caughtCall` commutes identically with `drainState` whenever the
+protected call term's resolved `.builtin` call commutes with `drainProc` (reusing
+`fullSsa_execTerm_drain_of_bif`). -/
+theorem fullSsa_caughtCall_drain_of_bif
+    {runtime : Runtime World} {p : FullSsa.Program}
+    {s s' : FullMachine.State World} {call : FullSsa.Term} {handler : FullSsa.ExceptionTarget}
+    {ev : Trace} {pending : List (Bool × FullVal)} {w' : World}
+    (hnw : match call with
+      | .recvWait _ _ | .recvWaitForever _ => False
+      | _ => True)
+    (hbif : ∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+      (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+      s1.currentModule = s.currentModule →
+      s1.process.pid = s.process.pid →
+      s1.process.world = s.process.world →
+      s1.process.mailbox = s.process.mailbox →
+      p.exports m f xs.length = .builtin →
+      runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+      runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+        (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr) ∧
+      proc.pid = s1.process.pid ∧ proc.world = s1.process.world)
+    (hnext : FullSsa.execExt runtime p s (.caughtCall call handler) = .next ev s') :
+    FullSsa.execExt runtime p (drainState s pending w') (.caughtCall call handler) =
+      .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  unfold FullSsa.execExt at hnext ⊢
+  by_cases hcond : (!s.frame.handlers.isEmpty || !call.protectable) = true
+  · simp [hcond] at hnext
+  · simp only [show (drainState s pending w').frame.handlers = s.frame.handlers from rfl,
+      hcond, Bool.false_eq_true, ↓reduceIte] at hnext ⊢
+    let sInst : FullMachine.State World :=
+      { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] }
+    have hinstD :
+        { drainState s pending w' with
+          frame := { (drainState s pending w').frame with handlers := [handler.handler] },
+          stack := [] } = drainState sInst pending w' := rfl
+    rw [hinstD]
+    cases ht : FullSsa.execTerm runtime p sInst call with
+    | next tev ts =>
+      rw [ht] at hnext
+      simp only [FullSsa.finishCaughtCall, TracedStep.next.injEq] at hnext
+      obtain ⟨rfl, rfl⟩ := hnext
+      have ⟨htD, hpid, hworld⟩ := fullSsa_execTerm_drain_of_bif (s := sInst)
+        (pending := pending) (w' := w') hnw
+        (fun s1 m f xs out proc tr hm hp hw hmb hexp hcb =>
+          hbif s1 m f xs out proc tr hm hp hw hmb hexp hcb) ht
+      rw [htD]
+      exact ⟨rfl, hpid, hworld⟩
+    | done _ _ => rw [ht] at hnext; simp [FullSsa.finishCaughtCall] at hnext
+    | blocked _ _ => rw [ht] at hnext; simp [FullSsa.finishCaughtCall] at hnext
+    | stuck => rw [ht] at hnext; simp [FullSsa.finishCaughtCall] at hnext
+
 end BeamcProofs.Top.CutEndToEndSync
