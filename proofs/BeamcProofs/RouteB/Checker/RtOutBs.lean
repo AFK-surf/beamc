@@ -300,8 +300,12 @@ theorem bsStart_exec_matchCtx (rt : BeamcProofs.Spec.Runtime World)
     (hctx : s.process.heap[addr]? = some ctx) :
     BeamcProofs.Spec.FullSsa.execPrim rt s ⟨.bsStartMatch, [op], [dst], failBlk⟩ =
       .next [] (s.advance.withRegs (s.frame.regs.write dst (.matchCtx addr))) := by
-  simp [BeamcProofs.Spec.FullSsa.execPrim, hread, BeamcProofs.Spec.Prim.eval,
-    hctx, BeamcProofs.Spec.FullSsa.bindResults]
+  have hev : BeamcProofs.Spec.Prim.eval rt s.currentModule s.process .bsStartMatch [.matchCtx addr] =
+      .values [.matchCtx addr] s.process [] := by
+    simp [BeamcProofs.Spec.Prim.eval]
+    change (s.process.heap[addr]?.map (addr, ·)) ≠ none
+    simp [hctx]
+  simp [BeamcProofs.Spec.FullSsa.execPrim, hread, hev, BeamcProofs.Spec.FullSsa.bindResults]
 
 /-- Source `execPrim .bsStartMatch` jumps silently to `failBlk` when the operand is neither a
 bitstring nor a live match context. -/
@@ -313,14 +317,16 @@ theorem bsStart_exec_fail (rt : BeamcProofs.Spec.Runtime World)
     (hnctx : ∀ addr, v = .matchCtx addr → s.process.heap[addr]? = none) :
     BeamcProofs.Spec.FullSsa.execPrim rt s ⟨.bsStartMatch, [op], [dst], some target⟩ =
       BeamcProofs.Spec.FullMachine.jump rt s target := by
-  cases v with
-  | bitstring slice => exact absurd rfl (hnbs slice)
-  | matchCtx addr =>
-    have hc := hnctx addr rfl
-    simp [BeamcProofs.Spec.FullSsa.execPrim, hread, BeamcProofs.Spec.Prim.eval, hc,
-      BeamcProofs.Spec.TracedStep.prepend]
-  | _ =>
-    simp [BeamcProofs.Spec.FullSsa.execPrim, hread, BeamcProofs.Spec.Prim.eval,
-      BeamcProofs.Spec.TracedStep.prepend]
+  have hev : BeamcProofs.Spec.Prim.eval rt s.currentModule s.process .bsStartMatch [v] =
+      .failed BeamcProofs.Spec.badarg s.process [] := by
+    cases v with
+    | bitstring slice => exact absurd rfl (hnbs slice)
+    | matchCtx addr =>
+      have hc := hnctx addr rfl
+      simp [BeamcProofs.Spec.Prim.eval]
+      change s.process.heap[addr]?.map (addr, ·) = none
+      simp [hc]
+    | _ => rfl
+  simp [BeamcProofs.Spec.FullSsa.execPrim, hread, hev, BeamcProofs.Spec.TracedStep.prepend]
 
 end BeamcProofs.RouteB.Checker.RtOutBs
