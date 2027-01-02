@@ -15172,6 +15172,7 @@ theorem erasableCheck_of_project
   cases p with
   | reference code => exact hblk
   | extended tables blocks =>
+    dsimp only
     simp only [LiftVertical.project, Array.getElem?_mapIdx] at hblk
     cases hb : (blocks m)[pc]? with
     | none => simp [hb] at hblk
@@ -15181,19 +15182,21 @@ theorem erasableCheck_of_project
       cases raw with
       | reference r =>
         simp [LiftVertical.lowerBlock] at hblk
-        rw [hblk]
+        subst hblk; rfl
       | primitive op args writes fail =>
-        cases her <;>
-          simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
+        cases her <;> cases op <;>
+          simp [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt] at hblk
       | caughtPrimitive op args writes handler =>
         cases her <;>
           simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
       | caughtCall call handler =>
         cases her <;>
           simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
-      | select _ _ _ _ =>
+      | select kind operand cases fallback =>
         cases her <;>
-          simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
+          simp [LiftVertical.lowerBlock, CoreToFullSsa.lowerSelect] at hblk
+          <;> cases kind <;> simp [CoreToFullSsa.selectKind] at hblk
+          <;> cases cases <;> simp at hblk
       | landing _ _ =>
         cases her <;>
           simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
@@ -15248,14 +15251,14 @@ theorem atSyncChain_liftSsaExt_to_call_drain
       have h0 := erasableCheck_of_project her hblk
       cases p <;> dsimp only at h0 ⊢ <;> rwa [hm, hpc]
     obtain ⟨tr0, s1, hs1, _, hq0, hpid0, hworld0, hmod1, hpc1⟩ :=
-      erasableCheck_liftSsaExt_drain (p := p) her hstepS [] s.process.world
+      erasableCheck_liftSsaExt_drain (p := p) (s := s) her (by cases p <;> exact hstepS) [] s.process.world
     have hmod1' : s1.currentModule = m := hmod1.trans hm
     have hpc1' : s1.frame.point.pc = pc + 1 := hpc1.trans (congrArg (· + 1) hpc)
     obtain ⟨n, tr, s', seg, segD, hq, hcall', hpid', hworld'⟩ := ih s1 hmod1' hpc1'
     refine ⟨n + 1, tr0 ++ tr, s', .cons hs1 seg, fun pending w' => ?_, ?_, hcall',
       hpid'.trans hpid0, hworld'.trans hworld0⟩
     · obtain ⟨tr0', s1', hs1', hs1D', _, _, _, _, _⟩ :=
-        erasableCheck_liftSsaExt_drain (p := p) her hstepS pending w'
+        erasableCheck_liftSsaExt_drain (p := p) (s := s) her (by cases p <;> exact hstepS) pending w'
       rw [hs1] at hs1'
       cases hs1'
       exact .cons hs1D' (segD pending w')
