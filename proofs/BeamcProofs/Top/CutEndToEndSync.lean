@@ -9325,6 +9325,34 @@ theorem fullSsa_step_drain_of_quiet
               | _ =>
                 obtain ⟨_, b1, hb1, _⟩ := eraseInternalEvents_prepend_left hnext hq
                 simpa [FullMachine.State.charge] using unwind_mailbox_eq hb1
+        | removeTry target =>
+          simp only [FullSsa.execTerm] at hnext
+          cases hh : s.frame.handlers <;> simp [hh] at hnext
+          simp only [FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc] at hnext
+          by_cases hle : target ≤ s.frame.point.pc <;> simp [hle, TracedStep.prepend] at hnext
+          · obtain ⟨-, rfl⟩ := hnext; rfl
+          · obtain ⟨-, rfl⟩ := hnext; rfl
+        | landingPad dst target =>
+          simp only [FullSsa.execTerm] at hnext
+          cases ht : FullMachine.tryCase s.frame.handlers <;> simp [ht] at hnext
+          simp only [FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc,
+            FullMachine.State.withRegs] at hnext
+          by_cases hle : target ≤ s.frame.point.pc <;> simp [hle, TracedStep.prepend] at hnext
+          · obtain ⟨-, rfl⟩ := hnext; rfl
+          · obtain ⟨-, rfl⟩ := hnext; rfl
+        | finishCatch dst target =>
+          simp only [FullSsa.execTerm] at hnext
+          cases hh : s.frame.handlers <;> simp [hh] at hnext
+          simp only [FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc,
+            FullMachine.State.withRegs] at hnext
+          by_cases hle : target ≤ s.frame.point.pc <;> simp [hle, TracedStep.prepend] at hnext
+          · obtain ⟨-, rfl⟩ := hnext; rfl
+          · obtain ⟨-, rfl⟩ := hnext; rfl
+        | checkReductions target =>
+          simp only [FullSsa.execTerm, FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc] at hnext
+          by_cases hle : target ≤ s.frame.point.pc <;> simp [hle, TracedStep.prepend] at hnext
+          · obtain ⟨-, rfl⟩ := hnext; rfl
+          · obtain ⟨-, rfl⟩ := hnext; rfl
         | _ =>
           simp only [FullSsa.execTerm] at hnext
           try simp only [FullMachine.State.charge, FullMachine.jump, FullMachine.State.atPc,
