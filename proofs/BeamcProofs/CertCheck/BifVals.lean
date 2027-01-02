@@ -3247,9 +3247,14 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
                 · obtain ⟨b3, -, h'⟩ := (bind_eq_ok _ _ _).mp h'
                   split at h' <;> exact hother h'
           unfold ssa_sym.ssa.instr_sym_ext at hext
-          simp only [core.option.Option.is_some] at hext
-          rw [if_neg (by decide)] at hext
-          exact absurd hext hbase
+          by_cases h1 : ds0.len = 1#usize
+          · rw [if_pos h1] at hext
+            by_cases h2' : pa0.len = 1#usize
+            · rw [if_pos h2'] at hext
+              simp only [core.option.Option.is_some, ↓reduceIte] at hext
+              exact absurd hext hbase
+            · rw [if_neg h2'] at hext; exact absurd hext hbase
+          · rw [if_neg h1] at hext; exact absurd hext hbase
       subst t0
       obtain ⟨tne, tb, htb, hpar⟩ := prim_handler_ok S.struct small h2.hsb hins
       obtain ⟨hkop, hkimm⟩ := mapGet_barrier_key hkey
@@ -3380,9 +3385,14 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
             simp only [ssa_sym.ssa.instr_sym, core.option.Option.is_some, ↓reduceIte] at h'
             exact hother h'
           unfold ssa_sym.ssa.instr_sym_ext at hext
-          simp only [core.option.Option.is_some] at hext
-          rw [if_neg (by decide)] at hext
-          exact absurd hext hbase
+          by_cases h1 : ds1.len = 1#usize
+          · rw [if_pos h1] at hext
+            by_cases h2' : pa1.len = 1#usize
+            · rw [if_pos h2'] at hext
+              simp only [core.option.Option.is_some, ↓reduceIte] at hext
+              exact absurd hext hbase
+            · rw [if_neg h2'] at hext; exact absurd hext hbase
+          · rw [if_neg h1] at hext; exact absurd hext hbase
       subst t1
       have hlen1 := src_row_mapGet_taken_len_bv hrow (by rw [h2.hbu]; exact h2.hsb) hins huses hsy hsym hkind hkey hpb hexit tne
       have : s3.defs.val.length = rr.val.length := by
@@ -3394,7 +3404,7 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
       rw [hbz] at hb1; cases hb1
       rw [hbs] at hins; cases hins
       have h13 : op = certcheck_mach.path_check.B_BS_START := hbop.trans (bsStart_barrier_key_op_bv hkey)
-      exact absurd h13 nbs
+      exact absurd (by simpa [certcheck_mach.path_check.B_BS_START, mach_verify.segprod.B_BS_START] using h13) nbs
     have notPrim : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .MapGetElements pa1 (some t1)) :=
       fun ds1 pa1 t1 hpr => hnotMap ds1 pa1 t1 (Option.some.inj (hins.symm.trans hpr))
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := (raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais).resolve_right
@@ -3403,16 +3413,16 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
         · obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
           rw [hbz] at hb1; cases hb1
           rw [he] at hins; cases hins
-          unfold certcheck_mach.path_check.barrier_key at hkey
-          obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
-          obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
-          obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
-          have hk := Option.some.inj (Result.ok_injective hkey)
-          apply nd
-          dsimp only at hbop
-          rw [hbop, ← hk]
-          unfold certcheck_mach.path_check.B_CALL_DIRECT mach_verify.segprod.B_CALL_DIRECT
-          rfl
+          have h1 : key.1 = certcheck_mach.path_check.B_CALL_DIRECT := by
+            unfold certcheck_mach.path_check.barrier_key at hkey
+            obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+            obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+            obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+            have hk := Option.some.inj (Result.ok_injective hkey)
+            rw [← hk]
+          exact absurd (by
+            simpa [certcheck_mach.path_check.B_CALL_DIRECT, mach_verify.segprod.B_CALL_DIRECT] using
+              hbop.trans h1) nd
         · exact absurd hpr (notPrim ds1 pa1 t1)
         · exact absurd hbs (notBs ds1 pa1 t1))
     obtain rfl := Option.some.inj (hins0.symm.trans hins)
