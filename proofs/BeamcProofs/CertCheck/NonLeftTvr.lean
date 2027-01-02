@@ -1581,4 +1581,137 @@ theorem bind_params_env_readable_frame {f : BeamcCore.Opt.ssa.SsaFunction}
   obtain ⟨tblk, htblk, -, hrd, -, -, -, hframe, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec h
   exact ⟨hframe w (hnot tblk htblk), hrd⟩
 
+/-- `join_cond_loop0` preserves both `envOf[v]` and `readable[v]` (and never pushes `v` into
+`saved`) for every value `v` not defined by any instruction in block `t`. -/
+theorem join_cond_loop0_env_readable_frame {f : BeamcCore.Opt.ssa.SsaFunction} {t : Std.Usize}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps' : certcheck_mach.path_check.P}
+    {saved saved' : alloc.vec.Vec (Std.Usize × Std.U32)} {k : Std.Usize}
+    (h : certcheck_mach.path_check.join_cond_loop0 ar f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types ps t saved true k = ok (ar', ps', saved', true))
+    (hdefs_sub : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1 ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins)
+    {v : Nat}
+    (hnot : ∀ sb ins, f.blocks.val[t.val]? = some sb → ins ∈ sb.instrs.val →
+      ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins, d.val ≠ v)
+    (hsv0 : ∀ x ∈ saved.val, x.1.val ≠ v) :
+    (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+    ps'.readable.val[v]? = ps.readable.val[v]? ∧
+    ∀ x ∈ saved'.val, x.1.val ≠ v := by
+  unfold certcheck_mach.path_check.join_cond_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P ×
+        alloc.vec.Vec (Std.Usize × Std.U32) × Bool × Std.Usize) =>
+      st.2.2.2.1 = true →
+        (BeamcProofs.SsaSym.Ext.envOf st.2.1)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+        st.2.1.readable.val[v]? = ps.readable.val[v]? ∧
+        ∀ x ∈ st.2.2.1.val, x.1.val ≠ v)
+    (fun (r : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P ×
+        alloc.vec.Vec (Std.Usize × Std.U32) × Bool) =>
+      r.2.2.2 = true →
+        (BeamcProofs.SsaSym.Ext.envOf r.2.1)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+        r.2.1.readable.val[v]? = ps.readable.val[v]? ∧
+        ∀ x ∈ r.2.2.1.val, x.1.val ≠ v) ?_ ?_ _ _ (fun _ => ⟨rfl, rfl, hsv0⟩) h rfl
+  · rintro ⟨ar1, ps1, sv1, ok1, k1⟩ x' I1 step
+    dsimp only at step
+    rcases BeamcProofs.SsaSym.Ext.join_loop0_body step with
+      ⟨ar2, ps2, sv2, ok2, k2, ex, hok1, -, sb, si, hsb, hsi, hj⟩ | ⟨e, -⟩
+    · cases ex
+      intro hok2
+      have hok2' : ok2 = true := hok2
+      subst hok2'
+      obtain ⟨he1, hr1, hsv1⟩ := I1 hok1
+      have hnv : ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations si, d.val ≠ v :=
+        hnot sb si hsb (List.mem_of_getElem? hsi)
+      obtain ⟨he2, hr2⟩ := join_row_env_readable_frame hj hdefs_sub hnv
+      refine ⟨he2.trans he1, hr2.trans hr1, ?_⟩
+      obtain ⟨_, args, ar1', s3, -, -, -, -, his, -, tk⟩ := BeamcProofs.SsaSym.Ext.join_row_true hj
+      rcases tk with ⟨-, -, rfl⟩ | ⟨-, vi, i1, hd, -, -, -, -, -, -, -, u, old, uv, hsv_eq⟩
+      · exact hsv1
+      · intro x hx
+        rw [hsv_eq, List.mem_append, List.mem_singleton] at hx
+        rcases hx with hx | rfl
+        · exact hsv1 x hx
+        · rw [uv]
+          exact hnv vi (hdefs_sub ar1' s3 ar2 si args.deref his (vi, i1) (by rw [hd]; simp))
+    · cases e
+  · rintro ⟨ar1, ps1, sv1, ok1, k1⟩ r I1 step
+    dsimp only at step
+    rcases BeamcProofs.SsaSym.Ext.join_loop0_body step with
+      ⟨ar2, ps2, sv2, ok2, k2, e, -⟩ | ⟨e, -⟩
+    · cases e
+    · cases e; exact I1
+
+/-- `join_cond` (when returning a non-`NONE` condition node) preserves both `envOf[v]` and
+`readable[v]` for every value `v` not defined by any instruction in the joined block. -/
+theorem join_cond_env_readable_frame {ar arJ : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction}
+    {ps psJ : certcheck_mach.path_check.P} {b : Std.Usize}
+    {edges : Aeneas.Std.Slice (BeamcCore.Opt.ssa.BlockId × alloc.vec.Vec Std.U32)} {c2 : Std.U32}
+    (h : certcheck_mach.path_check.join_cond ar f ps b edges = ok (c2, arJ, psJ))
+    (hc : c2 ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE)
+    (hdefs_sub : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1 ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins)
+    {v : Nat}
+    (hnot : ∀ (t : Nat) sb ins, f.blocks.val[t]? = some sb → ins ∈ sb.instrs.val →
+      ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins, d.val ≠ v) :
+    (BeamcProofs.SsaSym.Ext.envOf psJ)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+    psJ.readable.val[v]? = ps.readable.val[v]? := by
+  obtain ⟨t, ar1, ps1, saved, uses, ops, hl0, -, -, -, hl1⟩ :=
+    BeamcProofs.SsaSym.Ext.join_cond_some h hc
+  obtain ⟨he0, hr0, hsv⟩ :=
+    join_cond_loop0_env_readable_frame hl0 hdefs_sub (hnot t.val) (by simp [alloc.vec.Vec.new])
+  have sh := BeamcProofs.SsaSym.Ext.join_loop0_shape hl0 (BeamcProofs.SsaSym.Ext.L0Shape.start ps)
+  have hL1 : psJ.readable = ps1.readable ∧
+      ∀ v' : Nat, (BeamcProofs.SsaSym.Ext.envOf psJ)[v']? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v']? ∨
+        ((BeamcProofs.SsaSym.Ext.envOf psJ)[v']? = some BeamcProofs.SsaSym.NONE ∧
+          ∃ x ∈ saved.val, x.1.val = v') := by
+    unfold certcheck_mach.path_check.join_cond_loop1 at hl1
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun st => st.1.readable = ps1.readable ∧
+        ∀ v' : Nat, (BeamcProofs.SsaSym.Ext.envOf st.1)[v']? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v']? ∨
+          ((BeamcProofs.SsaSym.Ext.envOf st.1)[v']? = some BeamcProofs.SsaSym.NONE ∧
+            ∃ x ∈ saved.val, x.1.val = v'))
+      (fun r => r.readable = ps1.readable ∧
+        ∀ v' : Nat, (BeamcProofs.SsaSym.Ext.envOf r)[v']? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v']? ∨
+          ((BeamcProofs.SsaSym.Ext.envOf r)[v']? = some BeamcProofs.SsaSym.NONE ∧
+            ∃ x ∈ saved.val, x.1.val = v')) ?_ ?_ _ _ ⟨rfl, fun _ => .inl rfl⟩ hl1
+    · rintro ⟨p, q⟩ x' ⟨hpr, hpe⟩ step
+      unfold certcheck_mach.path_check.join_cond_loop1.body at step; dsimp only at step
+      split at step
+      · obtain ⟨⟨qi, qi_v⟩, hq, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨z, back⟩, hm, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨q1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        ok_inj step; subst step
+        have hmem_q : (qi, qi_v) ∈ saved.val := by
+          obtain ⟨lt, he⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hq
+          rw [← he]; exact List.getElem_mem lt
+        have henv_s := BeamcProofs.SsaSym.Ext.env_set_none hm
+        refine ⟨hpr, fun v' => ?_⟩
+        by_cases he : qi.val = v'
+        · subst he
+          refine .inr ⟨?_, ⟨(qi, qi_v), hmem_q, rfl⟩⟩
+          rw [henv_s, List.getElem?_set_self']
+          · simp
+          · have hlt := (sh.2.1 (qi, qi_v) hmem_q).2
+            rw [← (by
+              have := congrArg (·.length) henv_s; exact rfl : (BeamcProofs.SsaSym.Ext.envOf p).length = (BeamcProofs.SsaSym.Ext.envOf p).length)]
+            exact hlt
+        · rw [henv_s, List.getElem?_set_ne he]; exact hpe v'
+      · simp at step
+    · rintro ⟨p, q⟩ r I1 step
+      unfold certcheck_mach.path_check.join_cond_loop1.body at step; dsimp only at step
+      split at step
+      · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        simp at step
+      · ok_inj step; subst step; exact I1
+  refine ⟨?_, by rw [hL1.1]; exact hr0⟩
+  rcases hL1.2 v with e | ⟨-, x, hx, he⟩
+  · exact e.trans he0
+  · exact (hsv x hx he).elim
+
 end BeamcProofs.CertCheck.CutWalk
