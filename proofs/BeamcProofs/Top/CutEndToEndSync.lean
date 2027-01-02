@@ -7098,7 +7098,7 @@ theorem pid_world_of_pairsSync_no_wait
       induction hs with
       | refl => exact ⟨rfl, rfl⟩
       | @next x y z head _ h1 _ ih =>
-        have ⟨hp1, hw1⟩ := htgtPW x z head h1
+        have ⟨hp1, hw1⟩ := htgtPW x y head h1
         exact ⟨ih.1.trans hp1, ih.2.trans hw1⟩
     have _ := quiet
     have _ := covered
