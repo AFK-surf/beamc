@@ -169,6 +169,151 @@ theorem resolver_checked (h : certcheck_mach.path_check.check_program_cut low .L
         cases h3
       · simp at h1
 
+/-- `prop_from_loop` stays in the rejecting state `4#u8`. -/
+private theorem propFromLoop_four
+    (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction) (k : Usize) (hp : Bool) :
+    mach_verify.segprod.prop_from_loop p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1
+      p.ri.sp p.ri.ctx p.ri.reds p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame
+      p.steps p.ends p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret 4#u8 k hp = ok 4#u8 := by
+  unfold mach_verify.segprod.prop_from_loop
+  rw [loop.eq_1]
+  unfold mach_verify.segprod.prop_from_loop.body
+  simp
+
+/-- Skipping leading labels with `past_labels ops 0` reaches a non-label op; if it is not
+`MovRI cret TERM_THE_NON_VALUE`, then `prop_from_loop` starting in state `0` cannot return `3`. -/
+private theorem propFromLoop_ne_three_of_pastLabels
+    (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction)
+    {k m : Usize} {mo : beamc_core.mach.MachOp}
+    (hm : mach_verify.segprod.past_labels (alloc.vec.Vec.deref mf.ops) 0#usize k = ok m)
+    (hmlt : m.val < mf.ops.val.length)
+    (hmo : mf.ops.val[m.val]? = some mo)
+    (hnotmov : mach_verify.segprod.is_mov_value mo p.ri.cret abi.TERM_THE_NON_VALUE = ok false) :
+    ∀ st, mach_verify.segprod.prop_from_loop p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1
+      p.ri.sp p.ri.ctx p.ri.reds p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame
+      p.steps p.ends p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret 0#u8 k false = ok st →
+      st ≠ 3#u8 := by
+  unfold mach_verify.segprod.past_labels mach_verify.segprod.past_labels_loop at hm
+  refine BeamcProofs.RouteB.Checker.PropAtBlock.loop_ind
+    (fun k1 => mach_verify.segprod.past_labels_loop.body (alloc.vec.Vec.deref mf.ops) 0#usize k1)
+    (fun x : Usize => mf.ops.val.length - x.val)
+    (fun x => ∀ st, mach_verify.segprod.prop_from_loop p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1
+      p.ri.sp p.ri.ctx p.ri.reds p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame
+      p.steps p.ends p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret 0#u8 x false = ok st →
+      st ≠ 3#u8)
+    (fun y => y = m → ∀ st, mach_verify.segprod.prop_from_loop p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1
+      p.ri.sp p.ri.ctx p.ri.reds p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame
+      p.steps p.ends p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret 0#u8 y false = ok st →
+      st ≠ 3#u8)
+    ?_ k m (fun _ => id) hm rfl
+  intro x hI
+  constructor
+  · intro y hy rfl st hst
+    unfold mach_verify.segprod.past_labels_loop.body at hy
+    dsimp only at hy
+    split at hy
+    · rename_i hlt_s
+      obtain ⟨op, hop, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨b, hb, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      have hbf : b = false := by cases b <;> simp at hy ⊢
+      subst hbf
+      have hx_eq : x = y := Result.ok_injective hy
+      subst hx_eq
+      have hlt_x : x < alloc.vec.Vec.len mf.ops := by
+        simpa [alloc.vec.Vec.len, deref_val] using hlt_s
+      have hop' : mf.ops.val[x.val]? = some op := by
+        obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hop
+        rw [deref_val] at lt eq
+        rw [List.getElem?_eq_getElem lt, eq]
+      obtain rfl : op = mo := Option.some.inj (hop'.symm.trans hmo)
+      unfold mach_verify.segprod.prop_from_loop at hst
+      rw [loop.eq_1] at hst
+      unfold mach_verify.segprod.prop_from_loop.body at hst
+      simp only [show (0#u8 : U8) < 3#u8 by decide, ↓reduceIte, hlt_x] at hst
+      have hidx_v : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp) mf.ops x = ok mo := by
+        unfold alloc.vec.Vec.index core.slice.index.SliceIndexUsizeSlice
+        simpa [Slice.index_usize] using hop
+      rw [hidx_v, bind_ok] at hst
+      have hnotlab : ∀ lab, mo ≠ .Label lab := by
+        intro lab hlab; subst hlab
+        unfold mach_verify.segprod.is_plain_label at hb
+        obtain ⟨u, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        have : u ≥ 0#usize := by change (0#usize : Usize).val ≤ u.val; exact Nat.zero_le _
+        simp [this] at hb
+      cases mo with
+      | Label lab => exact absurd rfl (hnotlab lab)
+      | MovRI dst imm =>
+        have hbad : ¬ (dst = p.ri.cret ∧ imm = abi.TERM_THE_NON_VALUE) := by
+          intro ⟨hd, hi⟩; subst hd; subst hi
+          simp [mach_verify.segprod.is_mov_value] at hnotmov
+        simp only [↓reduceIte] at hst
+        by_cases hd : dst = p.ri.cret
+        · have hi : imm ≠ abi.TERM_THE_NON_VALUE := fun hi => hbad ⟨hd, hi⟩
+          simp only [hd, ↓reduceIte, hi, bind_ok] at hst
+          obtain ⟨x', _, hst⟩ := (bind_eq_ok _ _ _).mp hst
+          have h4 := propFromLoop_four p mf x' false
+          have : st = 4#u8 := Result.ok_injective (hst.symm.trans h4)
+          rw [this]; decide
+        · simp only [hd, ↓reduceIte, bind_ok] at hst
+          obtain ⟨x', _, hst⟩ := (bind_eq_ok _ _ _).mp hst
+          have h4 := propFromLoop_four p mf x' false
+          have : st = 4#u8 := Result.ok_injective (hst.symm.trans h4)
+          rw [this]; decide
+      | _ =>
+        simp only [bind_ok, show ¬ ((0#u8 : U8) > 0#u8) by decide, ↓reduceIte] at hst
+        obtain ⟨x', _, hst⟩ := (bind_eq_ok _ _ _).mp hst
+        have h4 := propFromLoop_four p mf x' false
+        have : st = 4#u8 := Result.ok_injective (hst.symm.trans h4)
+        rw [this]; decide
+    · rename_i hge_s
+      have hx_eq : x = y := Result.ok_injective hy
+      subst hx_eq
+      exact absurd hmlt (by have : ¬ (x.val < mf.ops.val.length) := by simpa [deref_val] using hge_s; exact this)
+  · intro x' hx rfl st hst
+    unfold mach_verify.segprod.past_labels_loop.body at hx
+    dsimp only at hx
+    split at hx
+    · rename_i hlt_s
+      obtain ⟨op, hop, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨b, hb, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      cases b with
+      | false => simp at hx
+      | true =>
+        simp only [↓reduceIte] at hx
+        obtain ⟨x1, hx1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        cases Result.ok_injective hx
+        have hlab : ∃ lab, op = .Label lab := by
+          cases op <;> simp [mach_verify.segprod.is_plain_label] at hb
+          exact ⟨_, rfl⟩
+        obtain ⟨lab, rfl⟩ := hlab
+        have hlt_x : x < alloc.vec.Vec.len mf.ops := by
+          simpa [alloc.vec.Vec.len, deref_val] using hlt_s
+        unfold mach_verify.segprod.prop_from_loop at hst
+        rw [loop.eq_1] at hst
+        unfold mach_verify.segprod.prop_from_loop.body at hst
+        simp only [show (0#u8 : U8) < 3#u8 by decide, ↓reduceIte, hlt_x] at hst
+        have hidx_v : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp) mf.ops x = ok (.Label lab) := by
+          unfold alloc.vec.Vec.index core.slice.index.SliceIndexUsizeSlice
+          simpa [Slice.index_usize] using hop
+        rw [hidx_v, bind_ok] at hst
+        obtain ⟨ci, _, hst⟩ := (bind_eq_ok _ _ _).mp hst
+        by_cases hcut : (ci != opt_verify.seg.NONE) = true
+        · simp only [hcut, ↓reduceIte, bind_ok] at hst
+          obtain ⟨x2, _, hst⟩ := (bind_eq_ok _ _ _).mp hst
+          have h4 := propFromLoop_four p mf x2 false
+          have : st = 4#u8 := Result.ok_injective (hst.symm.trans h4)
+          rw [this]; decide
+        · simp only [hcut, ↓reduceIte, bind_ok, hx1] at hst
+          exact hI (by
+            have h1v : (1#usize : Usize).val = 1 := rfl
+            obtain ⟨x1', hx1', hv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1 (Usize.add_spec (x := x) (y := 1#usize)
+              (by have := (BeamcProofs.Ssa.vidx_ok _ _ _ hop).1; rw [deref_val] at this; have := mf.ops.property; omega))
+            have : x1.val = x.val + 1 := by
+              rw [Result.ok_injective (hx1.symm.trans hx1')]; simpa [h1v] using hv
+            have : x.val < mf.ops.val.length := by simpa [alloc.vec.Vec.len] using hlt_x
+            omega) rfl st hst
+    · simp at hx
+
 /-- On Linux x86-64, `not_prop = ok true` implies `prop_block ≠ ok true` when `label_pos` agrees with `labels`. -/
 private theorem propBlock_ne_of_notProp {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {labels : Slice Usize} {l : U32}
@@ -192,6 +337,7 @@ private theorem propBlock_ne_of_notProp {p : mach_verify.segprod.Prod} {mf : Bea
   obtain ⟨m, hm, hnp⟩ := (bind_eq_ok _ _ _).mp hnp
   split at hnp
   · simp at hnp
+  rename_i hmlt_s
   obtain ⟨mo, hmo, hnp⟩ := (bind_eq_ok _ _ _).mp hnp
   obtain ⟨b, hb, hnp⟩ := (bind_eq_ok _ _ _).mp hnp
   have hbf : b = false := by
@@ -205,8 +351,7 @@ private theorem propBlock_ne_of_notProp {p : mach_verify.segprod.Prod} {mf : Bea
   have ei6 : i6 = i3 := Result.ok_injective (hi6.symm.trans hi3)
   have hlpos : p.label_pos.val[l.val]? = some i6 := by
     apply hpos
-    have ⟨lt, eq⟩ : i2.val < labels.val.length ∧ labels.val[i2.val]'lt = i6 :=
-      BeamcProofs.Ssa.vidx_ok _ _ _ (show Slice.index_usize labels i2 = ok i6 from hi6)
+    obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ (show Slice.index_usize labels i2 = ok i6 from hi6)
     rw [← ei2, List.getElem?_eq_getElem lt, eq]
   unfold mach_verify.segprod.prop_block at hp
   obtain ⟨j0, hj0, hp⟩ := (bind_eq_ok _ _ _).mp hp
@@ -226,8 +371,7 @@ private theorem propBlock_ne_of_notProp {p : mach_verify.segprod.Prod} {mf : Bea
     · rename_i hge
       exfalso
       have hlt := (List.getElem?_eq_some_iff.mp hlpos).1
-      simp only [alloc.vec.Vec.len] at hge
-      omega
+      exact hge (by change j0.val < p.label_pos.val.length; rw [ej0]; exact hlt)
   subst hat_eq
   split at hp
   · simp at hp
@@ -235,20 +379,17 @@ private theorem propBlock_ne_of_notProp {p : mach_verify.segprod.Prod} {mf : Bea
   have ej1 : j1 = i7 := Result.ok_injective (hj1.symm.trans hi7)
   subst ej1
   unfold mach_verify.segprod.prop_from at hp
-  obtain ⟨m', hm', hp⟩ := (bind_eq_ok _ _ _).mp hp
-  have em' : m' = m := Result.ok_injective (hm'.symm.trans hm)
-  subst em'
-  split at hp
-  · simp at hp
-  obtain ⟨mo', hmo', hp⟩ := (bind_eq_ok _ _ _).mp hp
-  have emo' : mo' = mo := by
-    have e1 := BeamcProofs.Ssa.vidx_ok _ _ _ hmo
-    have e2 := BeamcProofs.Ssa.vidx_ok _ _ _ hmo'
-    rw [BeamcProofs.Ssa.deref_val] at e1
-    exact Option.some.inj (by rw [← e2.2, ← List.getElem?_eq_getElem e2.1, List.getElem?_eq_getElem e1.1, e1.2])
-  subst emo'
-  rw [hb] at hp
-  cases Result.ok_injective hp
+  obtain ⟨st, hst, hp⟩ := (bind_eq_ok _ _ _).mp hp
+  have hst3 : st = 3#u8 := by
+    cases h : (st = 3#u8) <;> simp_all
+  have hmlt : m.val < mf.ops.val.length := by
+    have : ¬ (m.val ≥ mf.ops.val.length) := by simpa [deref_val] using hmlt_s
+    omega
+  have hmo' : mf.ops.val[m.val]? = some mo := by
+    obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo
+    rw [deref_val] at lt eq
+    rw [List.getElem?_eq_getElem lt, eq]
+  exact propFromLoop_ne_three_of_pastLabels p mf hm hmlt hmo' hb st hst hst3
 
 /-- On Linux x86-64, `calls_checked`'s `r0` equals `cret` (`0#u8`). -/
 private theorem r0_eq_cret_x86 {ri : beamc_core.mach.RegInfo}
@@ -324,9 +465,9 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     have hq3_max : q.val + 3 ≤ Usize.max :=
       Nat.le_trans (Nat.le_of_lt hq3_ok) mf.ops.property
     obtain ⟨q1, -, hq1v⟩ := add_ex' q 1#usize (by have : (1#usize : Usize).val = 1 := rfl; omega)
-    obtain ⟨q2, hi1, hq2v⟩ := add_ex' q1 1#usize (by rw [hq1v]; have : (1#usize : Usize).val = 1 := rfl; omega)
-    obtain ⟨q3, hi2, hq3v⟩ := add_ex' q1 2#usize (by rw [hq1v]; have : (2#usize : Usize).val = 2 := rfl; omega)
     have hq1v' : q1.val = q.val + 1 := hq1v
+    obtain ⟨q2, hi1, hq2v⟩ := add_ex' q1 1#usize (by rw [hq1v']; have : (1#usize : Usize).val = 1 := rfl; omega)
+    obtain ⟨q3, hi2, hq3v⟩ := add_ex' q1 2#usize (by rw [hq1v']; have : (2#usize : Usize).val = 2 := rfl; omega)
     have hq2v' : q2.val = q.val + 2 := by rw [hq2v, hq1v]; rfl
     have hq3v' : q3.val = q.val + 3 := by rw [hq3v, hq1v]; rfl
     refine ⟨em, .inl (.inr ⟨r, n, l_chk, q1, target,
@@ -378,7 +519,10 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
           rw [← e, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]
         rw [if_pos (by change (alloc.vec.Vec.deref labels).val.length ≤ j.val; rw [deref_val, ej]; exact hsm)] at hnp
         cases Result.ok_injective hnp
-      simp [mach_verify.segprod.eq_target, opt_verify.seg.NONE, hne_tgt]
+      have hcond_eq : mach.Cond.Insts.CoreCmpPartialEqCond.eq beamc_core.mach.Cond.Eq beamc_core.mach.Cond.Eq = ok true := by
+        simp [mach.Cond.Insts.CoreCmpPartialEqCond.eq]
+      simp [mach_verify.segprod.eq_target, hcond_eq, bind_ok]
+      simpa [opt_verify.seg.NONE] using hne_tgt
     · change mach_verify.segprod.prop_block (W g).p0 (W g).mf target ≠ ok true
       rw [em]
       exact propBlock_ne_of_notProp (by rwa [hcret_val]) hpos_tbl
