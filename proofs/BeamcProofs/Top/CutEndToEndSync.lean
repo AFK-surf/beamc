@@ -8946,4 +8946,116 @@ theorem extPrim_eval_drain_of_quiet
       (try simp at h) <;>
       simp_all [drainProc]
 
+/-- **Any quiet `FullSsa.execPrim` step on a non-mailbox, non-`send` primitive commutes
+unconditionally with `drainState`** (leaving `process.mailbox` at `enqueueAll s.process.mailbox
+pending` and `process.world` at `w'`). -/
+theorem fullSsa_execPrim_drain_of_quiet
+    {runtime : Runtime World} {s s' : FullMachine.State World}
+    {block : FullSsa.PrimBlock} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hnm : isNonMailboxPrim block.op)
+    (hq : eraseInternalEvents ev = [])
+    (hnext : FullSsa.execPrim runtime s block = .next ev s') :
+    FullSsa.execPrim runtime (drainState s pending w') block =
+      .next ev { s' with process := { s'.process with world := w',
+        mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } } ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  unfold FullSsa.execPrim at hnext ⊢
+  cases hargs : block.args.mapM (FullSsa.Operand.read s.frame.regs) with
+  | none => simp [hargs] at hnext
+  | some args =>
+    simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hargs] at hnext ⊢
+    cases he : block.op.eval runtime s.currentModule s.process args with
+    | malformed => simp [he] at hnext
+    | values defs proc tr =>
+      rw [he] at hnext
+      cases hb : FullSsa.bindResults s.frame.regs block.replacements defs with
+      | none => simp [hb] at hnext
+      | some params =>
+        simp only [hb, FullMachine.State.advance, FullMachine.State.withRegs,
+          TracedStep.next.injEq] at hnext
+        obtain ⟨rfl, rfl⟩ := hnext
+        have ⟨hdev, hpid, hworld⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w') hnm hq).1 he
+        simp only [show (drainState s pending w').currentModule = s.currentModule from rfl, hdev,
+          hb, FullMachine.State.advance, FullMachine.State.withRegs, drainState, drainProc]
+        exact ⟨rfl, hpid, hworld⟩
+    | failed exc proc tr =>
+      rw [he] at hnext
+      cases hf : block.failBlock with
+      | some target =>
+        simp only [hf, FullMachine.jump, FullMachine.State.charge,
+          FullMachine.State.atPc] at hnext
+        by_cases hle : target ≤ s.frame.point.pc
+        · simp only [hle, ↓reduceIte, TracedStep.prepend, TracedStep.next.injEq] at hnext
+          obtain ⟨rfl, rfl⟩ := hnext
+          rw [eraseInternalEvents_append] at hq
+          have ⟨hdev, hpid, hworld⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w')
+            hnm (List.append_eq_nil_iff.mp hq).1).2 he
+          simp only [show (drainState s pending w').currentModule = s.currentModule from rfl, hdev,
+            hf, FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc,
+            drainState, drainProc, hle, ↓reduceIte, TracedStep.prepend]
+          exact ⟨rfl, hpid, hworld⟩
+        · simp only [hle, ↓reduceIte, TracedStep.prepend, TracedStep.next.injEq] at hnext
+          obtain ⟨rfl, rfl⟩ := hnext
+          rw [eraseInternalEvents_append] at hq
+          have ⟨hdev, hpid, hworld⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w')
+            hnm (List.append_eq_nil_iff.mp hq).1).2 he
+          simp only [show (drainState s pending w').currentModule = s.currentModule from rfl, hdev,
+            hf, FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc,
+            drainState, drainProc, hle, ↓reduceIte, TracedStep.prepend]
+          exact ⟨rfl, hpid, hworld⟩
+      | none =>
+        simp only [hf, FullMachine.State.raise] at hnext
+        obtain ⟨_, b, hb, hbQ⟩ := eraseInternalEvents_prepend_left hnext hq
+        have ⟨huD, hpid, hworld⟩ := unwind_drain (pending := pending) (w' := w') hb
+        have htrQ : eraseInternalEvents tr = [] := by
+          simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
+          rw [← hnext.1, eraseInternalEvents_append] at hq
+          exact (List.append_eq_nil_iff.mp hq).1
+        have ⟨hdev, hpid0, hworld0⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w')
+          hnm htrQ).2 he
+        simp only [show (drainState s pending w').currentModule = s.currentModule from rfl, hdev,
+          hf, FullMachine.State.raise, drainState, drainProc]
+        have huD' : FullMachine.unwind
+            { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending }
+            exc s.frame s.stack = .next b { s' with process := { s'.process with world := w',
+              mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } } := by
+          have hgen : ∀ (stk : List FullMachine.Continuation) (fr : FullMachine.Frame)
+              (mb : Mailbox),
+              FullMachine.unwind proc exc fr stk = .next b s' →
+              FullMachine.unwind { proc with world := w', mailbox := mb } exc fr stk =
+                .next b { s' with process := { s'.process with world := w', mailbox := mb } } := by
+            intro stk
+            induction stk with
+            | nil =>
+              intro fr mb hu
+              cases hh : fr.handlers with
+              | nil => simp [FullMachine.unwind, hh] at hu
+              | cons h hs =>
+                simp only [FullMachine.unwind, hh, TracedStep.next.injEq] at hu ⊢
+                obtain ⟨rfl, rfl⟩ := hu
+                exact ⟨rfl, rfl⟩
+            | cons cont rest ih =>
+              intro fr mb hu
+              cases hh : fr.handlers with
+              | cons h hs =>
+                simp only [FullMachine.unwind, hh, TracedStep.next.injEq] at hu ⊢
+                obtain ⟨rfl, rfl⟩ := hu
+                exact ⟨rfl, rfl⟩
+              | nil =>
+                cases hc : cont.callHandler with
+                | some h =>
+                  simp only [FullMachine.unwind, hh, hc, TracedStep.next.injEq] at hu ⊢
+                  obtain ⟨rfl, rfl⟩ := hu
+                  exact ⟨rfl, rfl⟩
+                | none =>
+                  simp only [FullMachine.unwind, hh, hc] at hu ⊢
+                  exact ih cont.frame mb hu
+          exact hgen s.stack s.frame (CertCheck.WorldAhead.enqueueAll s.process.mailbox pending) hb
+        have htr : tr ++ b = ev := by
+          simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
+          exact hnext.1
+        exact ⟨by rw [huD']; simp [TracedStep.prepend, htr], hpid.trans hpid0, hworld.trans hworld0⟩
+
 end BeamcProofs.Top.CutEndToEndSync
