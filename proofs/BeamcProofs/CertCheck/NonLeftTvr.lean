@@ -2387,6 +2387,13 @@ theorem src_term_edge_envOf_len_bars {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov h) (fun e => by cases Result.ok_injective e)
     replace h := BeamcProofs.SsaSym.Ext.iteB_f hov h
     have hn : (f.blocks.val[bu.val]'lt).term = .TailCallDirect f.id args := by rw [heq, htm]
+    rw [hn] at h; dsimp only at h
+    obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases hb1 : b1
+    case true =>
+      have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t hb1 h)
+      simp at e
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hb1 h
     rw [hn] at h
     obtain ⟨tv, htv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     dsimp only [ssa_sym.ssa.term_sym] at htv
