@@ -491,7 +491,9 @@ theorem noStub_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : N
       | CallRt s n =>
         rcases hs.2.2.2.2.2 s n rfl with rfl | rfl <;>
           (simp only [MachEv.Prog.opAt] at hcal1; cases Option.some.inj hcal1; simp [ResolverCallee] at hcr1)
-      | _ => simp_all [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt]
+      | GrowStack _ =>
+        simp only [MachEv.Prog.opAt] at hcal1; cases Option.some.inj hcal1; simp [ResolverCallee] at hcr1
+      | _ => simp_all [MachEv.Prog.opAt]
     · obtain ⟨⟨c1, hcal1, _⟩, -⟩ := hr1
       simp only [MachEv.AbiTable.calleeAt, opOf] at hcal1 hop
       rw [hop] at hcal1; simp at hcal1
