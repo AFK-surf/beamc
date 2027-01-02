@@ -2,8 +2,7 @@ import BeamcProofs.CertCheck.CutInv
 
 open Aeneas Std Result
 open BeamcCore.CertCheck
-open BeamcProofs.Spec (FullVal)
-open BeamcProofs.FullSsa (State)
+open BeamcProofs.Spec FullMachine
 
 namespace BeamcProofs.CertCheck.CutWalk
 
