@@ -206,15 +206,16 @@ private theorem src_walk_hsrc_edge_term
       | Jump d a' => exact .inl (.inl ⟨d, a', rfl⟩)
       | Branch c t1 a1 t2 a2 => exact .inl (.inr ⟨c, t1, a1, t2, a2, rfl⟩)
       | Switch val kind cs df da => exact .inr ⟨val, kind, cs, df, da, rfl⟩
-      | _ =>
+      | Return _ | Raise _ _ | Unreachable =>
         rw [htm] at h
         simp only [ssa_sym.ssa.term_sym, Std.bind_ok] at h
-        repeat (first
+        first
           | (exact absurd h (by simp))
-          | (obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h)
-          | (split at h)
-          | (simp only [ControlFlow.cont.injEq, ControlFlow.done.injEq,
-              Result.ok.injEq, Prod.mk.injEq, reduceCtorEq] at h))
+          | (obtain ⟨ts, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+             cases ts <;> simp at h)
+      | TailCallApply _ _ | TailCallBif _ _ _ | TailCallDirect _ _ =>
+        rw [htm] at h
+        rcases BeamcProofs.SsaSym.Ext.src_tail_apply_out h with ⟨_, e⟩ | ⟨-, _, _, _, e, -⟩ <;> cases e
     · replace h := BeamcProofs.SsaSym.Ext.iteB_t hb1 h; simp at h
   · replace h := BeamcProofs.SsaSym.Ext.iteB_t hov h; simp at h
 
