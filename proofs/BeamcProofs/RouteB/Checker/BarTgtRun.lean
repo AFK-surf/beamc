@@ -1104,6 +1104,7 @@ theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
       ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term)
     (notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64))
+    (notBs : op ≠ certcheck_mach.path_check.B_BS_START := by decide)
     (stOk : BarStackOk P g cl.pos.val (R.T.st k.1)) :
     CallTgt (P.X g) eC (homeCsr P.arch P.prog σv) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
       (R.T.st k.1) (R.T.st kr) pi ci ar0 w0 ((P.X g).segs.val[ci.val]'H.hs) y psT ps' ar st cur step ar2 st2 cur2 ∧
@@ -1132,7 +1133,7 @@ theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     (onlyR.places _) (by rintro _ ⟨q, -, rfl⟩; rfl) ?_ (by rintro off ⟨q, -, h⟩; cases h)
     (fun bar hb q hq u hu => .inl (resTy bar hb q hq u hu))
     (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 gcG H.path.2.2.1 H.path.2.1 H.tgt H.hpc hs
-      ((S.fn g hg).fwd ci hs) H.iter H.event H.facts2 notMap) stOk
+      ((S.fn g hg).fwd ci hs) H.iter H.event H.facts2 notMap (hnoBs := notBs)) stOk
   · exact ⟨T.1, T.2, one⟩
   rintro _ ⟨q, hq, rfl⟩
   obtain rfl := List.mem_singleton.mp hq
@@ -1207,6 +1208,7 @@ theorem barTgt_back (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
       ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term)
     (notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64))
+    (notBs : op ≠ certcheck_mach.path_check.B_BS_START := by decide)
     (stOk : BarStackOk P g cl.pos.val (R.T.st k.1)) :
     CallTgt (P.X g) eC (homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
       (R.T.st k.1) (R.T.st kr) pi ci ar0 w0 ((P.X g).segs.val[ci.val]'H.hs) y psT ps' ar st cur step ar2 st2 cur2 ∧
@@ -1217,7 +1219,7 @@ theorem barTgt_back (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
       ∃ x, BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 x q.val) := by
   obtain ⟨pc, seenB⟩ := back_at S hg frame H hop sc ha BS.answer cb
   exact barTgt_core R0 gcG S r x86 hg G B hmf frame epo pwo H sc named ha BS hk hin trav pc cb mv (by rw [seenB]) rfl
-    rfl (hv.imp id fun ⟨h1, h2⟩ => ⟨h1, h2, notMap⟩) resTy notMap stOk
+    rfl (hv.imp id fun ⟨h1, h2⟩ => ⟨h1, h2, notMap⟩) resTy notMap notBs stOk
 
 /-- `barTgt_back` at a `CallFunc`: a compiled callee's or the direct builtin thunk's. -/
 theorem barTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r : RunStat R)
@@ -1242,6 +1244,7 @@ theorem barTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
       ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term)
     (notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64))
+    (notBs : op ≠ certcheck_mach.path_check.B_BS_START := by decide)
     (stOk : BarStackOk P g cl.pos.val (R.T.st k.1)) :
     CallTgt (P.X g) eC (homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
       (R.T.st k.1) (R.T.st kr) pi ci ar0 w0 ((P.X g).segs.val[ci.val]'H.hs) y psT ps' ar st cur step ar2 st2 cur2 ∧
@@ -1251,7 +1254,7 @@ theorem barTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (
     (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q, bar.results.val = [q] →
       ∃ x, BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 x q.val) :=
   barTgt_back R0 gcG S r x86 hg G B hmf frame epo pwo H (.inr ⟨f, n, hop, np⟩) (.inl ⟨f, hop⟩) named ha BS hk hin trav
-    cb mv hv resTy notMap stOk
+    cb mv hv resTy notMap notBs stOk
 
 /-- **The target's half at the return of a call** (`CallTgt`: BAR-TGT), at one accepted run of the call's step, with the
 prophecy of the returned word. `cb`: the machine back from the callee; `hv`: the returned word is a term's. -/
