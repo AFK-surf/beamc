@@ -13301,7 +13301,7 @@ theorem fullBeam_exec_done_drain
             have huD := unwind_done_drain (pending := pending) (w' := w') hu
             rw [show (drainState s pending w').frame = s.frame from rfl,
                 show (drainState s pending w').stack = s.stack from rfl]
-            simp [drainProc, TracedStep.prepend, huD]
+            simpa only [drainProc, TracedStep.prepend] using congrArg (TracedStep.prepend tr) huD
   | jump pc =>
     dsimp only [FullBeam.exec] at hdone
     unfold FullMachine.jump at hdone
@@ -13310,13 +13310,18 @@ theorem fullBeam_exec_done_drain
     dsimp only [FullBeam.exec, FullMachine.pushHandler] at hdone
     cases h : s.frame.handlers <;> simp [h] at hdone
   | tryEnd _ =>
-    dsimp only [FullBeam.exec, FullMachine.tryEnd] at hdone
-    cases h : s.frame.handlers <;> simp [h] at hdone
-  | tryCase _ =>
-    dsimp only [FullBeam.exec, FullMachine.tryCase] at hdone
+    dsimp only [FullBeam.exec, FullMachine.tryEnd, FullMachine.popHandler] at hdone
     cases h : s.frame.handlers with
     | nil => simp [h] at hdone
     | cons hd tl => simp [h] at hdone; split at hdone <;> cases hdone
+  | tryCase _ =>
+    dsimp only [FullBeam.exec, FullMachine.tryCase] at hdone
+    cases h : s.frame.caught with
+    | none => simp [h] at hdone
+    | some p =>
+      rcases p with ⟨hd, exc⟩
+      simp only [h] at hdone
+      split at hdone <;> cases hdone
   | tryCaseEnd arg =>
     dsimp only [FullBeam.exec] at hdone ⊢
     cases harg : arg.read s.frame.regs with
@@ -13331,15 +13336,17 @@ theorem fullBeam_exec_done_drain
     dsimp only [FullBeam.exec, FullMachine.pushHandler] at hdone
     cases h : s.frame.handlers <;> simp [h] at hdone
   | catchEnd _ =>
-    dsimp only [FullBeam.exec, FullMachine.catchEnd] at hdone ⊢
-    cases h : s.frame.handlers with
-    | nil => simp [h] at hdone
-    | cons hd tl =>
-      simp only [h] at hdone ⊢
-      split at hdone <;> (try cases hdone)
-      · exact hdone
-      · simp only [FullMachine.State.raise] at hdone ⊢
-        exact unwind_done_drain (pending := pending) (w' := w') hdone
+    dsimp only [FullBeam.exec, FullMachine.catchEnd] at hdone
+    cases h : s.frame.caught with
+    | none =>
+      simp only [h, FullMachine.popHandler] at hdone
+      cases hh : s.frame.handlers with
+      | nil => simp [hh] at hdone
+      | cons hd tl => simp [hh] at hdone; split at hdone <;> cases hdone
+    | some p =>
+      rcases p with ⟨hd, exc⟩
+      simp only [h] at hdone
+      split at hdone <;> cases hdone
   | raise cls reason stacktrace =>
     dsimp only [FullBeam.exec] at hdone ⊢
     cases hr : reason.read s.frame.regs with
@@ -13358,8 +13365,10 @@ theorem fullBeam_exec_done_drain
     | none => rw [hargs] at hdone; cases hdone
     | some vs =>
       rw [hargs] at hdone; dsimp only at hdone
-      unfold FullMachine.callLocal at hdone
-      cases mode <;> simp at hdone <;> (try split at hdone <;> cases hdone)
+      unfold FullMachine.callLocal FullMachine.enterCall at hdone
+      cases mode <;> simp [TracedStep.prepend] at hdone
+      all_goals
+        cases hst : s.frame.regs.writeMany _ _ <;> simp [hst] at hdone
   | callExt m f args mode =>
     dsimp only [FullBeam.exec] at hdone ⊢
     cases hargs : args.mapM (FullBeam.Src.read s.frame.regs) with
