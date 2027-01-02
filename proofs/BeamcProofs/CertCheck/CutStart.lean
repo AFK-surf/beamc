@@ -326,8 +326,10 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
     isplit h
     · ok_inj h; exact absurd h.1 valid_ne_sync.symm
     pb h as b_sr with hb_sr
-    isplit h
-    · ok_inj h; exact absurd h.1 valid_ne_sync.symm
+    cases b_sr
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      ok_inj h; exact absurd h.1 valid_ne_sync.symm
+    simp only [↓reduceIte] at h
     rcases tend with _ | se
     · change ok _ = _ at h; ok_inj h; exact absurd h.1 valid_ne_end.symm
     rcases se with ⟨block, _⟩ | _ | _ | _ | _
