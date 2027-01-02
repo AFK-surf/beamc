@@ -585,7 +585,7 @@ theorem kept_here (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) (h
       | rtCall _ hc' _ _ => simp [MachEv.AbiTable.calleeAt, hop'] at hc'
       | frameNop _ _ _ => exact ⟨rfl, rfl⟩
       | frameExit _ _ _ post => exact ⟨rfl, post.2.2.2.2.2.1⟩
-      | _ => all_goals (try rw [hop'] at *; simp_all)
+      | _ => (try rw [hop'] at *; simp_all)
     obtain ⟨hfn1, hpc1⟩ := hpc_of hstep hopm
     obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨imm_c, hcmp1, -⟩, -, -, -⟩ :=
       BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
@@ -642,12 +642,6 @@ theorem kept_silent (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) 
     have hsi : R.T.st i = movePc (R.T.st k0) c.pos.val := hsi
     have hfi : (R.T.st i).func = g := by rw [hsi]; exact hf
     have hpi : (R.T.st i).m.pc = c.pos.val := by rw [hsi]; rfl
-    have nst : ¬ InStub P R.T.st i := by
-      rintro ⟨i0, sb, hi0, hat, nobk⟩
-      rcases Nat.lt_or_ge i0 k0 with h | h
-      · exact run.stub ⟨i0, sb, h, hat, fun m a b => nobk m a (by omega)⟩
-      · exact onGoto_noStub (pass i0 h hi0).goto sb hat
-    have hnstub : ∀ sb, ¬ AtStub P (R.T.st i) sb := fun sb hat => nst ⟨i, sb, Nat.le_refl i, hat, fun _ a b => by omega⟩
     have hnres : ¬ AtResolver P (R.T.st i) := by
       rintro ⟨⟨_, h, -⟩, -⟩
       rw [hfi, hpi, off] at h
@@ -661,7 +655,7 @@ theorem kept_silent (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) 
       obtain ⟨n, rfl⟩ : ∃ n, i = k0 + n := ⟨i - k0, by omega⟩
       rw [show k0 + n + 1 - k0 = n + 1 by omega]
       exact evs_last R.T n k0 fun m h1 h2 =>
-        silent_off (R.T.step m (hlen m (by show m < k0 + n + 1; omega))) (pass m h1 h2).call
+        silent_off (R.T.step m (hlen m (by show m < k1; omega))) (pass m h1 h2).call
     by_cases hB1 : B P R.T.st (i + 1)
     · obtain rfl : k1 = i + 1 := by
         rcases Nat.lt_or_ge (i + 1) k1 with h | h
@@ -707,12 +701,12 @@ theorem kept_silent (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) 
         kept_step htbl (R.T.step (i + 1) hin) st2 k1'.ahead k1'.alive (keep (i + 1) hin st2)
       have kt := k1'.trans k2'
       have hev2 : ev = R.T.ev i ++ R.T.ev (i + 1) := by
-        rw [hev, show i + 2 - k0 = (i + 1 - k0) + 1 by omega]
-        unfold BeamcProofs.Top.Traj.evs
-        rw [List.flatMap_append]
-        change R.T.evs k0 (i + 1 - k0) ++ _ = _
-        rw [h_ev_i]
-        simp [show k0 + (i + 1 - k0) = i + 1 by omega]
+        have hsplit : ∀ n m, R.T.evs m (n + 1) = R.T.evs m n ++ R.T.ev (m + n) := by
+          intro n; induction n with
+          | zero => intro m; simp [WTrace.evs]
+          | succ n ih => intro m; simp [WTrace.evs, ih, List.append_assoc, Nat.add_assoc]
+        rw [hev, show i + 2 - k0 = (i + 1 - k0) + 1 by omega, hsplit, h_ev_i,
+          show k0 + (i + 1 - k0) = i + 1 by omega]
       refine ⟨?_, .inr ⟨i, c.pos.val, rfl, hin, hsi, off_i, st1, off_i1, st2⟩⟩
       rw [hev2]
       exact ⟨kt.quiet, kt.ahead, kt.alive, kt.frames.trans (by rw [hsi]), kt.outcome.trans (by rw [hsi]),
