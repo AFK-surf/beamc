@@ -11806,7 +11806,8 @@ theorem callFun_nonquiet_drain_any
       · rw [if_neg hlen] at h2 ⊢
         cases hfun : funs modAtom index with
         | none =>
-          rw [hfun] at h2 ⊢
+          rw [hfun] at h2
+          dsimp only at h2 ⊢
           obtain ⟨hD, _, _⟩ := unwind_drain (pending := pending) (w' := w') h2
           exact ⟨(s.charge runtime 1).1 ++ ([.evFunCall (.local modAtom index arity) args] ++ ev2),
             drainState s' pending w', by
@@ -11814,7 +11815,8 @@ theorem callFun_nonquiet_drain_any
                   .next ev2 (drainState s' pending w') := hD
               rw [hD']; rfl, hne⟩
         | some entry =>
-          rw [hfun] at h2 ⊢
+          rw [hfun] at h2
+          dsimp only at h2 ⊢
           by_cases hsig : entry.signature = ⟨arity, captures.length⟩
           · rw [if_pos hsig] at h2 ⊢
             unfold FullMachine.enterCall at h2 ⊢
