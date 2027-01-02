@@ -4789,15 +4789,13 @@ theorem relSeg_lowCut_of_srcPlus_base
       CutCompose.low P.runtime P.code s = .next hd σ1 ∧
       tr = hd ++ tl ∧
       RelSeg (lowCut P.runtime P.prog.f0Adm drainPrefix P.code) s n tr s' := by
-  have go : ∀ {a b : FullMachine.State World} {e : Trace},
+  let rec go : ∀ {a b : FullMachine.State World} {e : Trace},
       (RouteB.Checker.CutWhole.semW P mabi R).SrcSteps a e b →
-      ∃ k, RelSeg (lowCut P.runtime P.prog.f0Adm drainPrefix P.code) a k e b := by
-    intro a b e hs
-    induction hs with
-    | refl _ => exact ⟨0, .nil _⟩
-    | step h1 _ ih =>
-      obtain ⟨k, hk⟩ := ih
-      exact ⟨k + 1, .cons (.inl h1) hk⟩
+      ∃ k, RelSeg (lowCut P.runtime P.prog.f0Adm drainPrefix P.code) a k e b
+    | _, _, _, .refl _ => ⟨0, .nil _⟩
+    | _, _, _, .step h1 rest =>
+      let ⟨k, hk⟩ := go rest
+      ⟨k + 1, .cons (.inl h1) hk⟩
   obtain ⟨σ1, hd, tl, h1, h2, rfl⟩ := h
   obtain ⟨k, hk⟩ := go h2
   exact ⟨k + 1, σ1, hd, tl, Nat.succ_pos _, h1, rfl, .cons (.inl h1) hk⟩
