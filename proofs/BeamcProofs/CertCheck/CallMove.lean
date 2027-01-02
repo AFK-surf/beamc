@@ -1132,22 +1132,50 @@ private theorem atBarrier_of_pairsAt {X : CutCtx World} {pi ci : Std.Usize}
       rw [h2.hbu] at hblk'
       have eblk : blk' = sb := Option.some.inj (hblk'.symm.trans h2.hsb)
       subst eblk
+      have key_not_addSub : ∀ {ins' : BeamcCore.Opt.ssa.SsaInstr} {key'} {ar2 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena}
+          {ps ps1 : certcheck_mach.path_check.P} {w w1 : Std.U64} {r : alloc.vec.Vec Std.U32},
+          certcheck_mach.path_check.barrier_key ins' = ok (some key') →
+          certcheck_mach.path_check.pair_barrier ar2 X.f X.cert.paths.val[pi.val] ps key' w = ok (some r, ar3, ps1, w1) →
+          ps.bars.val[ps.next_bar.val]? = some bar →
+          BeamcProofs.SsaSym.Ext.addSub ins' = false := by
+        intro ins' key' ar2 ar3 ps ps1 w w1 r hk' hp' hb'
+        obtain ⟨bar', hb'', eo, -⟩ := BeamcProofs.CertCheck.CutWalk.pair_bar_op_imm hp'
+        rw [hb'] at hb''; cases hb''
+        cases ins' <;> simp only [BeamcProofs.SsaSym.Ext.addSub]
+        · unfold certcheck_mach.path_check.barrier_key at hk'
+          simp only [bind_ok] at hk'
+          split at hk'
+          · obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
+            obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
+            have e := Option.some.inj (Result.ok_injective hk')
+            have := congrArg Prod.fst e
+            exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inl h)
+          · cases Result.ok_injective hk'
+        · unfold certcheck_mach.path_check.barrier_key at hk'
+          simp only [bind_ok] at hk'
+          split at hk'
+          · obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
+            obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
+            have e := Option.some.inj (Result.ok_injective hk')
+            have := congrArg Prod.fst e
+            exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inr h)
+          · cases Result.ok_injective hk'
+        · unfold certcheck_mach.path_check.barrier_key at hk'
+          simp only [bind_ok] at hk'
+          split at hk'
+          · obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
+            obtain ⟨_, -, hk'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk'
+            have e := Option.some.inj (Result.ok_injective hk')
+            have := congrArg Prod.fst e
+            exact absurd (hop.symm.trans (eo.trans this.symm)) nm
+          · cases Result.ok_injective hk'
       rcases hbr with ⟨-, s3, arb, -, -, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, hins_eq, -, -, -, -⟩
       · rcases hbn with ⟨-, key, _, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, key, _, _, _, _, _, hkey, hpb, -⟩
-        · have hnas : BeamcProofs.SsaSym.Ext.addSub ins = false := by
-            by_contra h
-            have h' := Bool.eq_true_of_not_eq_false h
-            obtain ⟨b'', hb'', eo, -⟩ := BeamcProofs.CertCheck.CutWalk.pair_bar_op_imm hpb
-            rw [hbar] at hb''; cases hb''
-            cases ins <;> simp [BeamcProofs.SsaSym.Ext.addSub] at h'
-            all_goals
-              unfold certcheck_mach.path_check.barrier_key at hkey
-              try simp at hkey
+        · have hnas := key_not_addSub hkey hpb hbar
           have hnfs : BeamcProofs.SsaSym.Ext.funArityPrim ins = false :=
             BeamcProofs.CertCheck.CutWalk.pair_notFunArity hpb hkey hbar (by rwa [hop, himm])
           exact .inl ⟨k'.val, ins, key, hins', at1.pc, hkey, hnas, hnfs⟩
-        · have hnas : BeamcProofs.SsaSym.Ext.addSub ins = false := by
-            cases ins <;> simp [BeamcProofs.SsaSym.Ext.addSub]
+        · have hnas := key_not_addSub hkey hpb hbar
           have hnfs : BeamcProofs.SsaSym.Ext.funArityPrim ins = false :=
             BeamcProofs.CertCheck.CutWalk.pair_notFunArity hpb hkey hbar (by rwa [hop, himm])
           exact .inl ⟨k'.val, ins, key, hins', at1.pc, hkey, hnas, hnfs⟩
@@ -1160,12 +1188,36 @@ private theorem atBarrier_of_pairsAt {X : CutCtx World} {pi ci : Std.Usize}
     rcases tk with ⟨_, _, key, _, _, _, _, _, hkey, hpb, -⟩ |
       ⟨_, _, key, _, _, _, _, hkey, hpb, -⟩
     · have hnas : BeamcProofs.SsaSym.Ext.addSub ins = false := by
-        cases ins <;> simp [BeamcProofs.SsaSym.Ext.addSub]
+        obtain ⟨bar', hb'', eo, -⟩ := BeamcProofs.CertCheck.CutWalk.pair_bar_op_imm hpb
+        rw [hbar] at hb''; cases hb''
+        cases ins <;> simp only [BeamcProofs.SsaSym.Ext.addSub] <;>
+          (unfold certcheck_mach.path_check.barrier_key at hkey; simp only [bind_ok] at hkey;
+           split at hkey
+           · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+             obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+             have := congrArg Prod.fst (Option.some.inj (Result.ok_injective hkey))
+             first
+             | exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inl h)
+             | exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inr h)
+             | exact absurd (hop.symm.trans (eo.trans this.symm)) nm
+           · cases Result.ok_injective hkey)
       have hnfs : BeamcProofs.SsaSym.Ext.funArityPrim ins = false :=
         BeamcProofs.CertCheck.CutWalk.pair_notFunArity hpb hkey hbar (by rwa [hop, himm])
       exact .inl ⟨z.2.2.2.1.val, ins, key, hins, at1.pc, hkey, hnas, hnfs⟩
     · have hnas : BeamcProofs.SsaSym.Ext.addSub ins = false := by
-        cases ins <;> simp [BeamcProofs.SsaSym.Ext.addSub]
+        obtain ⟨bar', hb'', eo, -⟩ := BeamcProofs.CertCheck.CutWalk.pair_bar_op_imm hpb
+        rw [hbar] at hb''; cases hb''
+        cases ins <;> simp only [BeamcProofs.SsaSym.Ext.addSub] <;>
+          (unfold certcheck_mach.path_check.barrier_key at hkey; simp only [bind_ok] at hkey;
+           split at hkey
+           · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+             obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+             have := congrArg Prod.fst (Option.some.inj (Result.ok_injective hkey))
+             first
+             | exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inl h)
+             | exact absurd (hop.symm.trans (eo.trans this.symm)) fun h => na (Or.inr h)
+             | exact absurd (hop.symm.trans (eo.trans this.symm)) nm
+           · cases Result.ok_injective hkey)
       have hnfs : BeamcProofs.SsaSym.Ext.funArityPrim ins = false :=
         BeamcProofs.CertCheck.CutWalk.pair_notFunArity hpb hkey hbar (by rwa [hop, himm])
       exact .inl ⟨z.2.2.2.1.val, ins, key, hins, at1.pc, hkey, hnas, hnfs⟩
