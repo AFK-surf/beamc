@@ -201,7 +201,8 @@ abbrev StartBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryP
       BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 y.2.1 vn ∧
       MovedInv X pi ci ar0 w0 vn y.1 y.2.1.moved.val y.2.1.epoch npin
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (ma pi ar0 w0) ∧
-      CurPinned psT y.2.1 npin) ∧
+      CurPinned psT y.2.1 npin ∧
+      TermValRegs X pi y.1 y.2.1 vn σs) ∧
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin ∧
     (BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) ∧
       BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch) ∧
@@ -649,7 +650,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
   have hpsT_lits : psT.lits = lits := by rw [hps0_eq]; rfl
   refine ⟨Zn, _, npinC, (by rw [hpsT_lits, seen_zero (by first | rfl | simp)]; exact hcoC), hzi.zin,
     ⟨hpctx, BeamcProofs.CertCheck.PendFreeStart.vnLane_ret (by rw [hval]; exact hvl), hsl0,
-      ?_, hmv, hcpC⟩,
+      ?_, hmv, hcpC, ?_⟩,
     hpp.keep (List.prefix_refl _) fun x hx hnf => by
       obtain ⟨k, w, -, -, hw⟩ := (hpp x hx).resolve_left fun ⟨j, hj⟩ => hnf j hj
       exact (moreC x w hw).trans hw.symm,
@@ -664,6 +665,41 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
     exact BeamcProofs.CertCheck.PendFreeStart.retVn_start
       (pw := pw pi ar0 w0) (ps := startP env rd lits bf br tr al) (vn := E'.valNode)
       rfl hpr hov4 hsr_w
+  · intro _ _ w v x hw hwv hvx hnr
+    have hw_st : w ∈ st.terms.val := by
+      rcases (BeamcProofs.CertCheck.ApplySrcProjs.apply_src_projs_tts_sub hasp).1 w hw with h0 | ⟨q, hq, hqw⟩
+      · exact h0
+      · exfalso
+        have hword := (hpw w q hq hqw).1
+        rw [BeamcProofs.CertCheck.CutWalk.WordNode] at hword
+        rw [hwv] at hword; cases hword
+    obtain ⟨ov, hu3, -⟩ := BeamcProofs.CertCheck.StartTerms.terms_startRun hsr fa3.2.2.1 w hw_st
+    have hov_eq : ov = v := by
+      have h34s := BeamcProofs.CertCheck.AddSound.prefix_getElem? (g4.1.trans p4s) hu3
+      rw [hwv] at h34s; cases h34s; rfl
+    subst hov_eq
+    have hsr_w : BeamcProofs.CertCheck.PendFreeStart.StartRead (alloc.vec.Vec.deref rd) ar3 w.val := by
+      have hrl := scov w.val (.inl (.inr (.inr (.inr (.inr ⟨w, hw_st, rfl⟩)))))
+      exact (hrl ar3 ⟨List.prefix_refl _, fun h => h⟩ hco.2.2.2.2.1.noOvf hco.2.2.2.2.1.small
+        fa3.1) w.val .refl
+        (by rw [BeamcProofs.CertCheck.Rebuild.w_plain hu3 (by simp [decodeLeaf])]; rfl)
+    have hrv : E'.valNode w.val = some (.Term, x) := by
+      rwa [BeamcProofs.CertCheck.PendFreeStart.retVn_start
+        (pw := pw pi ar0 w0) (ps := startP env rd lits bf br tr al) (vn := E'.valNode)
+        rfl hpr hov4 hsr_w] at hvx
+    have hden := hlink w.val .Term x (by rw [← hval]; exact hrv)
+    have hEv : Es.val ov.val = some x := by
+      unfold BeamcProofs.SsaSym.denote at hden
+      simp only [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, hu3, Option.map_some] at hden
+      exact hden
+    have henvP := henv (startP env rd lits bf br tr al) rfl rfl
+    have henv_none : (BeamcProofs.SsaSym.Ext.envOf (startP env rd lits bf br tr al))[ov.val]? = some BeamcProofs.SsaSym.NONE := by
+      obtain ⟨hread, ⟨k, hk⟩⟩ := hsr_w
+      have := BeamcProofs.CertCheck.CutWalk.StartRun.env_eq hsr
+      unfold BeamcProofs.SsaSym.Ext.envOf
+      simp [List.getElem?_map, hk, this]
+    have hreg := (henvP.2.1 ov henv_none hsr_w.1).1 hnr
+    rw [hEv] at hreg; exact hreg.symm
   intro arS0 psS0 wS0 hs
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', stM', env', rd', lits', ar4', br', bf', tr', sp', ar4s, st2s, ps0, ar5, st3, ps, cur,
     tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hsm', hbf', hsp', hasp, hloop, hmem, hh1,
