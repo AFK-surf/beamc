@@ -12104,7 +12104,7 @@ theorem liftGuard_sourceStep_nonquiet_drain_any
       rw [hfetch] at hstep hnext
       rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
         show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hfetch]
-      exact fullBeam_exec_nonquiet_drain_any hstep hne
+      exact fullBeam_exec_nonquiet_drain_any (by cases ins <;> first | exact hstep | trivial) hne
         (fun mm ff xs next md _ => hcont mm ff xs next md)
         (fun op args dsts fail _ => hexec code op args dsts fail rfl) hnext
   | extended tables code =>
@@ -12120,7 +12120,7 @@ theorem liftGuard_sourceStep_nonquiet_drain_any
         dsimp only [LiftGuard.sourceStep] at hnext ⊢
         rw [hfetch] at hnext
         rw [hfetchD]
-        exact fullBeam_exec_nonquiet_drain_any hstep hne
+        exact fullBeam_exec_nonquiet_drain_any (by cases ins <;> first | exact hstep | trivial) hne
           (fun mm ff xs next md _ => hcont mm ff xs next md)
           (fun op args dsts fail _ => hexec tables op args dsts fail rfl) hnext
       | guard _ =>
