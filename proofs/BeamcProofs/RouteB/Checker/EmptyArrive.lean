@@ -1763,8 +1763,22 @@ theorem notCut_macro
         exact nhnd ⟨j, by omega, hlt6, hnh.1, hnh.2⟩
       by_contra hne6
       exact (nB (j + 6) (by omega) (by omega) (b_of_handlerChk hnh.1 hnh.2)).elim
-    rw [hk'6] at na
-    exact na (.inr (.inr (.inr (.inr (.inr ⟨j, rfl, hnh.1, hnh.2⟩)))))
+    rw [hk'6] at hcut
+    obtain ⟨⟨c1, hcal1, hcr1⟩, q1, hq1, hsh1⟩ := hnh.1
+    obtain ⟨hpc6, hfn6, -⟩ := MacroWindow.handler_chk hP (hin.le (by omega)) ⟨⟨c1, hcal1, hcr1⟩, q1, hq1, hsh1⟩ hnh.2
+    obtain ⟨-, hres1⟩ := BeamcProofs.Sim.F0.step_call' hcal1 (τ.step j (hin.le (by omega)))
+    obtain ⟨⟨-, hfn1, -⟩, -, -⟩ := hres1
+    rw [hP.next c1 hcr1] at hfn1
+    obtain ⟨_, l_chk, -, hlbl_chk, -, -, hno_cut⟩ :=
+      BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_not_cut_stub hsh1
+    obtain ⟨⟨hg6, e6, hlt6, hpc6'⟩, -⟩ := hcut
+    have hfg6 : (τ.st j).func = (τ.st (j + 6)).func := (hfn6.trans hfn1).symm
+    have hpc_eq : cutPc (P.X (τ.st (j + 6)).func) e6 = q1.val + 4 := by
+      rw [← hpc6', hpc6, hq1]
+    have his : IsCut (P.W (τ.st (j + 6)).func).p0 l_chk :=
+      (CL _ hg6 e6 hlt6).2 l_chk (by rw [hpc_eq, ← hfg6]; exact hlbl_chk)
+    rw [← hfg6] at his
+    simp [IsCut, hno_cut] at his
   have hk' : k' = j + 1 := by
     rcases Nat.lt_or_ge (j + 1) k' with h | h
     · by_cases hinh : InHandler P τ.st (j + 1)
@@ -1775,8 +1789,22 @@ theorem notCut_macro
             exact nhnd ⟨i0, by omega, hlt6, hr, hz⟩
           by_contra hne6
           exact (nB (i0 + 6) (by omega) (by omega) (b_of_handlerChk hr hz)).elim
-        rw [hk'6] at na
-        exact (na (.inr (.inr (.inr (.inr (.inr ⟨i0, rfl, hr, hz⟩)))))).elim
+        rw [hk'6] at hcut
+        obtain ⟨⟨c1, hcal1, hcr1⟩, q1, hq1, hsh1⟩ := hr
+        obtain ⟨hpc6, hfn6, -⟩ := MacroWindow.handler_chk hP (hin.le (by omega)) ⟨⟨c1, hcal1, hcr1⟩, q1, hq1, hsh1⟩ hz
+        obtain ⟨-, hres1⟩ := BeamcProofs.Sim.F0.step_call' hcal1 (τ.step i0 (hin.le (by omega)))
+        obtain ⟨⟨-, hfn1, -⟩, -, -⟩ := hres1
+        rw [hP.next c1 hcr1] at hfn1
+        obtain ⟨_, l_chk, -, hlbl_chk, -, -, hno_cut⟩ :=
+          BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_not_cut_stub hsh1
+        obtain ⟨⟨hg6, e6, hlt6, hpc6'⟩, -⟩ := hcut
+        have hfg6 : (τ.st i0).func = (τ.st (i0 + 6)).func := (hfn6.trans hfn1).symm
+        have hpc_eq : cutPc (P.X (τ.st (i0 + 6)).func) e6 = q1.val + 4 := by
+          rw [← hpc6', hpc6, hq1]
+        have his : IsCut (P.W (τ.st (i0 + 6)).func).p0 l_chk :=
+          (CL _ hg6 e6 hlt6).2 l_chk (by rw [hpc_eq, ← hfg6]; exact hlbl_chk)
+        rw [← hfg6] at his
+        simp [IsCut, hno_cut] at his
       · exact (nB _ (by omega) h (b_of_produced hpr hst hw hnh hinh)).elim
     · omega
   subst hk'

@@ -57,8 +57,7 @@ def Arrived (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop
     (∀ l, opOf P (st i) ≠ some (.Jmp l)) ∧ (∀ g, opOf P (st i) ≠ some (.TailJmpFunc g)) ∧
     (∀ r, opOf P (st i) ≠ some (.TailJmpInd r)) ∧ (st (i + 1)).frames.length ≤ (st i).frames.length) ∨
   (∃ i, k = i + 1 ∧ AtEnd P (st i) ∧ (st (i + 1)).frames.length < (st i).frames.length) ∨
-  (∃ i, k = i + 1 ∧ HandlerJump P (st i) ∧ (st (i + 1)).frames.length ≤ (st i).frames.length) ∨
-  HandlerChk P st k
+  ∃ i, k = i + 1 ∧ HandlerJump P (st i) ∧ (st (i + 1)).frames.length ≤ (st i).frames.length
 
 /-- **The state is at a `handler_jcc` `Jcc`** (`pos - 5` is a `CallRt ApplyMfa` with `resolver_handler_call_at = ok true`):
 its taken branch to a cut pushes `Float [Reg cret := NONE]` before `End Edge` (`segprod.rs:3165`). -/
