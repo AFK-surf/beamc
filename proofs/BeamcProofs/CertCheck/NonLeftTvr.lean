@@ -2875,39 +2875,44 @@ theorem notStartRd_of_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   · obtain ⟨_, hnd_eq⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
     simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hnd_eq] using h0
   · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
-    have hp2 := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
+    obtain ⟨_, hp2⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
     have h2 : NotStartRd ps2 v := by
-      simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp2.1, hp2.2, hp1] using h0
+      simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp2, hp1] using h0
     exact notStartRd_of_cleared hcl h2
   · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
     have h1 : NotStartRd ps1 v := by
       simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp1] using h0
-    -- `prim_bo_row` with `takes = true` ends with `Cleared` (and preserves `readable` or clears it)
     unfold certcheck_mach.path_check.prim_bo_row at hbo
     obtain ⟨_, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-    obtain ⟨b1, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-    cases b1
-    · change ok _ = _ at hbo; ok_inj hbo; simp at hbo
-    obtain ⟨b2, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-    cases b2
-    · change ok _ = _ at hbo; ok_inj hbo; simp at hbo
-    obtain ⟨⟨c, ps2, w2, ar4⟩, hex, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-    have hp2 := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
-    have h2 : NotStartRd ps2 v := by
-      simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp2.1, hp2.2] using h1
-    change (ite _ _ _) = _ at hbo
-    rw [ite_eq_iff] at hbo
-    rcases hbo with ⟨_, hbo⟩ | ⟨_, hbo⟩
-    · ok_inj hbo; simp at hbo
-    change (ite _ _ _) = _ at hbo
-    rw [ite_eq_iff] at hbo
-    rcases hbo with ⟨_, hbo⟩ | ⟨_, hbo⟩
-    · ok_inj hbo; simp at hbo
-    obtain ⟨ps3, hcd, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-    ok_inj hbo
-    have hps' : ps' = ps3 := hbo.2.2.1.symm
-    rw [hps']
-    exact clear_defs_notStartRd hcd h2
+    split at hbo
+    · simp at hbo
+    · obtain ⟨⟨_, _⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+      obtain ⟨_, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+      obtain ⟨_, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+      obtain ⟨⟨_, ar4⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+      change (if ar4.overflow = true then _ else _) = _ at hbo
+      split at hbo
+      · simp at hbo
+      · obtain ⟨⟨o, ps2⟩, hnd, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+        obtain ⟨_, hp2⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
+        have h2 : NotStartRd ps2 v := by
+          simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp2] using h1
+        cases o with
+        | none => simp at hbo
+        | some x =>
+          obtain ⟨_, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+          split at hbo
+          · obtain ⟨⟨_, ar5, _⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+            change (if ar5.overflow = true then _ else _) = _ at hbo
+            split at hbo
+            · simp at hbo
+            · split at hbo
+              · obtain ⟨ps3, hcd, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+                have e := Result.ok_injective hbo
+                simp only [Prod.mk.injEq] at e
+                rw [← e.2.2.1]; exact clear_defs_notStartRd hcd h2
+              · simp at hbo
+          · simp at hbo
 
 /-- Any `src_block` returning a non-`Bad` result preserves `NotStartRd` (for `o = Edge` with
 `more = true` or `more = false`, `o = Exit`, and `o = Raise`). -/
@@ -2939,8 +2944,9 @@ theorem src_block_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   obtain ⟨_, arm, sb, fr, nfail, ar1, ps1, w1, left, k1, -, -, hsb, hfr, -, chain, -, hmid⟩ := body
   have hps2 : NotStartRd ps2 v := by
     rcases hmid with ⟨hl, -, rfl, -⟩ | ⟨hl, -, ps3, st3, ⟨i2, -, hterm⟩, -, rfl⟩
-    · rcases Relation.ReflTransGen.cases_tail chain with rfl | ⟨mid, hpre, hlast⟩
-      · exact h0
+    · rcases Relation.ReflTransGen.cases_tail chain with e | ⟨mid, hpre, hlast⟩
+      · simp only [Prod.mk.injEq] at e
+        rw [← e.2.1]; exact h0
       · rcases mid with ⟨arM, psM, wM, kM, lM⟩
         obtain ⟨_, hlm, takes, r, arX, psX, wX, leftX, stX, kX, htakes, hrow, hleft, -, hkX, heq⟩ :=
           blk_cont hlast
@@ -2966,8 +2972,9 @@ theorem src_block_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf] using notStartRd_of_src_row_taken hrow hmid0
     · have hps1 : NotStartRd ps1 v :=
         blkRun_notStartRd chain rfl hl hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne h0
-      rcases tail with ⟨t, a, rfl, _⟩ | ⟨⟨⟨t, rfl⟩ | ⟨c, r, rfl⟩⟩, -, rfl⟩
-      · rcases (BeamcProofs.SsaSym.Ext.src_term_edge hterm hsb).2 with hj | hs | ⟨args, htd⟩
+      rcases tail with ⟨t, a, ho_eq, _⟩ | ⟨⟨⟨t, ho_eq⟩ | ⟨c, r, ho_eq⟩⟩, -, rfl⟩
+      · subst ho_eq
+        rcases (BeamcProofs.SsaSym.Ext.src_term_edge hterm hsb).2 with hj | hs | ⟨args, htd⟩
         · simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf] using
             src_term_edge_notStartRd hsb (.inl hj) hterm hps1
         · simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf] using
@@ -2996,21 +3003,23 @@ theorem src_block_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           · ok_inj hterm
             simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hterm.2.2.1] using hps1
           · ok_inj hterm; simp at hterm
-      · by_cases hlt : BeamcProofs.RouteB.Cut.Word.LeftTerm sb.term
+      · subst ho_eq
+        by_cases hlt : BeamcProofs.RouteB.Cut.Word.LeftTerm sb.term
         · obtain ⟨_, _, _, _, _, _, hpb, -, -, -⟩ := BeamcProofs.SsaSym.Ext.src_term_left hterm hsb hlt
           obtain ⟨_, _, hp_eq⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
           simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp_eq] using hps1
         · obtain ⟨_, _, -, -, -, -, -, hps_eq, -⟩ := BeamcProofs.SsaSym.Ext.src_term_exit hterm hsb hlt
           simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hps_eq] using hps1
-      · obtain ⟨_, _, _, -, -, -, -, -, -, hps_eq⟩ := BeamcProofs.SsaSym.Ext.src_term_raise hterm hsb
+      · subst ho_eq
+        obtain ⟨_, _, _, -, -, -, -, -, -, hps_eq⟩ := BeamcProofs.SsaSym.Ext.src_term_raise hterm hsb
         simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hps_eq] using hps1
   rcases tail with ⟨t, a, rfl, ⟨-, -, -, hbp⟩ | ⟨-, -, rfl⟩⟩ | ⟨-, -, rfl⟩
   · exact bind_params_notStartRd hbp
       (fun x hx => by
         rcases hmid with ⟨_, -, rfl, -⟩ | ⟨_, -, ps3, st3, ⟨i2, -, hterm⟩, -, rfl⟩
         · exact absurd rfl (by simp)
-        · exact hbp_ne ar1 f px ps1 b i2 w1 t a ar' ps3 w' hterm x hx)
-      (fun d _ => hdefs_lt ps2 d) hps2
+        · exact hbp_ne ar1 f px ps1 b i2 w1 t a ar' ps3 w' hterm x (by simpa [BeamcProofs.Ssa.deref_val] using hx))
+      hps2
   · exact hps2
   · exact hps2
 
