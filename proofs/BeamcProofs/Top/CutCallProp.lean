@@ -536,9 +536,21 @@ private theorem eqTarget_ne_none {op : beamc_core.mach.MachOp} {l : Std.U32}
   unfold mach_verify.segprod.eq_target at h
   cases op <;> (try (simp at h; exact (hne h.symm).elim))
   rename_i c l'
-  cases c <;> (dsimp only at h; simp [mach.Cond.Insts.CoreCmpPartialEqCond.eq] at h)
-  · rw [h]
-  all_goals exact (hne h.symm).elim
+  cases c with
+  | Eq =>
+    dsimp only [mach_verify.segprod.eq_target] at h
+    rw [show mach.Cond.Insts.CoreCmpPartialEqCond.eq .Eq .Eq = ok true by
+      unfold mach.Cond.Insts.CoreCmpPartialEqCond.eq; dsimp only; rfl] at h
+    dsimp only at h
+    rw [if_pos rfl] at h
+    rw [Result.ok_injective h]
+  | _ =>
+    dsimp only [mach_verify.segprod.eq_target] at h
+    rw [show mach.Cond.Insts.CoreCmpPartialEqCond.eq _ .Eq = ok false by
+      unfold mach.Cond.Insts.CoreCmpPartialEqCond.eq; dsimp only; simp [read_discriminant]] at h
+    dsimp only at h
+    rw [if_neg (by decide)] at h
+    exact (hne (Result.ok_injective h).symm).elim
 
 /-- **An accepted Option B cold trampoline** (`tramp_shape_at`). -/
 theorem trampShapeAt_inv {ops : Slice beamc_core.mach.MachOp} {labels : Slice Std.Usize}
