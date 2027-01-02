@@ -12925,4 +12925,108 @@ noncomputable def midHopSyncAt_of_quietClose_quiet_pw
         (by have h := hsrcBlock x y ev hnext hq; cases folded <;> exact h) hq hnext)
     hsrcNQ hstop
 
+/-- **Non-quiet `LiftGuard.sourceStep` drain preservation with `.exec` wired directly to
+`fullBeam_exec_bif_nonquiet_drain`** (covers all 8/8 `LiftGuard.SourceInstruction` constructors
+and `.callBif` / `.callSizeBif` primitive instructions). -/
+theorem liftGuard_sourceStep_nonquiet_drain_bif
+    {runtime : Runtime World} {p : LiftGuard.SourceProgram}
+    {s s' : FullMachine.State World} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hstep : match p with
+      | .reference code =>
+        match (code.code s.currentModule)[s.frame.point.pc]? with
+        | some (.waitTimeout _ _) | some (.wait _) | some (.nifStart _ _ _) | none => False
+        | some _ => True
+      | .extended _ code =>
+        match (code s.currentModule)[s.frame.point.pc]? with
+        | some (.reference (.waitTimeout _ _))
+        | some (.reference (.wait _))
+        | some (.reference (.nifStart _ _ _))
+        | some (.missingClosure) | none => False
+        | some _ => True)
+    (hne : eraseInternalEvents ev ≠ [])
+    (hcont : ∀ m f xs (next : FullMachine.State World) (mode : FullMachine.CallMode),
+      (match p with
+        | .reference code => code.exports m f xs.length = .builtin
+        | .extended tables _ => tables.exports m f xs.length = .builtin) →
+      ∀ outD procD trD,
+        runtime.callBif (drainProc next.process pending w') next.currentModule m f xs =
+          (outD, procD, trD) →
+        match outD with
+        | .returned _ => ∃ dst, mode = .keep dst ∨ mode = .keepMany [dst]
+        | .raised _ => next.frame.handlers ≠ [])
+    (hbifExec : ∀ op args dsts (fail : Option Nat),
+      match p with
+      | .reference code => (code.code s.currentModule)[s.frame.point.pc]? = some (.exec op args dsts fail) →
+        (match op with | .callBif _ _ | .callSizeBif _ _ => True | _ => False) ∧
+        dsts.length = 1 ∧ (fail.isSome ∨ s.frame.handlers ≠ [])
+      | .extended _ code => (code s.currentModule)[s.frame.point.pc]? = some (.reference (.exec op args dsts fail)) →
+        (match op with | .callBif _ _ | .callSizeBif _ _ => True | _ => False) ∧
+        dsts.length = 1 ∧ (fail.isSome ∨ s.frame.handlers ≠ []))
+    (hnext : LiftGuard.sourceStep runtime p s = .next ev s') :
+    ∃ evD s'D,
+      LiftGuard.sourceStep runtime p (drainState s pending w') = .next evD s'D ∧
+      eraseInternalEvents evD ≠ [] := by
+  cases p with
+  | reference code =>
+    dsimp only at hstep hbifExec
+    dsimp only [LiftGuard.sourceStep, FullBeam.step] at hnext ⊢
+    cases hfetch : (code.code s.currentModule)[s.frame.point.pc]? with
+    | none => rw [hfetch] at hstep; exact hstep.elim
+    | some ins =>
+      rw [hfetch] at hstep hnext
+      rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+        show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hfetch]
+      exact fullBeam_exec_nonquiet_drain_any (by cases ins <;> first | exact hstep | trivial) hne
+        (fun mm ff xs next md _ => hcont mm ff xs next md)
+        (fun op args dsts fail h => by
+          have ⟨hbo, hdst, hfail⟩ := hbifExec op args dsts fail (by
+            cases ins <;> first | exact hfetch | exact h.elim)
+          exact fullBeam_exec_bif_nonquiet_drain hbo hne hdst hfail h) hnext
+  | extended tables code =>
+    dsimp only at hstep hbifExec
+    cases hfetch : (code s.currentModule)[s.frame.point.pc]? with
+    | none => rw [hfetch] at hstep; exact hstep.elim
+    | some si =>
+      rw [hfetch] at hstep
+      have hfetchD : (code (drainState s pending w').currentModule)[
+          (drainState s pending w').frame.point.pc]? = some si := hfetch
+      cases si with
+      | reference ins =>
+        dsimp only [LiftGuard.sourceStep] at hnext ⊢
+        rw [hfetch] at hnext; rw [hfetchD]
+        exact fullBeam_exec_nonquiet_drain_any (by cases ins <;> first | exact hstep | trivial) hne
+          (fun mm ff xs next md _ => hcont mm ff xs next md)
+          (fun op args dsts fail h => by
+            have ⟨hbo, hdst, hfail⟩ := hbifExec op args dsts fail (by
+              cases ins <;> first | exact hfetch | exact h.elim)
+            exact fullBeam_exec_bif_nonquiet_drain hbo hne hdst hfail h) hnext
+      | guard _ =>
+        obtain ⟨hD, _, _⟩ := liftGuard_guard_select_drain (pending := pending) (w' := w')
+          (by rw [hfetch]; trivial) hnext
+        exact ⟨ev, drainState s' pending w', hD, hne⟩
+      | select _ =>
+        obtain ⟨hD, _, _⟩ := liftGuard_guard_select_drain (pending := pending) (w' := w')
+          (by rw [hfetch]; trivial) hnext
+        exact ⟨ev, drainState s' pending w', hD, hne⟩
+      | data _ =>
+        obtain ⟨hD, _, _⟩ := liftGuard_pure_source_drain (pending := pending) (w' := w')
+          (by rw [hfetch]; trivial) hnext
+        exact ⟨ev, drainState s' pending w', hD, hne⟩
+      | raise _ =>
+        obtain ⟨hD, _, _⟩ := liftGuard_pure_source_drain (pending := pending) (w' := w')
+          (by rw [hfetch]; trivial) hnext
+        exact ⟨ev, drainState s' pending w', hD, hne⟩
+      | trim _ =>
+        obtain ⟨hD, _, _⟩ := liftGuard_pure_source_drain (pending := pending) (w' := w')
+          (by rw [hfetch]; trivial) hnext
+        exact ⟨ev, drainState s' pending w', hD, hne⟩
+      | tailClosure _ _ =>
+        dsimp only [LiftGuard.sourceStep] at hnext ⊢
+        rw [hfetch] at hnext; rw [hfetchD]
+        exact fullBeam_exec_nonquiet_drain_any trivial hne
+          (fun mm ff xs next md _ => hcont mm ff xs next md)
+          (fun _ _ _ _ h => by cases h) hnext
+      | missingClosure => exact hstep.elim
+
 end BeamcProofs.Top.CutEndToEndSync
