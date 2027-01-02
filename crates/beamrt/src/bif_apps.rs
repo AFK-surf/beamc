@@ -1874,8 +1874,7 @@ pub fn system_flag(p: &mut Process, x: &[Eterm]) -> BifResult {
 pub fn get_keys1(p: &mut Process, x: &[Eterm]) -> BifResult {
     let keys: Vec<Eterm> = p
         .dict
-        .sorted_entries()
-        .into_iter()
+        .entries()
         .filter(|(_, v)| term::eq_exact_again(*v, x[0]))
         .map(|(k, _)| k)
         .collect();

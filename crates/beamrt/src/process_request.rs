@@ -712,7 +712,7 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
 /// The process dictionary as `[{Key, Value}]`, built in `out`.
 fn dictionary_list<A: heap::TermAlloc + ?Sized>(process: &Process, out: &mut A) -> Eterm {
     let mut list = Eterm::NIL;
-    for (key, value) in process.dict.sorted_entries().into_iter().rev() {
+    for (key, value) in process.dict.entries().rev() {
         let key = heap::copy_term(key, out);
         let value = heap::copy_term(value, out);
         let item = heap::make_tuple(out, &[key, value]);

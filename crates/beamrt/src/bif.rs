@@ -3122,7 +3122,8 @@ fn b_get1(p: &mut Process, a: &[Eterm]) -> BifResult {
 
 pub(crate) fn dictionary_list(p: &mut Process) -> Eterm {
     let mut list = Eterm::NIL;
-    for (key, value) in p.dict.sorted_entries().into_iter().rev() {
+    let entries = p.dict.snapshot(|pair| pair);
+    for (key, value) in entries.into_iter().rev() {
         let item = heap::make_tuple(p, &[key, value]);
         list = heap::make_cons(p, item, list);
     }
@@ -3134,7 +3135,7 @@ fn b_get0(p: &mut Process, _: &[Eterm]) -> BifResult {
 }
 
 fn b_get_keys(p: &mut Process, _: &[Eterm]) -> BifResult {
-    let keys: Vec<Eterm> = p.dict.sorted_entries().into_iter().map(|(key, _)| key).collect();
+    let keys = p.dict.snapshot(|(key, _)| key);
     Ok(heap::make_list(p, &keys))
 }
 
