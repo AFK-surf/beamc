@@ -32,6 +32,7 @@ def sfSem : RowSem → String
   | .gcAlloc => "gcAlloc" | .termCmp => "termCmp" | .arith _ => "arith"
   | .recvPeek => "recvPeek" | .recvNext => "recvNext" | .recvRemove => "recvRemove"
   | .recvWait => "recvWait" | .send => "send" | .prim => "prim"
+  | .bsStartMatch => "bsStartMatch" | .bsMatch => "bsMatch"
   | .unmodeled => "unmodeled"
 
 def sfRes : Resume → String | .next => "next" | .restart => "restart" | .poll => "poll"
