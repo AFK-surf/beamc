@@ -406,7 +406,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
         SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
         psS.next_pair.val = ps'.bars.val.length ∧
         σ'.currentModule = X.m ∧ σ'.frame.point.pc = blockPc X.f X.base b + k ∧
-        EnvDenote (absArena arS) Es X.f X.entry psS σ'.frame.regs (b, k) ∧
+        BeamcProofs.SsaSym.Ext.EnvDenote (absArena arS) Es X.f X.entry psS σ'.frame.regs (b, k) ∧
         EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
         (ValLinkV arS arS (excVn psT ps' npin vn) Es ∧ VnIn arS (excVn psT ps' npin vn)) ∧
         DeadIsMapGet arS psS ps' (excVn psT ps' npin vn) Es ∧
