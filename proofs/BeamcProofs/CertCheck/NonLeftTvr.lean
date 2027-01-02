@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.AliveCollect
 import BeamcProofs.CertCheck.CutInv
 import BeamcProofs.CertCheck.TermsVal
 
