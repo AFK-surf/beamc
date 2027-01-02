@@ -376,6 +376,6 @@ theorem bsStart_rt_exc_false (p : mach_verify.segprod.Prod)
   simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
     BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
     read_discriminant]
-  exact congrArg ok (decide_eq_false (by decide))
+  exact congrArg ok (decide_eq_false (by intro h; have := congrArg IScalar.val h; simp at this))
 
 end BeamcProofs.RouteB.Checker.RtOutBs
