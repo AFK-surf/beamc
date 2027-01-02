@@ -176,7 +176,10 @@ theorem prim_nif_tgt (R0 : Reads) (S : ProgStat P mabi row sigs) (r : RunStat R)
         obtain ⟨_, _, _, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
         have h1 := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
         rw [← hii, h11] at h1
-        cases h1)) stOk, seenB⟩
+        cases h1)
+      (by
+        have hopB := (BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha B.kind).1
+        intro h; rw [hopB] at h; exact absurd h (by unfold certcheck_mach.path_check.B_BS_START; decide))) stOk, seenB⟩
 
 end Tgt
 
@@ -752,7 +755,7 @@ theorem prim_nif_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
     rcases hkind with hbn | hbo
     swap
     · exfalso
-      obtain ⟨_, keyS, psp, a3p, rr, w1p, handler, hkey, hpb, -, hexit, hbo_ok, -⟩ := hbo
+      obtain ⟨_, keyS, psp, a3p, rr, w1p, handler, hkey, hpb, -, hexit, hbo_ok⟩ := hbo
       obtain ⟨bar, hb1, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
       rw [hbz] at hb1; cases hb1
       obtain ⟨ds, pop, us, fl, code', rfl, -, hpk, hfl, -⟩ := key_prim hkey (hbop.symm.trans hopE)
@@ -842,8 +845,11 @@ theorem prim_nif_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       rw [hex_none] at hexit
       unfold certcheck_mach.path_check.exit_block at hexit
       cases Result.ok_injective hexit
-      unfold certcheck_mach.path_check.is_prim_branch_only at hbo_ok
-      (try split at hbo_ok) <;> simp at hbo_ok
+      rcases hbo_ok with ⟨hbo_ok, -⟩ | ⟨hbo_ok, -⟩
+      · unfold certcheck_mach.path_check.is_prim_branch_only at hbo_ok
+        (try split at hbo_ok) <;> simp at hbo_ok
+      · unfold certcheck_mach.path_check.is_bs_start_branch_only at hbo_ok
+        (try split at hbo_ok) <;> simp at hbo_ok
     obtain ⟨hkind, keyS, psp, a3p, rr, w1p, psq, a3, hkey, hpb, -, hlenR, hexc, -, hbA, dst1⟩ := hbn
     rw [hbu, hsb] at hbk; cases hbk
     obtain ⟨bar, hb1, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
@@ -878,7 +884,9 @@ theorem prim_nif_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       rw [hbz] at hb3; cases hb3
       have hnz : n3 = 0#usize := by
         rw [← hop5, BeamcProofs.CertCheck.BifVals.spArgs_zero (by
-          rw [hopE]; unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)] at hn3
+          rw [hopE]; unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)
+          (by rw [hopE]; unfold mach_verify.segprod.B_BS_START; decide)
+          (by rw [hopE]; unfold mach_verify.segprod.B_BS_MATCH; decide)] at hn3
         exact (Result.ok_injective hn3).symm
       rw [hnz] at hl3
       have : args.val.length = keyS.2.2.val.length := by simpa using hl3
@@ -1084,7 +1092,7 @@ theorem prim_nif_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       BeamcProofs.CertCheck.CutWalk.raisedAt_exc h2 hrais
     rcases BeamcProofs.CertCheck.CutWalk.raised_call_exc hA hss
         (hpc := hpc) (hpx := hpx) h1 h2 hrais with
-      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, fn0, xs0, t0, hins0, -⟩ | ⟨ds0, pa0, t0, hins0⟩
+      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, fn0, xs0, t0, hins0, -⟩ | ⟨ds0, pa0, t0, hins0⟩ | ⟨ds0, pa0, t0, hins0⟩
     · obtain rfl := Option.some.inj (hins0.symm.trans hins)
       rcases tk with ⟨-, -, keyS, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, keyS, _, _, _, _, hkey, hpb, -⟩
       all_goals (
@@ -1138,6 +1146,14 @@ theorem prim_nif_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
           have h2' := prim_key_head hpk'
           rw [← hbimm, hii, h2', h11] at h1'
           cases h1')
+    · obtain rfl := Option.some.inj (hins0.symm.trans hins)
+      rcases tk with ⟨-, -, keyS, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, keyS, _, _, _, _, hkey, hpb, -⟩
+      all_goals (
+        obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
+        rw [hbz] at hb1; cases hb1
+        obtain ⟨_, _, _, _, _, hins_k, -, -, hfl, -⟩ := key_prim hkey (hbop.symm.trans hopE)
+        cases hins_k
+        rcases hfl with h | ⟨h, -⟩ <;> cases h)
 
 /-- `prim_nif_core` unpacked from a `BarHere`. -/
 theorem prim_nif_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
@@ -1461,7 +1477,7 @@ theorem out_nifStart (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   refine .returned land (homeCsr P.arch P.prog (R.T.st k'.1)) ?_ (fun ent =>
     entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
       (fun h => by rw [coll] at h; cases h) stack.2.1 ent)
-  refine BeamcProofs.RouteB.Checker.RtOutExc.runs_prim R0 S hg hI H hna hnfa run stop hsb hins pc1 hs1 rfl (hev.trans htr)
+  refine BeamcProofs.RouteB.Checker.RtOutExc.runs_prim R0 S hg hI H hna hnfa (fun _ h => by rw [hcop] at h; cases h) run stop hsb hins pc1 hs1 rfl (hev.trans htr)
     (BeamcProofs.RouteB.Checker.RtOutMakeFun.stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack
       (pk.trans pk1) freeE) ?_
   intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H'
