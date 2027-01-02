@@ -10965,18 +10965,12 @@ theorem quietClose_relR_drain
     rcases Nat.eq_zero_or_pos k with hk0 | hpos
     · subst hk0
       cases pref
-      obtain ⟨hpt, hwt, hR⟩ := relR_pre_zero_drain prefixSteps quiet covered pair0 .nil
+      obtain ⟨hpt, hwt, hR⟩ := relR_pre_zero_drain prefixSteps quiet covered pair0 (.nil t0)
         (hpairNoWait pair0) (hpairNoBoot pair0) hsync
       exact ⟨hpt, hwt, quietCloseRel_of_rel ⟨0, hR⟩⟩
     · by_cases hqEv : eraseInternalEvents events = []
-      · -- Quiet source step: both source and full target span commute unconditionally.
-        have hrawQ : eraseInternalEvents raw = [] := span.erased.trans hqEv
-        have hpreQ : eraseInternalEvents pre = [] := by
-          obtain ⟨_, _, post, hbef, _, heq⟩ := segment_split' span.segment (Nat.le_trans hk span.bound)
-          obtain ⟨hr, _⟩ := segment_unique' pref hbef
-          subst hr
-          rw [heq, eraseInternalEvents_append] at hrawQ
-          exact (List.append_eq_nil_iff.mp hrawQ).1
+      · have hrawQ : eraseInternalEvents raw = [] := span.same.symm.trans hqEv
+        have hpreQ : eraseInternalEvents pre = [] := span.before hk pref
         obtain ⟨hsegD, _, _⟩ := segment_drain_of_quiet span.segment hrawQ htgtQ
         obtain ⟨hprefD, hpt, hwt⟩ := segment_drain_of_quiet pref hpreQ htgtQ
         obtain ⟨hsrcD, _, _⟩ := hsrcQ s0 s' events span.sourceStep hqEv
@@ -10989,7 +10983,7 @@ theorem quietClose_relR_drain
         have hspanD : LiftResumable.Span (runtime := runtime) (source := folded) (target := lifted)
             (drainState s0 pending w') (drainState t0 pending w')
             (drainState s' pending w') (drainState t' pending w') events raw n j :=
-          span_drain_of_commute (core := core) span hsrcD hsegD (fun hkn hseg0 => by
+          span_drain_of_commute (core := core) span hsrcD hsegD (fun {k0 pre0 tk0} hkn _ => by
             obtain ⟨tk, _, _, hbef, _, _⟩ := segment_split' span.segment hkn
             exact ⟨tk, hbef⟩)
         exact ⟨hpt.trans ht0p, hwt.trans ht0w,
@@ -10997,8 +10991,7 @@ theorem quietClose_relR_drain
             (hp0D pending w' (by rwa [hs0p, hs0w]))
             (hp'D pending w' (by rwa [hs'p, hs'w]))
             hspanD hk hprefD⟩⟩
-      · -- Non-quiet source step: quiet prefix + non-quiet sourceStep on drained state.
-        have hpreQ : eraseInternalEvents pre = [] := span.before hk pref
+      · have hpreQ : eraseInternalEvents pre = [] := span.before hk pref
         obtain ⟨hprefD, hpt, hwt⟩ := segment_drain_of_quiet pref hpreQ htgtQ
         obtain ⟨eventsD, s'D, hsrcD, hneD⟩ := hsrcNQ span.sourceStep hqEv
         obtain ⟨ht0p, ht0w, _⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered pair0
@@ -11006,29 +10999,40 @@ theorem quietClose_relR_drain
         obtain ⟨hs0p, hs0w⟩ := hpairPW pair0
         have hR := relR_pre_resumableSyncOf_of_nonquiet_next prefixSteps quiet covered pair0
           (hpairNoWait pair0) (hpairNoBoot pair0) hsrcD hneD hprefD
-          (fun hsegD heqRaw => le_of_quiet_prefix_nonquiet_segment hprefD hpreQ hsegD (by rwa [heqRaw]))
+          (fun {_ _ _} hsegD heqRaw => le_of_quiet_prefix_nonquiet_segment hprefD hpreQ hsegD (by rwa [heqRaw]))
           (by rwa [hs0p, hs0w])
         exact ⟨hpt.trans ht0p, hwt.trans ht0w, quietCloseRel_of_rel ⟨0, hR⟩⟩
   | @post s0 t0 s' t' t events raw pre n j k r0 span hjk hk pref tail ih =>
-    -- Quiet suffix from `t` to `t'` + IH on `tail`: zero re-execution of non-quiet `s0`!
     obtain ⟨pre', _, post', hbef, haft, heq⟩ := segment_split' span.segment (Nat.le_of_lt hk)
-    obtain ⟨hr, _⟩ := segment_unique' pref hbef
+    obtain ⟨hr, hpeq⟩ := segment_unique' pref hbef
     subst hr
     have hpostQ : eraseInternalEvents post' = [] := by
-      -- `t` is strictly past the unique visible step `j`, so `post'` is purely quiet.
-      have hsub := span.after hjk hk pref haft
-      exact hsub
+      have hpreEq := span.after hjk (Nat.le_of_lt hk) pref
+      rw [heq, eraseInternalEvents_append, ← hpeq] at hpreEq
+      exact List.append_eq_left.mp hpreEq.symm
     obtain ⟨hpostD, hpt, hwt⟩ := segment_drain_of_quiet haft hpostQ htgtQ
-    obtain ⟨ihPid, ihWorld, ihCl⟩ := ih hsync hpairPW hstop
+    obtain ⟨ihPid, ihWorld, ihCl⟩ := ih hsync hpairPW
     exact ⟨hpt.symm.trans ihPid, hwt.symm.trans ihWorld,
       quietCloseRel_append (segment_resumeStep_of_segment hpostD) hpostQ ihCl⟩
   | @stop s t atEnd setup r noNext prelude quietP hmatch =>
     obtain ⟨noNextD, hnotBlk, hstuckS, hstuckT, hdoneS, hdoneT, hpidEnd, hworldEnd⟩ :=
       hstop noNext hmatch
-    obtain ⟨hpt, hwt, hR⟩ := relR_stop_drain_of_no_blocked prefixSteps quiet covered
-      prelude quietP noNext noNextD htgtQ hmatch hnotBlk hstuckS hstuckT hdoneS hdoneT
-      hpidEnd hworldEnd hsync
-    exact ⟨hpt, hwt, quietCloseRel_of_rel ⟨r, hR⟩⟩
+    obtain ⟨preludeD, hpt, hwt⟩ := segment_drain_of_quiet prelude quietP htgtQ
+    have hmatchD : LiftResumable.StopMatch (resumableSyncOf prefixSteps quiet covered)
+        (LiftGuard.sourceStep runtime folded (drainState s pending w'))
+        (LiftSsaExt.step runtime lifted (drainState atEnd pending w')) := by
+      unfold LiftResumable.StopMatch at hmatch ⊢
+      cases hs : LiftGuard.sourceStep runtime folded s <;>
+        cases ht : LiftSsaExt.step runtime lifted atEnd <;>
+        rw [hs, ht] at hmatch
+      all_goals
+        first
+        | exact hmatch.elim
+        | (rw [hstuckS hs, hstuckT ht]; trivial)
+        | (rw [hdoneS _ _ hs, hdoneT _ _ ht]; exact hmatch)
+        | exact absurd hs (hnotBlk _ _)
+    exact ⟨hpt.symm.trans hpidEnd, hwt.symm.trans hworldEnd,
+      quietCloseRel_of_rel ⟨r, .stop noNextD preludeD quietP hmatchD⟩⟩
   | @erased s s' t events pair hsrc hq pair' hrank =>
     obtain ⟨hsrcD, _, _⟩ := hsrcQ s s' events hsrc hq
     obtain ⟨hpt, hwt, hpD⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered pair
@@ -11039,7 +11043,7 @@ theorem quietClose_relR_drain
     have hR := LiftResumable.RelR.erased
       (hpD pending w' hsync) hsrcD hq
       (hp'D pending w' (by rwa [hs'p, hs'w]))
-      (sourceRank_drainState hrank)
+      (by rwa [sourceRank_drainState, sourceRank_drainState])
     exact ⟨hpt, hwt, quietCloseRel_of_rel ⟨0, hR⟩⟩
 
 end BeamcProofs.Top.CutEndToEndSync
