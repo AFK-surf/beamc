@@ -1033,7 +1033,8 @@ theorem barBinds_val_in_env {ps1 ps' : BeamcCore.CertCheck.certcheck_mach.path_c
   have hzip_nd : ((defs.zip r).map (fun p => p.1.val)).Nodup := by
     have : (defs.zip r).map Prod.fst = defs := List.map_fst_zip (Nat.le_of_eq hlen)
     have hmap : (defs.zip r).map (fun p => p.1.val) = defs.map (·.val) := by
-      rw [← this, List.map_map]; simp only [Function.comp_def]
+      have h1 : defs.map (·.val) = ((defs.zip r).map Prod.fst).map (·.val) := by rw [this]
+      rw [h1, List.map_map]; rfl
     rwa [hmap]
   have hlt_x : x.val < arp.nodes.val.length := (List.getElem?_eq_some_iff.mp hval).1
   refine ⟨?_, by omega⟩
