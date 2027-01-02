@@ -610,7 +610,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         rw [hke] at hk; exact hk
     obtain ⟨-, _, n, ch, _, _, cl', _, h1, -, hc1, lc, -⟩ :=
       EmptySel.empty_next fn hP.ops hRB hC hE abs (EmptyMoved.hnd_of hP (τ := EmptyWire.trajOf R))
-        (EmptyMoved.htr_of hP h0 hz) hg CL stubB S.fwd trav hlt' hI ep same hr hnha_e
+        (EmptyMoved.htr_of hP h0 hz (τ := EmptyWire.trajOf R)) hg CL stubB S.fwd trav hlt' hI ep same hr hnha_e
         (fun n' ch' cl'' hst' hc'' hCl' => by
           rcases step_of_trace hT ht hy with ⟨ch1, h'⟩ | h'
           · rw [hst'] at h'; cases h'; rw [hc] at hc''; cases hc''; exact hCl_now hCl'

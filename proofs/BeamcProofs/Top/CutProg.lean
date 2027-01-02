@@ -561,9 +561,34 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       tramp := fun g ops hops =>
         let hg := all g ops hops
         ⟨lp_of (A.acc g hg) (A.calls g hg), (lab g hg).1, (lab g hg).2, fun r hr => by
-          have := (A.ri g hg).1
-          rw [hr] at this
-          cases Option.some.inj this
+          obtain ⟨ri, hri, hregs⟩ := (A.calls g hg).ri
+          simp only [mach.reg_info, BeamcCore.Mach.mach.reg_info, Result.ok.injEq] at hri
+          subst hri
+          unfold mach_verify.segprod.regs_of at hregs
+          obtain ⟨_, -, hregs⟩ := (bind_eq_ok _ _ _).mp hregs
+          obtain ⟨_, -, hregs⟩ := (bind_eq_ok _ _ _).mp hregs
+          obtain ⟨_, -, hregs⟩ := (bind_eq_ok _ _ _).mp hregs
+          obtain ⟨v3, h3, hregs⟩ := (bind_eq_ok _ _ _).mp hregs
+          obtain ⟨_, -, hregs⟩ := (bind_eq_ok _ _ _).mp hregs
+          obtain ⟨_, -, hregs⟩ := (bind_eq_ok _ _ _).mp hregs
+          obtain ⟨_, -, hregs⟩ := (bind_eq_ok _ _ _).mp hregs
+          obtain ⟨_, -, hregs⟩ := (bind_eq_ok _ _ _).mp hregs
+          obtain ⟨_, -, hregs⟩ := (bind_eq_ok _ _ _).mp hregs
+          obtain ⟨_, -, hregs⟩ := (bind_eq_ok _ _ _).mp hregs
+          obtain ⟨_, -, hregs⟩ := (bind_eq_ok _ _ _).mp hregs
+          obtain ⟨_, -, hregs⟩ := (bind_eq_ok _ _ _).mp hregs
+          obtain ⟨_, -, hregs⟩ := (bind_eq_ok _ _ _).mp hregs
+          obtain ⟨_, -, hregs⟩ := (bind_eq_ok _ _ _).mp hregs
+          obtain ⟨_, -, hregs⟩ := (bind_eq_ok _ _ _).mp hregs
+          obtain ⟨_, -, hregs⟩ := (bind_eq_ok _ _ _).mp hregs
+          have e := Result.ok_injective hregs
+          rw [← e] at hr
+          have hrets : v3.val = [0#u8, 2#u8, 1#u8, 6#u8, 7#u8, 8#u8] := by
+            have := alloc.vec.Vec.from_slice_spec (by simp [beamc_core.mach.X86_REGS, beamc_core.mach.X86_RETS]) h3
+            exact this
+          have h0 : v3.val[0]? = some 0#u8 := by rw [hrets]; rfl
+          rw [h0] at hr
+          cases Option.some.inj hr
           rw [ha]; rfl⟩ }
     keep := by rw [ht]; exact MacroEnds.rowKeepsNoExit_abiTable
     exc := exc_abiReal
