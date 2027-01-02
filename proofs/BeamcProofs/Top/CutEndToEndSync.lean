@@ -15190,9 +15190,12 @@ theorem erasableCheck_of_project
         cases her with
         | reductions cost =>
           cases op <;>
-            simp [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt] at hblk
+            simp only [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt,
+              Option.some.injEq] at hblk
           all_goals
-            split at hblk <;> simp at hblk
+            first
+            | (split at hblk <;> simp at hblk)
+            | simp at hblk
         | heap words =>
           cases op with
           | reference old =>
@@ -15200,8 +15203,11 @@ theorem erasableCheck_of_project
             obtain ⟨rfl, rfl, rfl, rfl⟩ := hblk
             exact Or.inr ⟨words, rfl, rfl⟩
           | _ =>
-            simp [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt] at hblk
-            split at hblk <;> simp at hblk
+            simp only [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt,
+              Option.some.injEq] at hblk
+            first
+            | (split at hblk <;> simp at hblk)
+            | simp at hblk
       | caughtPrimitive op args writes handler =>
         cases her <;>
           simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
@@ -15209,10 +15215,9 @@ theorem erasableCheck_of_project
         cases her <;>
           simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
       | select kind operand cases fallback =>
+        simp only [LiftVertical.lowerBlock, CoreToFullSsa.lowerSelect, Option.some.injEq] at hblk
         cases her <;>
-          cases kind <;>
-          cases cases <;>
-          simp [LiftVertical.lowerBlock, CoreToFullSsa.lowerSelect, CoreToFullSsa.selectKind] at hblk
+          (split at hblk <;> (try simp_all) <;> (repeat (first | split at hblk | simp_all)))
       | landing _ _ =>
         cases her <;>
           simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
