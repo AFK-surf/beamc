@@ -13230,4 +13230,173 @@ theorem nativeRefinesCut_of_followed_prog_quiet_pw_bif
           exact liftGuard_sourceStep_nonquiet_drain_bif hs hneEv hc hb hnext)
         hstop⟩)
 
+/-- **Any non-wait, non-NIF `FullBeam.exec` `.done` step stays `.done` with the same trace and
+final value under `drainState`.** -/
+theorem fullBeam_exec_done_drain
+    {runtime : Runtime World} {p : FullBeam.Program}
+    {s : FullMachine.State World} {ins : FullBeam.Instr}
+    {ev : Trace} {final : Final}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hnw : match ins with
+      | .waitTimeout _ _ | .wait _ | .nifStart _ _ _ => False
+      | _ => True)
+    (heval : match ins with
+      | .exec op _ _ _ =>
+        ∀ args,
+          match op.eval runtime s.currentModule s.process args with
+          | .values defs proc tr =>
+            op.eval runtime s.currentModule (drainState s pending w').process args =
+              .values defs (drainProc proc pending w') tr
+          | .failed exc proc tr =>
+            op.eval runtime s.currentModule (drainState s pending w').process args =
+              .failed exc (drainProc proc pending w') tr
+          | .malformed =>
+            op.eval runtime s.currentModule (drainState s pending w').process args = .malformed
+      | _ => True)
+    (hcallDone : ∀ m f xs mode,
+      FullMachine.callExt runtime p.exports p.funs s m f xs mode = .done ev final →
+      FullMachine.callExt runtime p.exports p.funs (drainState s pending w') m f xs mode =
+        .done ev final)
+    (hfunDone : ∀ fn xs mode,
+      FullMachine.callFun runtime p.exports p.funs s fn xs mode = .done ev final →
+      FullMachine.callFun runtime p.exports p.funs (drainState s pending w') fn xs mode =
+        .done ev final)
+    (happlyDone : ∀ m f xs mode,
+      FullMachine.apply runtime p.exports p.funs s m f xs mode = .done ev final →
+      FullMachine.apply runtime p.exports p.funs (drainState s pending w') m f xs mode =
+        .done ev final)
+    (hdone : FullBeam.exec runtime p s ins = .done ev final) :
+    FullBeam.exec runtime p (drainState s pending w') ins = .done ev final := by
+  dsimp only [FullBeam.exec] at hdone ⊢
+  cases ins with
+  | exec op args dsts fail =>
+    cases hargs : args.mapM (FullBeam.Src.read s.frame.regs) with
+    | none => rw [hargs] at hdone; cases hdone
+    | some vs =>
+      have hargsD : args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = some vs := hargs
+      rw [hargs] at hdone; rw [hargsD]; dsimp only at hdone ⊢
+      have hev := heval vs
+      cases ho : op.eval runtime s.currentModule s.process vs with
+      | malformed => rw [ho] at hdone; cases hdone
+      | values defs proc tr =>
+        rw [ho] at hdone; dsimp only at hdone
+        cases hwr : s.frame.regs.writeMany dsts defs <;> rw [hwr] at hdone <;> cases hdone
+      | failed exc proc tr =>
+        rw [ho] at hdone hev; dsimp only at hdone ⊢
+        rw [show (drainState s pending w').currentModule = s.currentModule from rfl, hev]
+        dsimp only
+        cases fail with
+        | some pc =>
+          unfold FullMachine.jump at hdone
+          by_cases hle : pc ≤ s.frame.point.pc <;> simp [hle, TracedStep.prepend] at hdone
+        | none =>
+          simp only [FullMachine.State.raise] at hdone ⊢
+          cases hu : FullMachine.unwind proc exc s.frame s.stack with
+          | next _ _ => simp [hu, TracedStep.prepend] at hdone
+          | blocked _ _ => simp [hu, TracedStep.prepend] at hdone
+          | stuck => simp [hu, TracedStep.prepend] at hdone
+          | done e f =>
+            simp only [hu, TracedStep.prepend, TracedStep.done.injEq] at hdone
+            obtain ⟨rfl, rfl⟩ := hdone
+            have huD := unwind_done_drain (pending := pending) (w' := w') hu
+            rw [show (drainState s pending w').frame = s.frame from rfl,
+                show (drainState s pending w').stack = s.stack from rfl]
+            simp only [drainProc, TracedStep.prepend, huD]
+  | jump pc =>
+    unfold FullMachine.jump at hdone
+    by_cases hle : pc ≤ s.frame.point.pc <;> simp [hle] at hdone
+  | tryEnter _ _ =>
+    unfold FullMachine.pushHandler at hdone
+    cases h : s.frame.handlers <;> simp [h] at hdone
+    split at hdone <;> cases hdone
+  | tryEnd _ =>
+    unfold FullMachine.tryEnd at hdone
+    split at hdone <;> cases hdone
+  | tryCase _ =>
+    unfold FullMachine.tryCase at hdone
+    split at hdone <;> cases hdone
+  | tryCaseEnd arg =>
+    cases harg : arg.read s.frame.regs with
+    | none => rw [harg] at hdone; cases hdone
+    | some val =>
+      have hargD : arg.read (drainState s pending w').frame.regs = some val := harg
+      rw [harg] at hdone; rw [hargD]; dsimp only at hdone ⊢
+      unfold FullMachine.tryCaseEnd at hdone ⊢
+      split at hdone
+      · cases hdone
+      · cases hdone
+      · simp only [FullMachine.State.raise] at hdone ⊢
+        exact unwind_done_drain (pending := pending) (w' := w') hdone
+  | catchEnter _ _ =>
+    unfold FullMachine.pushHandler at hdone
+    cases h : s.frame.handlers <;> simp [h] at hdone
+    split at hdone <;> cases hdone
+  | catchEnd _ =>
+    unfold FullMachine.catchEnd at hdone ⊢
+    cases h : s.frame.handlers with
+    | nil => simp [h] at hdone
+    | cons hd tl =>
+      simp only [h] at hdone
+      split at hdone <;> cases hdone
+  | raise cls reason stacktrace =>
+    cases hr : reason.read s.frame.regs with
+    | none => rw [hr] at hdone; cases hdone
+    | some rval =>
+      cases hs' : stacktrace.read s.frame.regs with
+      | none => rw [hr, hs'] at hdone; cases hdone
+      | some sval =>
+        have hrD : reason.read (drainState s pending w').frame.regs = some rval := hr
+        have hsD : stacktrace.read (drainState s pending w').frame.regs = some sval := hs'
+        rw [hr, hs'] at hdone; rw [hrD, hsD]; dsimp only at hdone ⊢
+        exact unwind_done_drain (pending := pending) (w' := w') hdone
+  | callLocal target args mode =>
+    cases hargs : args.mapM (FullBeam.Src.read s.frame.regs) with
+    | none => rw [hargs] at hdone; cases hdone
+    | some vs =>
+      rw [hargs] at hdone; dsimp only at hdone
+      unfold FullMachine.callLocal at hdone
+      cases hst : s.frame.regs.writeMany _ _ <;> simp [hst] at hdone
+  | callExt m f args mode =>
+    cases hargs : args.mapM (FullBeam.Src.read s.frame.regs) with
+    | none => rw [hargs] at hdone; cases hdone
+    | some vs =>
+      have hargsD : args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = some vs := hargs
+      rw [hargs] at hdone; rw [hargsD]; dsimp only at hdone ⊢
+      exact hcallDone m f vs mode hdone
+  | callFun funArg args mode =>
+    cases hf : funArg.read s.frame.regs with
+    | none => rw [hf] at hdone; cases hdone
+    | some fn =>
+      cases hargs : args.mapM (FullBeam.Src.read s.frame.regs) with
+      | none => rw [hf, hargs] at hdone; cases hdone
+      | some vs =>
+        have hfD : funArg.read (drainState s pending w').frame.regs = some fn := hf
+        have hargsD : args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = some vs := hargs
+        rw [hf, hargs] at hdone; rw [hfD, hargsD]; dsimp only at hdone ⊢
+        exact hfunDone fn vs mode hdone
+  | apply modArg funArg args mode =>
+    cases hm : modArg.read s.frame.regs with
+    | none => rw [hm] at hdone; cases hdone
+    | some mv =>
+      cases hf : funArg.read s.frame.regs with
+      | none => rw [hm, hf] at hdone; cases hdone
+      | some fv =>
+        cases hargs : args.mapM (FullBeam.Src.read s.frame.regs) with
+        | none => rw [hm, hf, hargs] at hdone; cases hdone
+        | some vs =>
+          have hmD : modArg.read (drainState s pending w').frame.regs = some mv := hm
+          have hfD : funArg.read (drainState s pending w').frame.regs = some fv := hf
+          have hargsD : args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = some vs := hargs
+          rw [hm, hf, hargs] at hdone; rw [hmD, hfD, hargsD]; dsimp only at hdone ⊢
+          exact happlyDone mv fv vs mode hdone
+  | waitTimeout _ _ | wait _ | nifStart _ _ _ => exact hnw.elim
+  | redsCheck _ => simp at hdone
+  | ret arg =>
+    cases ha : arg.read s.frame.regs with
+    | none => rw [ha] at hdone; cases hdone
+    | some val =>
+      have haD : arg.read (drainState s pending w').frame.regs = some val := ha
+      rw [ha] at hdone; rw [haD]; dsimp only at hdone ⊢
+      exact returnValues_done_drain (pending := pending) (w' := w') hdone
+
 end BeamcProofs.Top.CutEndToEndSync
