@@ -757,14 +757,13 @@ theorem bsStart_barrier_key_inv {ins : BeamcCore.Opt.ssa.SsaInstr}
           obtain ⟨v, -, ht⟩ := (bind_eq_ok _ _ _).mp ht
           have e := Option.some.inj (Result.ok_injective ht)
           rw [← e] at hop
-          exact ne_prim hop.symm
+          exact ne_prim hop
       · simp at ht
-    have hkey_bs : key.1 = certcheck_mach.path_check.B_BS_START := hop
     unfold certcheck_mach.path_check.barrier_key at hkey
-    simp only [bind_ok] at hkey
+    dsimp only at hkey
     by_cases hpop : pop = .BsStartMatch
     · subst hpop
-      simp only [↓reduceIte] at hkey
+      simp only [bind_ok, ↓reduceIte] at hkey
       by_cases hd : alloc.vec.Vec.len ds = 1#usize
       · simp only [hd, ↓reduceIte] at hkey
         by_cases hp : alloc.vec.Vec.len pa = 1#usize
@@ -774,7 +773,7 @@ theorem bsStart_barrier_key_inv {ins : BeamcCore.Opt.ssa.SsaInstr}
             simp only [core.option.Option.is_some, Bool.false_eq_true, ↓reduceIte] at hkey
             exact (tail_ne hkey).elim
           | some t =>
-            simp only [core.option.Option.is_some, ↓reduceIte] at hkey
+            simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at hkey
             obtain ⟨v, hv, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
             have e := Option.some.inj (Result.ok_injective hkey)
             subst e
@@ -790,9 +789,11 @@ theorem bsStart_barrier_key_inv {ins : BeamcCore.Opt.ssa.SsaInstr}
         simp only [hd, ↓reduceIte] at hkey
         exact tail_ne hkey
     · exfalso
-      have hnb : (match pop with | .BsStartMatch => true | _ => false) = false := by
+      obtain ⟨b, hb, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+      have hbf : b = false := by
         cases pop <;> simp_all
-      simp only [hnb, Bool.false_eq_true, ↓reduceIte] at hkey
+      subst hbf
+      simp only [Bool.false_eq_true, ↓reduceIte] at hkey
       exact tail_ne hkey
   | _ =>
     exfalso
