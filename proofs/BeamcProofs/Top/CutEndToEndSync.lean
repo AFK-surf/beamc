@@ -10613,14 +10613,14 @@ def QuietCloseRel {T S : Type} (target : Opt.FullPassSound.StepFn T) (rel : T �
 
 theorem quietCloseRel_of_rel {T S : Type} {target : Opt.FullPassSound.StepFn T} {rel : T → S → Prop}
     {t : T} {s : S} (h : rel t s) : QuietCloseRel target rel t s :=
-  ⟨0, t, [], .zero, rfl, h⟩
+  ⟨0, t, [], .nil, rfl, h⟩
 
 theorem quietCloseRel_step {T S : Type} {target : Opt.FullPassSound.StepFn T} {rel : T → S → Prop}
     {t t1 : T} {ev : Trace} {s : S}
     (hstep : target t = .next ev t1) (hq : eraseInternalEvents ev = [])
     (hrel : QuietCloseRel target rel t1 s) : QuietCloseRel target rel t s := by
   obtain ⟨r, t', raw, hseg, hrawQ, hr⟩ := hrel
-  refine ⟨r + 1, t', ev ++ raw, .step hstep hseg, ?_, hr⟩
+  refine ⟨r + 1, t', ev ++ raw, .cons hstep hseg, ?_, hr⟩
   rw [eraseInternalEvents_append, hq, hrawQ]; rfl
 
 theorem quietCloseRel_append {T S : Type} {target : Opt.FullPassSound.StepFn T} {rel : T → S → Prop}
@@ -10628,9 +10628,12 @@ theorem quietCloseRel_append {T S : Type} {target : Opt.FullPassSound.StepFn T} 
     (hseg : Opt.FullPassSound.Segment target t r1 raw1 t1)
     (hq1 : eraseInternalEvents raw1 = [])
     (hrel : QuietCloseRel target rel t1 s) : QuietCloseRel target rel t s := by
-  obtain ⟨r2, t', raw2, hseg2, hq2, hr⟩ := hrel
-  refine ⟨r1 + r2, t', raw1 ++ raw2, segment_append' hseg hseg2, ?_, hr⟩
-  rw [eraseInternalEvents_append, hq1, hq2]; rfl
+  induction hseg with
+  | nil => exact hrel
+  | cons hs _ ih =>
+    rw [eraseInternalEvents_append] at hq1
+    obtain ⟨h1, h2⟩ := List.append_eq_nil_iff.mp hq1
+    exact quietCloseRel_step hs h1 (ih h2 hrel)
 
 /-- If `QuietCloseRel target rel t s` holds and `target t` is not a `.next` step,
 then `rel t s` holds directly (minimal witness `r = 0`). -/
@@ -10640,8 +10643,8 @@ theorem rel_of_quietCloseRel_no_next {T S : Type} {target : Opt.FullPassSound.St
     (hno : ∀ ev t1, target t ≠ .next ev t1) : rel t s := by
   obtain ⟨r, t', raw, hseg, _, hr⟩ := h
   cases hseg with
-  | zero => exact hr
-  | step hs _ => exact (hno _ _ hs).elim
+  | nil => exact hr
+  | cons hs _ => exact (hno _ _ hs).elim
 
 /-- **Close any `ResumableHop` under finite quiet target prefixes.** -/
 noncomputable def quietCloseHop {S T : Type} {target : Opt.FullPassSound.StepFn T}
@@ -10711,9 +10714,9 @@ noncomputable def quietCloseHop {S T : Type} {target : Opt.FullPassSound.StepFn 
             · exact Or.inr (Or.inl (Prod.ext heq h2))
             · exact Or.inr (Or.inr (Or.inr ⟨heq.symm, h3⟩))
           · exact Or.inr (Or.inr (Or.inl hgt))
-      rank := fun t s =>
-        by classical exact
-          if h : R t s then some (minLen t s h, hop.sim.rank (endAt t s h) s) else none
+      rank := fun t s => by
+        classical
+        exact if h : R t s then some (minLen t s h, hop.sim.rank (endAt t s h) s) else none
       continuing := fun {t s} hrel {output t1} hedge => by
         classical
         change resumeStep target t = .next output t1 at hedge
@@ -10732,7 +10735,7 @@ noncomputable def quietCloseHop {S T : Type} {target : Opt.FullPassSound.StepFn 
           refine ⟨k, tr, s', hsrcSeg, quietCloseRel_of_rel hsRel, htrEq, fun hk0 => ?_⟩
           have hr1 : R t1 s' := quietCloseRel_of_rel hsRel
           have hmin1 : minLen t1 s' hr1 = 0 := by
-            exact Nat.le_zero.mp (Nat.find_min' _ ⟨t1, [], .zero, rfl, hsRel⟩)
+            exact Nat.le_zero.mp (Nat.find_min' _ ⟨t1, [], .nil, rfl, hsRel⟩)
           have hend1 : endAt t1 s' hr1 = t1 := by
             have hs1 := (Nat.find_spec (show ∃ r, ∃ t' raw,
               Opt.FullPassSound.Segment (resumeStep target) t1 r raw t' ∧
@@ -10747,14 +10750,14 @@ noncomputable def quietCloseHop {S T : Type} {target : Opt.FullPassSound.StepFn 
           have hsegS : Opt.FullPassSound.Segment (resumeStep target) t (r' + 1) raw (endAt t s hrel) := by
             rwa [hr] at hseg
           cases hsegS with
-          | step hs hrest =>
+          | cons hs hrest =>
             rw [hedge] at hs
             simp only [TracedStep.next.injEq] at hs
             obtain ⟨rfl, rfl⟩ := hs
             rw [eraseInternalEvents_append] at hrawQ
             obtain ⟨houtQ, hrestQ⟩ := List.append_eq_nil_iff.mp hrawQ
             have hr1 : R t1 s := ⟨r', endAt t s hrel, _, hrest, hrestQ, hrel'⟩
-            refine ⟨0, [], s, .zero, hr1, houtQ.symm, fun _ => ?_⟩
+            refine ⟨0, [], s, .nil, hr1, houtQ.symm, fun _ => ?_⟩
             have hmin1 : minLen t1 s hr1 ≤ r' :=
               Nat.find_min' _ ⟨endAt t s hrel, _, hrest, hrestQ, hrel'⟩
             simp only [hrel, hr1, ↓reduceDIte, hr]
@@ -10806,7 +10809,8 @@ noncomputable def midHopSyncAt_of_quietClose
       (LiftSsaExt.step runtime lifted) (LiftGuard.sourceStep runtime folded) booted start :=
   let rc := resumableSyncOf prefixSteps quiet covered
   let entry0 : rc.Entry start booted := ⟨.refl, Or.inr ⟨rfl, rfl⟩⟩
-  let baseHop := (rc.hopSyncAt (canSyncTgt := fun _ => False) (canSyncSrc := fun _ => False)
+  let baseHop := (rc.hopSyncAt (runtime := runtime) (commutes := commutes)
+    (drainPrefix := drainPrefix) (canSyncTgt := fun _ => False) (canSyncSrc := fun _ => False)
     entry0 (fun _ h => h.elim) (fun _ h => h.elim) (fun _ h => h.elim) (fun _ h _ => h.elim)).hop
   { hop := quietCloseHop baseHop
     sync := {
