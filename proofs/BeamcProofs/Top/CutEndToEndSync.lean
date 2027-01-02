@@ -6860,24 +6860,19 @@ theorem relR_stop_drain_of_no_blocked
     t.process.world = s.process.world ∧
     LiftResumable.RelR (resumableSyncOf prefixSteps quiet covered)
       r (drainState t pending w') (drainState s pending w') := by
-  have hmatchD := stopMatch_drain_of_commute prefixSteps quiet covered hmatch
-    hstuckS hstuckT hdoneS hdoneT
-    (fun ev sw hb => absurd hb (hnotBlock ev sw))
-    (fun ev res hb => by
-      cases hs : LiftGuard.sourceStep runtime folded s <;>
-        rw [hs, hb] at hmatch
-      · exact hmatch.elim
-      · exact hmatch.elim
-      · exact hmatch.elim
-      · exact absurd hs (hnotBlock _ _))
-    (fun _ => by
-      cases hs : LiftGuard.sourceStep runtime folded s <;>
-        rw [hs] at hmatch
-      all_goals cases ht : LiftSsaExt.step runtime lifted atEnd <;>
-        rw [ht] at hmatch
-      all_goals try exact hmatch.elim
-      exact absurd hs (hnotBlock _ _))
-    hsync
+  have hmatchD : LiftResumable.StopMatch (resumableSyncOf prefixSteps quiet covered)
+      (LiftGuard.sourceStep runtime folded (drainState s pending w'))
+      (LiftSsaExt.step runtime lifted (drainState atEnd pending w')) := by
+    unfold LiftResumable.StopMatch at hmatch ⊢
+    cases hs : LiftGuard.sourceStep runtime folded s <;>
+      cases ht : LiftSsaExt.step runtime lifted atEnd <;>
+      rw [hs, ht] at hmatch
+    all_goals
+      first
+      | exact hmatch.elim
+      | (rw [hstuckS hs, hstuckT ht]; trivial)
+      | (rw [hdoneS _ _ hs, hdoneT _ _ ht]; exact hmatch)
+      | exact absurd hs (hnotBlock _ _)
   exact relR_stop_drain_of_commute prelude hq noNextD htgtComm hmatchD hpidEnd hworldEnd
 
 end BeamcProofs.Top.CutEndToEndSync
