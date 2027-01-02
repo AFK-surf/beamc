@@ -1734,7 +1734,10 @@ theorem bsStart_envDenote_taken {ar ar' : BeamcProofs.SsaSym.Arena} {E : BeamcPr
 /-- `FullRepr` has no `.matchCtx` constructor, so any represented value is never a match context. -/
 theorem fullRepr_ne_matchCtx {view : HeapView} {w : BitVec 64} {v : BeamcProofs.Spec.FullVal}
     (hv : FullRepr view w v) (addr : Nat) : v ≠ .matchCtx addr := by
-  intro heq; subst heq; cases hv
+  intro heq; subst heq
+  cases hv with
+  | legacy hl _ => simp [BeamcProofs.Spec.RefinesLegacyWord] at hl
+  | entity _ _ he => cases he
 
 /-- Combining `bsStart_fullRepr_agree` with `fullRepr_ne_matchCtx`: on a `FullRepr`-represented
 source operand, `retReg = atomTrue` implies `∃ slice, v = .bitstring slice`, and
