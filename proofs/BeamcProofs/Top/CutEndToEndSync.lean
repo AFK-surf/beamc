@@ -7593,4 +7593,173 @@ theorem fullSsa_execTerm_done_drain
           rw [hprocEq, hm, hf, hargs]; rw [hm, hf, hargs] at hdone
           exact happlyDone mval fval vals mode hdone
 
+/-- `FullSsa.execTerm` returning `.stuck` is preserved identically under `drainState` on all
+non-receive terminators (delegating the 3 external call forms cleanly). -/
+theorem fullSsa_execTerm_stuck_drain
+    {runtime : Runtime World} {p : FullSsa.Program}
+    {s : FullMachine.State World} {term : FullSsa.Term}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hnw : match term with
+      | .recvWait _ _ | .recvWaitForever _ => False
+      | _ => True)
+    (hcallStuck : ∀ m f xs mode,
+      FullMachine.callExt runtime p.exports p.funs s m f xs mode = .stuck →
+      FullMachine.callExt runtime p.exports p.funs (drainState s pending w') m f xs mode = .stuck)
+    (hfunStuck : ∀ fn xs mode,
+      FullMachine.callFun runtime p.exports p.funs s fn xs mode = .stuck →
+      FullMachine.callFun runtime p.exports p.funs (drainState s pending w') fn xs mode = .stuck)
+    (happlyStuck : ∀ m f xs mode,
+      FullMachine.apply runtime p.exports p.funs s m f xs mode = .stuck →
+      FullMachine.apply runtime p.exports p.funs (drainState s pending w') m f xs mode = .stuck)
+    (hstuck : FullSsa.execTerm runtime p s term = .stuck) :
+    FullSsa.execTerm runtime p (drainState s pending w') term = .stuck := by
+  have hprocEq : (drainState s pending w').frame.regs = s.frame.regs := rfl
+  have hhandEq : (drainState s pending w').frame.handlers = s.frame.handlers := rfl
+  have hcaughtEq : (drainState s pending w').frame.caught = s.frame.caught := rfl
+  cases term with
+  | recvWait _ _ | recvWaitForever _ => exact hnw.elim
+  | branch target =>
+    simp only [FullSsa.execTerm, FullMachine.jump, FullMachine.State.charge,
+      FullMachine.State.atPc, drainState] at hstuck ⊢
+    by_cases hle : target ≤ s.frame.point.pc <;> simp [hle] at hstuck
+  | condBr condition yes no =>
+    simp only [FullSsa.execTerm] at hstuck ⊢
+    cases hc : condition.read s.frame.regs with
+    | none => simp [hc]
+    | some v =>
+      rw [hprocEq, hc]; rw [hc] at hstuck
+      cases v with
+      | bool b =>
+        simp only [FullSsa.execEdge] at hstuck ⊢
+        cases hargs : (if b then yes else no).arguments.mapM
+            (fun (slot, op) => (op.read s.frame.regs).map (slot, ·)) with
+        | none => simp [hargs]
+        | some ws =>
+          simp only [hargs, FullMachine.jump, FullMachine.State.charge,
+            FullMachine.State.atPc, drainState] at hstuck ⊢
+          cases b <;> simp [FullMachine.jump, FullMachine.State.charge, drainState] at hstuck <;>
+            (split at hstuck <;> simp at hstuck)
+      | _ => simp
+  | installHandler slot target kind =>
+    simp [FullSsa.execTerm, FullMachine.pushHandler, drainState] at hstuck
+  | removeTry slot =>
+    simp only [FullSsa.execTerm, FullMachine.tryEnd, FullMachine.popHandler] at hstuck ⊢
+    cases hh : s.frame.handlers with
+    | nil => simp [hhandEq, hh]
+    | cons h rest =>
+      rw [hhandEq, hh]; rw [hh] at hstuck
+      by_cases hc : (h.slot == slot && h.kind == FullMachine.HandlerKind.tryHandler) = true <;>
+        simp [hc] at hstuck ⊢
+  | landingPad slot =>
+    simp only [FullSsa.execTerm, FullMachine.tryCase] at hstuck ⊢
+    cases hh : s.frame.caught with
+    | none => simp [hcaughtEq, hh]
+    | some p =>
+      rw [hcaughtEq, hh]; rw [hh] at hstuck
+      by_cases hc : (p.1.slot == slot && p.1.kind == FullMachine.HandlerKind.tryHandler) = true <;>
+        simp [hc] at hstuck ⊢
+  | raiseTryClause operand =>
+    simp only [FullSsa.execTerm] at hstuck ⊢
+    cases ho : operand.read s.frame.regs with
+    | none => simp [ho]
+    | some val =>
+      rw [hprocEq, ho]; rw [ho] at hstuck
+      dsimp only [FullMachine.tryCaseEnd, FullMachine.State.raise] at hstuck ⊢
+      exact unwind_stuck_drain hstuck
+  | finishCatch slot =>
+    simp only [FullSsa.execTerm, FullMachine.catchEnd] at hstuck ⊢
+    cases hc : s.frame.caught with
+    | none =>
+      rw [hcaughtEq, hc]; rw [hc] at hstuck
+      simp only [FullMachine.popHandler] at hstuck ⊢
+      cases hh : s.frame.handlers with
+      | nil => simp [hhandEq, hh]
+      | cons h rest =>
+        rw [hhandEq, hh]; rw [hh] at hstuck
+        by_cases hcond : (h.slot == slot && h.kind == FullMachine.HandlerKind.catchHandler) = true <;>
+          simp [hcond] at hstuck ⊢
+    | some exc =>
+      rw [hcaughtEq, hc]; rw [hc] at hstuck
+      by_cases hcond : (exc.1.slot == slot && exc.1.kind == FullMachine.HandlerKind.catchHandler) = true <;>
+        simp [hcond] at hstuck ⊢
+  | throwException cls reason stacktrace =>
+    simp only [FullSsa.execTerm] at hstuck ⊢
+    cases h1 : reason.read s.frame.regs with
+    | none => simp [h1]
+    | some r =>
+      cases h2 : stacktrace.read s.frame.regs with
+      | none => simp [h1, h2]
+      | some tr =>
+        simp only [hprocEq, h1, h2, FullMachine.State.raise] at hstuck ⊢
+        exact unwind_stuck_drain hstuck
+  | callDirect target args mode =>
+    simp only [FullSsa.execTerm] at hstuck ⊢
+    cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+    | none => simp [hargs]
+    | some vals =>
+      rw [hprocEq, hargs]; rw [hargs] at hstuck
+      simp only [FullMachine.callLocal, FullMachine.enterCall, drainState, TracedStep.prepend] at hstuck ⊢
+      cases mode <;> simp [FullMachine.State.charge, FullMachine.State.atPc] at hstuck ⊢ <;>
+        (try (split at hstuck <;> simp at hstuck))
+  | reenterLocal target args =>
+    simp only [FullSsa.execTerm] at hstuck ⊢
+    cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+    | none => simp [hargs]
+    | some vals =>
+      rw [hprocEq, hargs]; rw [hargs] at hstuck
+      simp [FullMachine.State.charge, drainState] at hstuck
+  | callWorker target params args mode =>
+    simp only [FullSsa.execTerm] at hstuck ⊢
+    cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+    | none => simp [hargs]
+    | some vals =>
+      rw [hprocEq, hargs]; rw [hargs] at hstuck
+      by_cases hacc : CallRep.acceptsAll params vals = true
+      · simp only [hacc, ↓reduceIte, FullMachine.callLocal, FullMachine.enterCall, drainState, TracedStep.prepend] at hstuck ⊢
+        cases mode <;> simp [FullMachine.State.charge, FullMachine.State.atPc] at hstuck ⊢ <;>
+          (try (split at hstuck <;> simp at hstuck))
+      · simp [hacc]
+  | checkReductions cost =>
+    simp [FullSsa.execTerm, FullMachine.State.charge, drainState] at hstuck
+  | ret operand =>
+    simp only [FullSsa.execTerm] at hstuck ⊢
+    cases hv : operand.read s.frame.regs <;> rw [hprocEq, hv] <;> rw [hv] at hstuck
+    · rfl
+    · exact returnValues_stuck_drain hstuck
+  | retMany operands =>
+    simp only [FullSsa.execTerm] at hstuck ⊢
+    cases hv : operands.mapM (FullSsa.Operand.read s.frame.regs) <;> rw [hprocEq, hv] <;> rw [hv] at hstuck
+    · rfl
+    · exact returnValues_stuck_drain hstuck
+  | callImport modAtom funAtom args mode =>
+    simp only [FullSsa.execTerm] at hstuck ⊢
+    cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+    | none => simp [hargs]
+    | some vals =>
+      rw [hprocEq, hargs]; rw [hargs] at hstuck
+      exact hcallStuck modAtom funAtom vals mode hstuck
+  | callClosure funOperand args mode =>
+    simp only [FullSsa.execTerm] at hstuck ⊢
+    cases hf : funOperand.read s.frame.regs with
+    | none => simp [hf]
+    | some fval =>
+      cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+      | none => simp [hf, hargs]
+      | some vals =>
+        rw [hprocEq, hf, hargs]; rw [hf, hargs] at hstuck
+        exact hfunStuck fval vals mode hstuck
+  | callApply modOperand funOperand args mode =>
+    simp only [FullSsa.execTerm] at hstuck ⊢
+    cases hm : modOperand.read s.frame.regs with
+    | none => simp [hm]
+    | some mval =>
+      cases hf : funOperand.read s.frame.regs with
+      | none => simp [hm, hf]
+      | some fval =>
+        cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+        | none => simp [hm, hf, hargs]
+        | some vals =>
+          rw [hprocEq, hm, hf, hargs]; rw [hm, hf, hargs] at hstuck
+          exact happlyStuck mval fval vals mode hstuck
+
 end BeamcProofs.Top.CutEndToEndSync
