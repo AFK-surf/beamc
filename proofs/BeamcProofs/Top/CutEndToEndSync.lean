@@ -11069,11 +11069,43 @@ theorem quietClose_relR_drain
     rcases Nat.eq_zero_or_pos k with hk0 | hpos
     · subst hk0
       cases pref
-      obtain ⟨hpt, hwt, hpd⟩ := pair_resumableSyncOf_drain_any_wait prefixSteps quiet covered pair0
+      obtain ⟨hpt, hwt, _⟩ := pair_resumableSyncOf_drain_any_wait prefixSteps quiet covered pair0
         (hpairNoBoot pair0)
-      exact ⟨hpt, hwt, quietCloseRel_of_rel ⟨0, by
-        have pair0D := hpd pending w' hsync
-        exact .pre pair0D (Nat.zero_le _) (.nil _)⟩⟩
+      obtain ⟨_, _, entry, srcR, _, hrel⟩ := pair0
+      have hpairs : PairsSync runtime commutes drainPrefix lifted start booted landed
+          (fun a b => LiftMixed.StatesAgree core lifted a b ∨
+            LiftReceiveWait.WaitPair runtime folded lifted core a b) s0 t0 := hrel
+      have srcSyncR : ReachableSync runtime commutes drainPrefix
+          (resumeStep (LiftGuard.sourceStep runtime folded)) start s0 := by
+        obtain ⟨tr, hsteps⟩ := srcR
+        have go : ∀ {a b : FullMachine.State World} {tr : Trace},
+            ReachableSync runtime commutes drainPrefix
+              (resumeStep (LiftGuard.sourceStep runtime folded)) start a →
+            Opt.Extracted.ProgramSimulation.Steps (LiftGuard.sourceStep runtime folded) a tr b →
+            ReachableSync runtime commutes drainPrefix
+              (resumeStep (LiftGuard.sourceStep runtime folded)) start b := by
+          intro a b tr ha hs
+          induction hs with
+          | refl => exact ha
+          | @next x y z head _ hd _ ih => exact ih (.step ha (tr := head) (by simp [resumeStep, hd]))
+        exact go entry.1 hsteps
+      have hrelD : (resumableSyncOf prefixSteps quiet covered).simulation.related
+          (drainState t0 pending w') (drainState s0 pending w') := by
+        rcases hpairs with ⟨hagree | hwait, tgtSyncR⟩ | hb
+        · have hsyncT : SyncStep runtime t0.process.pid commutes drainPrefix t0.process.world pending w' := by
+            rw [← statesAgree_pid_eq hagree, ← statesAgree_world_eq hagree]; exact hsync
+          let rc := resumableSyncOf prefixSteps quiet covered
+          let entry' : rc.Entry (drainState s0 pending w') (drainState t0 pending w') :=
+            ⟨.drain srcSyncR hsync, pairsSync_drain_agree hagree tgtSyncR hsyncT⟩
+          exact (rc.hop entry').initial
+        · have hsyncT : SyncStep runtime t0.process.pid commutes drainPrefix t0.process.world pending w' := by
+            rw [← waitPair_pid_eq hwait, ← waitPair_world_eq hwait]; exact hsync
+          let rc := resumableSyncOf prefixSteps quiet covered
+          let entry' : rc.Entry (drainState s0 pending w') (drainState t0 pending w') :=
+            ⟨.drain srcSyncR hsync, Or.inl ⟨Or.inr (waitPair_drainState hwait), .drain tgtSyncR hsyncT⟩⟩
+          exact (rc.hop entry').initial
+        · exact absurd hb (hpairNoBoot pair0)
+      exact ⟨hpt, hwt, quietCloseRel_of_rel hrelD⟩
     · by_cases hqEv : eraseInternalEvents events = []
       · have hrawQ : eraseInternalEvents raw = [] := span.same.symm.trans hqEv
         have hpreQ : eraseInternalEvents pre = [] := span.before hk pref
@@ -12773,8 +12805,24 @@ noncomputable def midHopSyncAt_of_quietClose_closed
     (fun hrel => by
       obtain ⟨r, hrel'⟩ := hrel
       exact pid_world_of_relR_of_quiet hrel'
-        (fun hp => pid_world_of_pair_resumableSyncOf_no_wait prefixSteps quiet covered hp
-          (hpairNoWait hp) hinitAgree htgtPW)
+        (fun hp => by
+          have ⟨_, _, _, _, _, hps⟩ := hp
+          rcases hps with ⟨hagree | hwait, _⟩ | ⟨rfl, rfl⟩
+          · exact ⟨(statesAgree_pid_eq hagree).symm, (statesAgree_world_eq hagree).symm⟩
+          · exact ⟨(waitPair_pid_eq hwait).symm, (waitPair_world_eq hwait).symm⟩
+          · have hstepsPW : ∀ {a b : FullMachine.State World} {tr : Trace},
+                Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted) a tr b →
+                b.process.pid = a.process.pid ∧ b.process.world = a.process.world := by
+              intro a b tr hs
+              induction hs with
+              | refl => exact ⟨rfl, rfl⟩
+              | @next x y z head _ h1 _ ih =>
+                have ⟨hp1, hw1⟩ := htgtPW x y head h1
+                have ⟨hp2, hw2⟩ := ih
+                exact ⟨hp2.trans hp1, hw2.trans hw1⟩
+            have ⟨hpl, hwl⟩ := hstepsPW prefixSteps
+            exact ⟨by rw [← hpl, statesAgree_pid_eq hinitAgree],
+                   by rw [← hwl, statesAgree_world_eq hinitAgree]⟩)
         htgtPW hsrcPW
         (fun noNext hmatch =>
           let h := hstop (pending := []) (w' := start.process.world) noNext hmatch
