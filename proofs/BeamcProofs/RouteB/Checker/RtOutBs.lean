@@ -882,4 +882,22 @@ theorem bsStart_bo_row_res0 {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     · exact ⟨flag, rfl⟩
     · simp [hrv] at hl1
 
+/-- From the tightened `RowSem.holds .bsStartMatch`, `retReg = atomTrue` means the represented
+source operand is a bitstring or match context, and `retReg = atomFalse` means it is neither. -/
+theorem bsStart_fullRepr_agree {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
+    {rt : BeamcProofs.Spec.Runtime World}
+    {s s' : MachEv.State World} {tr : BeamcProofs.Spec.Trace} {w₁ : World}
+    {v : BeamcProofs.Spec.FullVal}
+    (h : MachEv.RowSem.holds arch abi prog rt .bsStartMatch s tr w₁ s')
+    (hv : FullRepr (heapView arch prog s) (arch.arg s.m 2) v) :
+    (s'.m.regs arch.retReg = MachEv.atomTrue →
+      (∃ slice, v = .bitstring slice) ∨ (∃ addr, v = .matchCtx addr)) ∧
+    (s'.m.regs arch.retReg = MachEv.atomFalse →
+      (∀ slice, v ≠ .bitstring slice) ∧ (∀ addr, v ≠ .matchCtx addr)) := by
+  have hiff := (bsStart_holds_iff h).2.2.2 v hv
+  refine ⟨fun ht => hiff.mp ht, fun hf => ?_⟩
+  have hne : s'.m.regs arch.retReg ≠ MachEv.atomTrue := by rw [hf]; exact atomFalse_ne_atomTrue
+  refine ⟨fun slice hs => hne (hiff.mpr (.inl ⟨slice, hs⟩)),
+          fun addr ha => hne (hiff.mpr (.inr ⟨addr, ha⟩))⟩
+
 end BeamcProofs.RouteB.Checker.RtOutBs
