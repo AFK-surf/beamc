@@ -133,11 +133,11 @@ theorem bs_call_nc_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
         let c0 ← lift (UScalar.cast UScalarTy.U32 p.ri.cret)
         let s1 ← lift (Array.make 1#usize [c0] (by simp)).to_slice
         let (ws0, ar3) ← mach_verify.segprod.call_clobbers p ar2 s1
-        ok (core.result.Result.Ok
+        ok ((core.result.Result.Ok
           (mach_verify.segprod.Op.Step
             (opt_verify.seg.StepKind.Barrier op (alloc.vec.Vec.new U64) args2
-              (alloc.vec.Vec.new opt_verify.seg.Loc)) ws0), ar3)) =
-        ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier b imm args roots) ws), ar') := by
+              (alloc.vec.Vec.new opt_verify.seg.Loc)) ws0) : core.result.Result mach_verify.segprod.Op U16), ar3)) =
+        ok ((core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier b imm args roots) ws) : core.result.Result mach_verify.segprod.Op U16), ar') := by
     unfold mach_verify.segprod.bs_call at h
     split at h
     · split at h
