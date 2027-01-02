@@ -1194,8 +1194,9 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
                   cases Result.ok_injective (hpk.symm.trans hc0)
                   simp only [hpk, bind_ok] at hb1'
                   obtain ⟨o, ho, hb1'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
-                  rcases hcase_k with ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨_, _, _, rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ <;>
-                    simp [hd, encode.prim_key, core.option.Option.is_some] at hb1'
+                  rcases hcase_k with ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨⟨_, _, _, rfl⟩, hd⟩ | ⟨rfl, hge, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ <;>
+                    simp [hd, encode.prim_key, mach_verify.linear.table.prim_row, core.option.Option.is_some] at hpk ho hb1' <;>
+                    try (subst ho; simp_all)
               have hb1_eq : b1' = true := Result.ok_injective (hb1'.symm.trans hb1)
               subst hb1_eq
               simp only [↓reduceIte] at hsym'

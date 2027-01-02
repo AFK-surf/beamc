@@ -1476,12 +1476,26 @@ theorem resume_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : 
       rcases which with ⟨rfl, -⟩ | ⟨rfl, -⟩
       · exact absurd hopB (by unfold mach_verify.segprod.B_TAIL_FUN certcheck_mach.path_check.B_PRIM; decide)
       · exact absurd hopB (by unfold mach_verify.segprod.B_CALL_FUN certcheck_mach.path_check.B_PRIM; decide)
+    have notBs : op ≠ certcheck_mach.path_check.B_BS_START := by
+      intro hopB
+      obtain ⟨first, -⟩ := bar_at H
+      obtain ⟨op1, _, _, _, _, _, _, which, -, -, -, -, hk, -⟩ :=
+        applyFun_step (F.table.inv _ H.hs) (F.table.noErr _ H.hs) H.call hcop ha first
+      obtain ⟨est, -⟩ := barrier_at H.iter
+      have ha' : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a := by
+        rw [show step.val = y.2.2.1.step.val from congrArg (·.val) est]
+        exact ha
+      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' hk
+      rw [← eop] at hopB
+      rcases which with ⟨rfl, -⟩ | ⟨rfl, -⟩
+      · exact absurd hopB (by unfold mach_verify.segprod.B_TAIL_FUN certcheck_mach.path_check.B_BS_START; decide)
+      · exact absurd hopB (by unfold mach_verify.segprod.B_CALL_FUN certcheck_mach.path_check.B_BS_START; decide)
     refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha BS
       (by omega : k.1 ≤ kr) hin' trav.1 pc (σv := movePc (R.T.st kr) (cl.pos.val + 1)) cbV
       (cbV.rootsMove S.ret.row.collects) seenV
-      (MachEv.heapView_congr rfl rfl rfl) rfl (.inl ⟨v, hv⟩) resTy notMap stOk, fun bar hbar => ?_⟩
+      (MachEv.heapView_congr rfl rfl rfl) rfl (.inl ⟨v, hv⟩) resTy notMap notBs stOk, fun bar hbar => ?_⟩
     rw [seenV]
-    exact held_core R0 S hg H ha BS (R' := Reads.ofState (movePc (R.T.st kr) (cl.pos.val + 1)).m) rfl hbar notMap
+    exact held_core R0 S hg H ha BS (R' := Reads.ofState (movePc (R.T.st kr) (cl.pos.val + 1)).m) rfl hbar notMap notBs
   obtain ⟨σ2, tr2, σ', -, -, -, rfl, -, -, inv⟩ :=
     inv_call R0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 F.call FF.link FF.lits FF.paths FF.acc hp hx hl hsrc hI runs
       (r.opens (g := g) trav.1 _ _)
