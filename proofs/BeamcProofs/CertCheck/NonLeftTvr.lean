@@ -1174,11 +1174,11 @@ theorem prim_bo_row_readable_eq {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           split at h
           · simp at h
           · split at h
-            · simp at h
             · obtain ⟨ps2, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
               have e := Result.ok_injective h
               simp only [Prod.mk.injEq] at e
               rw [← e.2.2.1, hloop _ _ _ hl, e1]
+            · simp at h
         · simp at h
 
 end BeamcProofs.CertCheck.CutWalk
