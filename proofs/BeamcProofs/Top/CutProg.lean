@@ -580,7 +580,9 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
         rcases hc with rfl | rfl | rfl <;> rfl
       lp := fun g ops hops => lp_of (A.acc g (all g ops hops)) (A.calls g (all g ops hops))
       rets0 := fun g r0 hr0 => by rw [ha]; exact A.rets0 g r0 hr0
-      retNeHeap := by rw [ha]; decide }
+      retNeHeap := by rw [ha]; decide
+      uniq := fun g ops hops => (lab g (all g ops hops)).2
+      below := fun g ops hops => (lab g (all g ops hops)).1 }
     keep := by rw [ht]; exact MacroEnds.rowKeepsNoExit_abiTable
     exc := exc_abiReal
     exc0 := rfl

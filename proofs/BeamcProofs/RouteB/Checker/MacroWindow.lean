@@ -230,6 +230,9 @@ structure ProducerOf (P : WProg World) : Prop where
     BeamcProofs.CertCheck.SegprodTrace.LP (P.W g).mf (P.W g).p0.label_pos
   rets0 : ∀ g r0, (P.W g).p0.ri.rets.val[0]? = some r0 → r0.val = P.arch.retReg
   retNeHeap : P.arch.retReg ≠ P.arch.heapReg
+  uniq : ∀ g ops, P.prog.funcs[g]? = some ops → BeamcProofs.Sim.F0.LabelsUnique ops
+  below : ∀ g ops, P.prog.funcs[g]? = some ops →
+    BeamcProofs.CertCheck.SegprodAbsorbStep.LabelsBelow (P.W g).mf
 
 set_option maxHeartbeats 2000000 in
 /-- The cold-trampoline ops of a packed resolver (`resolver_tramp_at`). -/
@@ -241,6 +244,7 @@ theorem tramp_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysM
       mf.ops.val[pos.val + 2]? = some (.Jcc .Eq l_rerr) ∧
       mf.ops.val[pos.val + 4]? = some (.Label l_chk) ∧
       p.label_pos.val[l_rerr.val]? = some atPos ∧
+      atPos ≠ mach_verify.segprod.NOPOS ∧
       mf.ops.val[atPos.val + 1]? = some (.MovRI r0 abi.TERM_THE_NON_VALUE) ∧
       mf.ops.val[atPos.val + 2]? = some (.Jmp l_chk) := by
   unfold mach_verify.segprod.resolver_tramp_at at h
@@ -321,34 +325,57 @@ theorem tramp_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysM
   have em := op_at hi11 hmo7
   have ej := op_at hi9 hmo8
   have hmo1_eq : mo1 = .CmpRI p.ri.cret 0#i32 := by
-    cases mo1 <;> first
-      | (dsimp only at hcmp; cases Result.ok_injective hcmp)
-      | (dsimp only at hcmp; split at hcmp
-         · rename_i ha; have := Result.ok_injective hcmp; subst ha; simp at this; rw [this]
-         · cases Result.ok_injective hcmp)
+    cases mo1 with
+    | CmpRI a imm =>
+      dsimp only at hcmp
+      by_cases ha : a = p.ri.cret
+      · subst ha
+        rw [if_pos rfl] at hcmp
+        have := Result.ok_injective hcmp
+        simp at this
+        rw [this]
+      · rw [if_neg ha] at hcmp
+        cases Result.ok_injective hcmp
+    | _ => dsimp only at hcmp; cases Result.ok_injective hcmp
   have hmo7_eq : mo7 = .MovRI r0 abi.TERM_THE_NON_VALUE := by
-    cases mo7 <;> first
-      | (dsimp only at hmov; cases Result.ok_injective hmov)
-      | (dsimp only at hmov; split at hmov
-         · rename_i ha; have := Result.ok_injective hmov; subst ha; simp at this; rw [this]
-         · cases Result.ok_injective hmov)
+    cases mo7 with
+    | MovRI d imm =>
+      dsimp only at hmov
+      by_cases ha : d = r0
+      · subst ha
+        rw [if_pos rfl] at hmov
+        have := Result.ok_injective hmov
+        simp at this
+        rw [this]
+      · rw [if_neg ha] at hmov
+        cases Result.ok_injective hmov
+    | _ => dsimp only at hmov; cases Result.ok_injective hmov
   have hmo8_eq : mo8 = .Jmp l_chk := by
-    cases mo8 <;> first
-      | (dsimp only at hjmp; cases Result.ok_injective hjmp)
-      | (dsimp only at hjmp; have := Result.ok_injective hjmp; rw [hj] at this; simp at this; rw [this])
+    cases mo8 with
+    | Jmp lbl =>
+      dsimp only at hjmp
+      have := Result.ok_injective hjmp
+      rw [hj] at this
+      simp at this
+      rw [this]
+    | _ => dsimp only at hjmp; cases Result.ok_injective hjmp
   have hlp : p.label_pos.val[l_rerr.val]? = some atPos := by
     unfold mach_verify.segprod.label_at at hatPos
-    split at hatPos
-    · cases hatPos; contradiction
-    · obtain ⟨v, hv, hret⟩ := (bind_eq_ok _ _ _).mp hatPos
-      have hv_eq : v = atPos := Result.ok_injective hret
-      subst hv_eq
-      obtain ⟨lt, rfl⟩ := vidx_ok _ _ _ hv
-      simpa [UScalar.cast_val_eq] using List.getElem?_eq_getElem lt
+    obtain ⟨il, hil, hatPos⟩ := (bind_eq_ok _ _ _).mp hatPos
+    dsimp only at hatPos
+    by_cases hlt : il < p.label_pos.len
+    · rw [if_pos hlt] at hatPos
+      obtain ⟨il2, hil2, hatPos⟩ := (bind_eq_ok _ _ _).mp hatPos
+      obtain ⟨lt, rfl⟩ := vidx_ok _ _ _ hatPos
+      have eil : il2.val = l_rerr.val := by simpa [UScalar.cast_val_eq] using congrArg UScalar.val (Result.ok_injective hil2)
+      rw [← eil]
+      exact List.getElem?_eq_getElem lt
+    · rw [if_neg hlt] at hatPos
+      exact absurd (Result.ok_injective hatPos).symm hno
   rw [hmo1_eq] at e1
   rw [hmo7_eq] at em
   rw [hmo8_eq] at ej
-  exact ⟨l_rerr, l_chk, atPos, r0, e_r0, e1, e2, e4, hlp, em, ej⟩
+  exact ⟨l_rerr, l_chk, atPos, r0, e_r0, e1, e2, e4, hlp, hno, em, ej⟩
 
 /-- **After a packed resolver with a cold trampoline that raised (`r0 = 0`)** the run steps through
 `CmpRI`, `Jcc Eq l_rerr`, `Label l_rerr`, `MovRI r0, TNV`, `Jmp l_chk`. -/
@@ -373,7 +400,7 @@ theorem tramp_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (
   have hmf := hP.ops _ _ hops
   have at_ : ∀ k, P.prog.opAt (τ.st i).func k = ops[k]? := by
     intro k; simp [MachEv.Prog.opAt, hops]
-  obtain ⟨l_rerr, l_chk, atPos, r0, hr0, h1, h2, -, hlp, hm, hj⟩ := tramp_ops htr_ok
+  obtain ⟨l_rerr, l_chk, atPos, r0, hr0, h1, h2, -, hlp, hno, hm, hj⟩ := tramp_ops htr_ok
   have hr0_ne : r0.val ≠ P.arch.heapReg := by rw [hP.rets0 _ r0 hr0]; exact hP.retNeHeap
   have hlp' := hP.lp _ _ hops
   have o1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
@@ -397,13 +424,31 @@ theorem tramp_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (
     simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
     rw [hP.cret]
     simpa using hret0
-  have hlab : ops[atPos.val]? = some (.Label l_rerr) := by
-    rw [hmf]; exact (hlp'.1 l_rerr atPos hlp).1
-  have hlabPos : P.prog.labelPos (τ.st i).func l_rerr = some atPos.val := by
-    unfold MachEv.Prog.labelPos
-    simp [hops, BeamcProofs.Sim.F0.CertCheck.labelPos]
-    exact hlp'.2 l_rerr atPos hlp
-  obtain ⟨-, e3⟩ := BeamcProofs.RouteB.E2.step_jccTaken o2 hcond hlabPos (τ.step (i + 2) (hin.le (by omega)))
+  obtain ⟨l', hlab_mf, hlab_eq⟩ := (hP.lp _ _ hops).2 l_rerr.val atPos hlp hno
+  have e3_step := τ.step (i + 2) (hin.le (by omega))
+  have ⟨q3, hlab_q, e3⟩ : ∃ q3, BeamcProofs.Sim.LabelAt ops l_rerr q3 ∧
+      τ.st (i + 3) = { τ.st (i + 2) with m := (τ.st (i + 2)).m.goto q3 } := by
+    cases e3_step with
+    | localOp _ hops' ms _ =>
+      rw [f2, hops] at hops'; cases hops'
+      simp only [MachEv.Prog.opAt, f2, hops, Option.bind_eq_bind, Option.bind_some] at o2
+      cases ms with
+      | jccTaken h1' _ hl => rw [o2] at h1'; cases h1'; exact ⟨_, hl, rfl⟩
+      | jccNot h1' h2' => rw [o2] at h1'; cases h1'; rw [hcond] at h2'; cases h2'
+      | _ => simp_all
+    | rtCall _ hc' => simp [MachEv.AbiTable.calleeAt, o2] at hc'
+    | _ => simp_all
+  have hlab_at_mf : (P.W (τ.st i).func).mf.ops.val[atPos.val]? = some (.Label l_rerr) := by
+    rcases hlab_eq with h | h
+    · have : l' = l_rerr := UScalar.eq_of_val_eq h
+      rwa [this] at hlab_mf
+    · have hq_mf : (P.W (τ.st i).func).mf.ops.val[q3]? = some (.Label l_rerr) := by rwa [← hmf]
+      have hbel : l_rerr.val < (P.W (τ.st i).func).mf.num_labels.val := (hP.below _ _ hops) q3 l_rerr hq_mf
+      have hlen_lp := (hP.lp _ _ hops).1
+      omega
+  have hlab : ops[atPos.val]? = some (.Label l_rerr) := by rw [hmf]; exact hlab_at_mf
+  have hq3_eq : q3 = atPos.val := hP.uniq _ _ hops l_rerr q3 atPos.val hlab_q hlab
+  subst hq3_eq
   have f3 : (τ.st (i + 3)).func = (τ.st i).func := by rw [e3]; exact f2
   have p3 : (τ.st (i + 3)).m.pc = atPos.val := by rw [e3]; rfl
   have r3 : (τ.st (i + 3)).outcome = .running := by rw [e3]; exact r2
@@ -412,7 +457,17 @@ theorem tramp_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (
   rcases Nat.lt_or_ge j (i + 4) with hj3 | hj3
   · obtain rfl : j = i + 3 := by omega
     exact ⟨r3, _, o3, .inr (.inr (.inl ⟨_, rfl⟩))⟩
-  obtain ⟨-, e4⟩ := BeamcProofs.RouteB.E2.step_label o3 (τ.step (i + 3) (hin.le (by omega)))
+  have e4_step := τ.step (i + 3) (hin.le (by omega))
+  have e4 : τ.st (i + 4) = { τ.st (i + 3) with m := (τ.st (i + 3)).m.adv } := by
+    cases e4_step with
+    | localOp _ hops' ms _ =>
+      rw [f3, hops] at hops'; cases hops'
+      simp only [MachEv.Prog.opAt, f3, hops, Option.bind_eq_bind, Option.bind_some] at o3
+      cases ms with
+      | label h1' => rfl
+      | _ => simp_all
+    | rtCall _ hc' => simp [MachEv.AbiTable.calleeAt, o3] at hc'
+    | _ => simp_all
   have f4 : (τ.st (i + 4)).func = (τ.st i).func := by rw [e4]; exact f3
   have p4 : (τ.st (i + 4)).m.pc = atPos.val + 1 := by rw [e4]; simp [MState.adv, p3]
   have r4 : (τ.st (i + 4)).outcome = .running := by rw [e4]; exact r3
@@ -421,7 +476,17 @@ theorem tramp_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (
   rcases Nat.lt_or_ge j (i + 5) with hj4 | hj4
   · obtain rfl : j = i + 4 := by omega
     exact ⟨r4, _, o4, .inr (.inr (.inr (.inl ⟨_, _, rfl, hr0_ne⟩)))⟩
-  obtain ⟨-, e5⟩ := BeamcProofs.RouteB.E2.step_movRI o4 (τ.step (i + 4) (hin.le (by omega)))
+  have e5_step := τ.step (i + 4) (hin.le (by omega))
+  have e5 : τ.st (i + 5) = { τ.st (i + 4) with m := ((τ.st (i + 4)).m.set r0.val abi.TERM_THE_NON_VALUE.bv).adv } := by
+    cases e5_step with
+    | localOp _ hops' ms _ =>
+      rw [f4, hops] at hops'; cases hops'
+      simp only [MachEv.Prog.opAt, f4, hops, Option.bind_eq_bind, Option.bind_some] at o4
+      cases ms with
+      | movRI h1' => rw [o4] at h1'; cases h1'; rfl
+      | _ => simp_all
+    | rtCall _ hc' => simp [MachEv.AbiTable.calleeAt, o4] at hc'
+    | _ => simp_all
   have f5 : (τ.st (i + 5)).func = (τ.st i).func := by rw [e5]; exact f4
   have p5 : (τ.st (i + 5)).m.pc = atPos.val + 2 := by rw [e5]; simp [MState.adv, p4]
   have r5 : (τ.st (i + 5)).outcome = .running := by rw [e5]; exact r4
@@ -578,12 +643,14 @@ theorem emit_of {thunkOf : Nat → Option MachEv.ThunkKind}
     · simp only [opOf] at hop
       simp [MachEv.AbiTable.calleeAt, hop] at hc
   by_cases hw : InWindow P τ.st (i + 1)
-  · obtain ⟨i0, h1, h2, hr, h3⟩ := hw
-    rcases Nat.lt_or_ge i0 i with h | h
-    · have := (window_state hP hi ⟨i0, h, by omega, hr, fun ht => by have := h3 ht; omega⟩).2
+  · rcases hw with ⟨i0, h1, h2, hr, h3⟩ | ⟨i0, h1, h2, htr⟩
+    · rcases Nat.lt_or_ge i0 i with h | h
+      · have := (window_state hP hi (.inl ⟨i0, h, by omega, hr, fun ht => by have := h3 ht; omega⟩)).2
+        rw [hc] at this; cases this
+      · obtain rfl : i0 = i := by omega
+        exact .inr hr
+    · have := (window_state hP hi (.inr ⟨i0, by omega, by omega, htr⟩)).2
       rw [hc] at this; cases this
-    · obtain rfl : i0 = i := by omega
-      exact .inr hr
   · exact .inl (b_of_produced (called i c hin out hc loud) out' hw)
 
 theorem runEvents_congr {ev ev' : Nat → Trace} : ∀ n, (∀ k, k < n → ev k = ev' k) →
@@ -635,14 +702,14 @@ theorem settles_of {σ0 : State World} (hP : ProducerOf P)
     | zero =>
       intro τ i j _ hj hin hr
       obtain rfl : j = i + 4 := by omega
-      exact ⟨τ, i + 4, hin, ⟨i, hr, .inl rfl⟩, rfl⟩
+      exact ⟨τ, i + 4, hin, .inl ⟨i, hr, .inl rfl⟩, rfl⟩
     | succ d ih =>
       intro τ i j hij hj hin hr
       by_cases ht : j = i + 3 ∧ AtTailResolver P (τ.st i)
-      · exact ⟨τ, j, hin, ⟨i, hr, .inr ht⟩, rfl⟩
-      obtain ⟨run, off⟩ := window_state hP hin ⟨i, hij, by omega, hr, fun h => by
+      · exact ⟨τ, j, hin, .inl ⟨i, hr, .inr ht⟩, rfl⟩
+      obtain ⟨run, off⟩ := window_state hP hin (.inl ⟨i, hij, by omega, hr, fun h => by
         by_contra hge
-        exact ht ⟨by omega, h⟩⟩
+        exact ht ⟨by omega, h⟩⟩)
       obtain ⟨tr, t, e⟩ := can τ j hin run off P.runtime
       have quiet := silent_off e off
       subst quiet
@@ -655,10 +722,39 @@ theorem settles_of {σ0 : State World} (hP : ProducerOf P)
         (by rw [hlen]; intro n hn; cases hn; exact Nat.le_refl _) hr1
       refine ⟨τ2, k', h1, h2, h3.trans ?_⟩
       rw [runEvents_succ, hj1, List.append_nil, runEvents_congr j hev]
+  have goTramp : ∀ d (τ : Traj (edgeW P mabi) s0) (i j : Nat), i < j → j + d = i + 6 →
+      InLen τ.len j → TrampRaised P τ.st i →
+      ∃ (τ' : Traj (edgeW P mabi) s0) (k' : Nat), InLen τ'.len k' ∧ AfterWindow P τ'.st k' ∧
+        BeamcProofs.Opt.FullPassSound.eraseInternalEvents (runEvents τ'.ev k') =
+          BeamcProofs.Opt.FullPassSound.eraseInternalEvents (runEvents τ.ev j) := by
+    intro d
+    induction d with
+    | zero =>
+      intro τ i j _ hj hin htr
+      obtain rfl : j = i + 6 := by omega
+      exact ⟨τ, i + 6, hin, .inr ⟨i, htr, rfl⟩, rfl⟩
+    | succ d ih =>
+      intro τ i j hij hj hin htr
+      obtain ⟨run, off⟩ := window_state hP hin (.inr ⟨i, hij, by omega, htr⟩)
+      obtain ⟨tr, t, e⟩ := can τ j hin run off P.runtime
+      have quiet := silent_off e off
+      subst quiet
+      obtain ⟨τ1, hlen, hst, hev, hj1⟩ := extend τ hin e
+      have htr1 : TrampRaised P τ1.st i := by
+        refine ⟨?_, ?_, ?_⟩
+        · rw [hst i (by omega)]; exact htr.1
+        · rw [hst i (by omega)]; exact htr.2.1
+        · rw [hst (i + 1) (by omega)]; exact htr.2.2
+      obtain ⟨τ2, k', h1, h2, h3⟩ := ih τ1 i (j + 1) (by omega) (by omega)
+        (by rw [hlen]; intro n hn; cases hn; exact Nat.le_refl _) htr1
+      refine ⟨τ2, k', h1, h2, h3.trans ?_⟩
+      rw [runEvents_succ, hj1, List.append_nil, runEvents_congr j hev]
   intro τ j hin hw
-  obtain ⟨i, hij, hj4, hr, -⟩ := hw
-  obtain ⟨τ', k', h1, h2, h3⟩ := go (i + 4 - j) τ i j hij (by omega) hin hr
-  exact ⟨τ', k', h1, by rw [(hF τ').bounds]; exact .inr (.inr (.inl h2)), h3⟩
+  rcases hw with ⟨i, hij, hj4, hr, -⟩ | ⟨i, hij, hj6, htr⟩
+  · obtain ⟨τ', k', h1, h2, h3⟩ := go (i + 4 - j) τ i j hij (by omega) hin hr
+    exact ⟨τ', k', h1, by rw [(hF τ').bounds]; exact .inr (.inr (.inl h2)), h3⟩
+  · obtain ⟨τ', k', h1, h2, h3⟩ := goTramp (i + 6 - j) τ i j hij (by omega) hin htr
+    exact ⟨τ', k', h1, by rw [(hF τ').bounds]; exact .inr (.inr (.inl h2)), h3⟩
 
 /-- **What a walk boundary comes to**: over the ops the producer absorbs, the run comes to
 a producer call, to the end of its activation, to an unwinding jump, or goes on in propagation
@@ -685,8 +781,9 @@ theorem next_boundary {st : Nat → MachEv.State World}
       exact ⟨Nat.find ex, by omega, .inr (.inl ⟨i0, sb, hj.1, hat, hj.2,
         fun m h1 h2 h3 => hmin m h2 ⟨h1, h3⟩⟩)⟩
     · by_cases hw : InWindow P st (i + 1)
-      · obtain ⟨i0, h1, h2, hr, -⟩ := hw
-        exact ⟨i0 + 4, by omega, .inr (.inr (.inl ⟨i0, hr, .inl rfl⟩))⟩
+      · rcases hw with ⟨i0, h1, h2, hr, -⟩ | ⟨i0, h1, h2, htr⟩
+        · exact ⟨i0 + 4, by omega, .inr (.inr (.inl (.inl ⟨i0, hr, .inl rfl⟩)))⟩
+        · exact ⟨i0 + 6, by omega, .inr (.inr (.inl (.inr ⟨i0, htr, rfl⟩)))⟩
       · exact ⟨i + 1, by omega, b_of_produced hp hs hw⟩
   · exact ⟨i + 1, by omega, b_of_end he⟩
   · exact ⟨i + 1, by omega, b_of_unwind hu⟩
