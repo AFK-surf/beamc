@@ -1250,7 +1250,10 @@ theorem bsStart_src_hit_step {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
   · have he := bsStart_exec_bitstring X.runtime σ
       (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry src)
       (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry d) ex slice hread
-    refine ⟨_, .matchCtx σ.process.heap.size, ?_, md, ?_, rfl, ?_, rfl⟩
+    refine ⟨{ σ with process := { σ.process with heap := σ.process.heap.push ⟨slice, 0⟩ } }.advance.withRegs
+        (σ.frame.regs.write (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry d)
+          (.matchCtx σ.process.heap.size)),
+      .matchCtx σ.process.heap.size, ?_, md, ?_, rfl, ?_, rfl⟩
     · simpa [BeamcProofs.Spec.FullSsa.exec] using hstep.trans he
     · simp [BeamcProofs.Spec.FullMachine.State.advance, BeamcProofs.Spec.FullMachine.State.withRegs,
         BeamcProofs.Spec.FullMachine.Point.advance, pc, Nat.add_assoc]
@@ -1259,7 +1262,9 @@ theorem bsStart_src_hit_step {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
     have he := bsStart_exec_matchCtx X.runtime σ
       (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry src)
       (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry d) ex addr ctx hread hctx
-    refine ⟨_, .matchCtx addr, ?_, md, ?_, rfl, ?_, rfl⟩
+    refine ⟨σ.advance.withRegs
+        (σ.frame.regs.write (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry d) (.matchCtx addr)),
+      .matchCtx addr, ?_, md, ?_, rfl, ?_, rfl⟩
     · simpa [BeamcProofs.Spec.FullSsa.exec] using hstep.trans he
     · simp [BeamcProofs.Spec.FullMachine.State.advance, BeamcProofs.Spec.FullMachine.State.withRegs,
         BeamcProofs.Spec.FullMachine.Point.advance, pc, Nat.add_assoc]
