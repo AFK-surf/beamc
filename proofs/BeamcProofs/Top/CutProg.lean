@@ -572,11 +572,14 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
           have e := Result.ok_injective hregs
           change (W g).p0.ri.rets.val[0]? = some r at hr
           rw [← e] at hr
-          have hrets : v3.val = [0#u8, 2#u8, 1#u8, 6#u8, 7#u8, 8#u8] := by
-            simp only [alloc.vec.Vec.from_slice] at h3
-            exact (Result.ok_injective h3).symm ▸ by
-              simp [beamc_core.mach.X86_REGS, beamc_core.mach.X86_RETS]
-          have h0 : v3.val[0]? = some 0#u8 := by rw [hrets]; rfl
+          have hrets : v3.val = beamc_core.mach.X86_REGS.rets.val := by
+            have spec := alloc.slice.Slice.to_vec_spec core.clone.CloneU8 _ (fun _ _ => rfl)
+            rw [h3] at spec
+            exact (congrArg Slice.val ((Aeneas.Std.WP.spec_ok v3).mp spec)).symm
+          have h0 : v3.val[0]? = some 0#u8 := by
+            rw [hrets]
+            unfold beamc_core.mach.X86_REGS beamc_core.mach.X86_RETS
+            rfl
           rw [h0] at hr
           cases Option.some.inj hr
           rw [ha]; rfl⟩ }

@@ -204,7 +204,7 @@ open BeamcProofs.Top (Traj InLen)
 open BeamcProofs.RouteB.Checker.CutWholeRuns (edgeW)
 
 set_option maxHeartbeats 800000 in
-private theorem h1_cut_of_handler {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+theorem h1_cut_of_handler {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {rpos : Usize} {h1 : U32}
     (h : mach_verify.segprod.resolver_handler_call_at p mf rpos = ok true)
     (hj : mf.ops.val[rpos.val + 6]? = some (.Jcc .Eq h1)) :
@@ -291,7 +291,7 @@ private theorem h1_cut_of_handler {p : mach_verify.segprod.Prod} {mf : BeamcCore
   exact ⟨i7, by unfold mach_verify.segprod.cut_of at hi7 ⊢; rwa [hp4_cut] at hi7,
     by simpa [bne_iff_ne] using hi7_ne⟩
 
-private theorem handler_ops_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat}
+theorem handler_ops_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat}
     (hin : InLen τ.len j) (hij : i < j) (hj9 : j < i + 9)
     (hres : AtHandlerResolver P (τ.st i)) (z : (τ.st (i + 1)).m.regs P.arch.retReg = 0) :
     ∃ (l_rerr l_chk h1 : U32) (d_nv : U8) (imm_nv : U64) (imm_chk : I32),
