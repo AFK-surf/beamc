@@ -1591,6 +1591,83 @@ theorem idx0 {α} {v : alloc.vec.Vec α} {x y : α} (hv : v.val = [x])
   rw [List.getElem?_eq_getElem hi] at e
   exact Option.some.inj e
 
+/-- `bs_start_bo_row` never returns `RowOut.Left` when `takes = false`. -/
+theorem bs_start_bo_row_not_left {ar ar' : ssa_sym.sym.Arena}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {defs : Slice (ssa.ValId × U32)} {res : Slice U32} {handler t : U32} {a : alloc.vec.Vec U32}
+    {work w' : U64}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row ar ps px defs res handler false work =
+      ok (.Left t a, ar', ps', w')) : False := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row at h
+  split at h
+  · exact absurd (Result.ok_injective h) (by simp)
+  · obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨atom_true, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨failed, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    change (if ar2.overflow = true then _ else _) = _ at h
+    split at h
+    · exact absurd (Result.ok_injective h) (by simp)
+    · obtain ⟨⟨o, ps1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases o with
+      | none => exact absurd (Result.ok_injective h) (by simp)
+      | some x =>
+        obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        split at h
+        · obtain ⟨⟨j, ar3, w1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          change (if ar3.overflow = true then _ else _) = _ at h
+          split at h
+          · exact absurd (Result.ok_injective h) (by simp)
+          · split at h
+            · simp only [Bool.false_eq_true, ↓reduceIte] at h
+              exact absurd (Result.ok_injective h) (by simp)
+            · exact absurd (Result.ok_injective h) (by simp)
+        · exact absurd (Result.ok_injective h) (by simp)
+
+/-- `bs_start_bo_row` leaves `next_pair` unchanged. -/
+theorem bs_start_bo_row_next_pair {ar ar' : ssa_sym.sym.Arena}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {defs : Slice (ssa.ValId × U32)} {res : Slice U32} {handler : U32} {takes : Bool}
+    {out : BeamcCore.CertCheck.certcheck_mach.path_check.RowOut} {work w' : U64}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row ar ps px defs res handler takes work =
+      ok (out, ar', ps', w')) : ps'.next_pair = ps.next_pair := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row at h
+  split at h
+  · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [e.2.2.1]
+  · obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨atom_true, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨failed, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    change (if ar2.overflow = true then _ else _) = _ at h
+    split at h
+    · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [e.2.2.1]
+    · obtain ⟨⟨o, ps1⟩, hnd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨n1, hp1⟩ := next_dec_shape hnd
+      have e1 : ps1.next_pair = ps.next_pair := by rw [hp1]
+      cases o with
+      | none => have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1, e1]
+      | some x =>
+        obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        split at h
+        · obtain ⟨⟨j, ar3, w1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          change (if ar3.overflow = true then _ else _) = _ at h
+          split at h
+          · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1, e1]
+          · split at h
+            · split at h
+              · obtain ⟨ps2, hcl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+                have h2 : ps2.next_pair = ps1.next_pair := by
+                  rw [clear_defs_ok hcl]
+                rw [← e.2.2.1, h2, e1]
+              · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1, e1]
+            · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1, e1]
+        · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1, e1]
+
 /-- `prim_bo_row` never returns `RowOut.Left` when `takes = false`. -/
 theorem prim_bo_row_not_left {ar ar' : ssa_sym.sym.Arena}
     {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
@@ -1863,6 +1940,15 @@ theorem srcTail_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       have h3 := congrArg (·.val) noPair
       omega
     replace h := iteB_f rfl h
+    bindv h as b5bo with hb5bo
+    cases b5bo
+    case true =>
+      replace h := iteB_t rfl h
+      have h1 := pair_barrier_next hp
+      have h2 := congrArg (·.val) (bs_start_bo_row_next_pair h)
+      have h3 := congrArg (·.val) noPair
+      omega
+    replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b3 with hb3
     cases b3
@@ -1922,6 +2008,15 @@ theorem srcTail_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       replace h := iteB_t rfl h
       have h1 := pair_barrier_next hp
       have h2 := congrArg (·.val) (prim_bo_row_next_pair h)
+      have h3 := congrArg (·.val) noPair
+      omega
+    replace h := iteB_f rfl h
+    bindv h as b5bo with hb5bo
+    cases b5bo
+    case true =>
+      replace h := iteB_t rfl h
+      have h1 := pair_barrier_next hp
+      have h2 := congrArg (·.val) (bs_start_bo_row_next_pair h)
       have h3 := congrArg (·.val) noPair
       omega
     replace h := iteB_f rfl h
@@ -2213,7 +2308,57 @@ theorem exit_block_eq_some {e : Option U32} {handler : U32}
   | none => exact absurd (Result.ok_injective hh).symm hne
   | some x => rw [Result.ok_injective hh]
 
-/-- A taken failure row's `prim_bo_row` outcome (a branch-only `MapGetElements` miss). -/
+/-- `bs_start_bo_row` returning `RowOut.Left t a` implies `t = handler`, `a = Vec.new`, and `ar'.overflow = false`. -/
+theorem bs_start_bo_row_left {ar ar' : ssa_sym.sym.Arena}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {defs : Slice (ssa.ValId × U32)} {res : Slice U32} {handler t : U32} {a : alloc.vec.Vec U32}
+    {work w' : U64}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row ar ps px defs res handler true work =
+      ok (.Left t a, ar', ps', w')) :
+    t = handler ∧ a = alloc.vec.Vec.new Std.U32 ∧ ar'.overflow = false := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row at h
+  split at h
+  · exact absurd (Result.ok_injective h) (by simp)
+  · obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨atom_true, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨failed, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    change (if ar2.overflow = true then _ else _) = _ at h
+    split at h
+    · exact absurd (Result.ok_injective h) (by simp)
+    · obtain ⟨⟨o, ps1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases o with
+      | none => exact absurd (Result.ok_injective h) (by simp)
+      | some x =>
+        obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        split at h
+        · obtain ⟨⟨j, ar3, w1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          change (if ar3.overflow = true then _ else _) = _ at h
+          split at h
+          · exact absurd (Result.ok_injective h) (by simp)
+          · rename_i hov3
+            split at h
+            · simp only [↓reduceIte] at h
+              obtain ⟨ps2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              have e := Result.ok_injective h
+              simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Left.injEq] at e
+              obtain ⟨⟨rfl, rfl⟩, rfl, -, -⟩ := e
+              exact ⟨rfl, rfl, by simpa using hov3⟩
+            · exact absurd (Result.ok_injective h) (by simp)
+        · exact absurd (Result.ok_injective h) (by simp)
+
+/-- `is_bs_start_branch_only key.1 handler = ok true` implies `handler ≠ NONE`. -/
+theorem is_bs_start_branch_only_ne_none {k handler : U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.is_bs_start_branch_only k handler = ok true) :
+    handler ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.is_bs_start_branch_only at h
+  split at h
+  · have := Result.ok_injective h; simpa using this
+  · cases Result.ok_injective h
+
+/-- A taken failure row's branch-only outcome (`MapGetElements` miss or `BsStartMatch` false). -/
 def TakenPrimBo (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w : U64) (ins : ssa.SsaInstr)
     (s3 : ssa_sym.ssa.InstrSym) (ar2 ar' : ssa_sym.sym.Arena) (ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P)
@@ -2222,9 +2367,12 @@ def TakenPrimBo (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok (some key) ∧
     BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar2 f px ps key w = ok (some r, ar3, ps1, w1) ∧
     ar3.overflow = false ∧
-    BeamcCore.CertCheck.certcheck_mach.path_check.is_prim_branch_only key.1 t = ok true ∧
-    BeamcCore.CertCheck.certcheck_mach.path_check.prim_bo_row ar3 ps1 px s3.defs.deref r.deref t true w1 =
-      ok (.Left t (alloc.vec.Vec.new Std.U32), ar', ps', w')
+    ((BeamcCore.CertCheck.certcheck_mach.path_check.is_prim_branch_only key.1 t = ok true ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.prim_bo_row ar3 ps1 px s3.defs.deref r.deref t true w1 =
+        ok (.Left t (alloc.vec.Vec.new Std.U32), ar', ps', w')) ∨
+     (BeamcCore.CertCheck.certcheck_mach.path_check.is_bs_start_branch_only key.1 t = ok true ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row ar3 ps1 px s3.defs.deref r.deref t true w1 =
+        ok (.Left t (alloc.vec.Vec.new Std.U32), ar', ps', w')))
 
 theorem takenRow_of {f : ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64} {ins : ssa.SsaInstr}
@@ -2306,7 +2454,15 @@ theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       replace h := iteB_t rfl h
       obtain ⟨rfl, rfl, -⟩ := prim_bo_row_left h
       have hx := exit_block_eq_some hh (is_prim_branch_only_ne_none hb4bo)
-      exact ⟨.inr (.inr ⟨Or.inl hk, hx, key, r, ar3, ps1, w1, ho, hp, hov3, hb4bo, h⟩), rfl⟩
+      exact ⟨.inr (.inr ⟨Or.inl hk, hx, key, r, ar3, ps1, w1, ho, hp, hov3, Or.inl ⟨hb4bo, h⟩⟩), rfl⟩
+    replace h := iteB_f rfl h
+    bindv h as b5bo with hb5bo
+    cases b5bo
+    case true =>
+      replace h := iteB_t rfl h
+      obtain ⟨rfl, rfl, -⟩ := bs_start_bo_row_left h
+      have hx := exit_block_eq_some hh (is_bs_start_branch_only_ne_none hb5bo)
+      exact ⟨.inr (.inr ⟨Or.inl hk, hx, key, r, ar3, ps1, w1, ho, hp, hov3, Or.inr ⟨hb5bo, h⟩⟩), rfl⟩
     replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b4 with hres
@@ -2362,7 +2518,15 @@ theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       replace h := iteB_t rfl h
       obtain ⟨rfl, rfl, -⟩ := prim_bo_row_left h
       have hx := exit_block_eq_some hh (is_prim_branch_only_ne_none hb4bo)
-      exact ⟨.inr (.inr ⟨Or.inr hk, hx, key, r, ar3, ps1, w1, ho, hp, hov3, hb4bo, h⟩), rfl⟩
+      exact ⟨.inr (.inr ⟨Or.inr hk, hx, key, r, ar3, ps1, w1, ho, hp, hov3, Or.inl ⟨hb4bo, h⟩⟩), rfl⟩
+    replace h := iteB_f rfl h
+    bindv h as b5bo with hb5bo
+    cases b5bo
+    case true =>
+      replace h := iteB_t rfl h
+      obtain ⟨rfl, rfl, -⟩ := bs_start_bo_row_left h
+      have hx := exit_block_eq_some hh (is_bs_start_branch_only_ne_none hb5bo)
+      exact ⟨.inr (.inr ⟨Or.inr hk, hx, key, r, ar3, ps1, w1, ho, hp, hov3, Or.inr ⟨hb5bo, h⟩⟩), rfl⟩
     replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b4 with hres
