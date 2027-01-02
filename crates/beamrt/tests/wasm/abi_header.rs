@@ -97,6 +97,8 @@ export const NO_SOCKETS = Object.freeze({no_sockets});\n",
     println!("#define CTX_OFF_X_REGS {CTX_OFF_X_REGS}");
     println!("#define CTX_OFF_X1 {}", CTX_OFF_X_REGS + 8);
     println!("#define TERM_NIL_ASM {TERM_NIL}");
+    println!("#define SITE_COUNT_CALLER {}U", SiteFlags::caller(1).0);
+    println!("#define RETURN_DESC_SIZE {}", size_of::<ReturnDesc>());
     println!("#define SITE_TAIL_FLAG {}U", SITE_FLAG_TAIL.0);
     println!("#define FRAME_HEADER_SIZE {}", size_of::<FrameHeader>());
     println!("#define CHUNK_LINK_SIZE {}", size_of::<ChunkLink>());

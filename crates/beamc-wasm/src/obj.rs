@@ -180,6 +180,12 @@ impl Code {
         self.immediate(FUNCTION_INDEX_LEB, Target::Func(func), 0, 0);
     }
 
+    pub(crate) fn call_indirect(&mut self, sig: Sig) {
+        self.byte(0x11);
+        self.immediate(TYPE_INDEX_LEB, Target::Type(sig), 0, sig.0);
+        self.immediate(TABLE_NUMBER_LEB, Target::Table, 0, 0);
+    }
+
     pub(crate) fn return_call_indirect(&mut self, sig: Sig) {
         self.byte(0x13);
         self.immediate(TYPE_INDEX_LEB, Target::Type(sig), 0, sig.0);

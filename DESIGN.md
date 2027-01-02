@@ -428,6 +428,33 @@ results to mapped locations. A nonzero resume helper therefore defers
 moving GC until the next safe point. The marks live in the runtime and
 are outside the instruction-level reduction contracts above.
 
+#### Wasm return chains
+
+Wasm marks the continuation index of a suspended caller. This keeps the
+ordinary return sequence unchanged. The top site can describe a retry,
+a tail resolver or a frame with no storage. The runtime skips that site
+and follows chunk links to the first real caller. A chunk records the
+total number of live bytes below it. Replacing an empty chunk preserves
+that count and leaves the marked caller in place. A link continuation
+retires its own chunk before loading the previous caller's continuation.
+
+The runtime uses the same spacing, walk limit and net movement rule as
+native code, with an eight-byte minimum frame. Only materialized frames
+contribute to this distance. The direct tier bounds its own call depth
+and materializes the chain on suspension. A stack walk reads site ids
+independently of continuation indices, so it sees the original stack
+throughout a marked return.
+
+The compiler emits a mark entry and a restore entry per distinct Wasm
+signature. The site selects a return descriptor that also distinguishes
+tagged terms, raw heap pointers and scalar values with the same machine
+type. Both ordinary results and exceptions pass through the typed entry.
+It restores the original continuation first. With credit left it forwards
+the results immediately. Otherwise it saves one slot per result and
+yields. Moving GC scans these slots even if the frame suffix is cached.
+The restore entry reloads every result before transferring control, so
+another mark can suspend immediately and reuse the buffer.
+
 #### Running the proof tools
 
 ```sh

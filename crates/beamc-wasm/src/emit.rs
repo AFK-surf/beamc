@@ -23,6 +23,7 @@ use crate::{
 mod base;
 mod bits;
 mod direct;
+pub(crate) mod marks;
 mod ops;
 
 type V = ValType;
@@ -494,9 +495,19 @@ impl PlannedFunction {
                         | SsaTerm::TailCallFun { .. }
                         | SsaTerm::TailCallBif { .. }
                 );
+            let flags = match bb.instrs.get(key.1) {
+                Some(SsaInstr::CallDirect { callee, .. }) => {
+                    let target = &global.low.functions[global.indexes[&callee.0]].ssa;
+                    global.returns.caller(&target.ret_types)
+                }
+                Some(SsaInstr::CallFun { .. } | SsaInstr::CallApply { .. } | SsaInstr::CallBif { .. }) =>
+                    global.returns.caller(&[ssa::ValType::Term]),
+                _ if tail => SITE_FLAG_TAIL,
+                _ => SiteFlags(0),
+            };
             global.sites.push(SiteDesc {
                 frame_bytes: frame,
-                flags: if tail { SITE_FLAG_TAIL } else { SiteFlags(0) },
+                flags,
                 first_root: first_root as u32,
                 root_count: (global.roots.len() - first_root) as u32,
                 mod_atom: f.mod_atom,
@@ -638,6 +649,7 @@ struct ProgramState<'a> {
     xentries: Vec<Option<Func>>,
     xentry: Sig,
     links: Vec<ReturnAbi>,
+    returns: marks::Returns,
     literals: Literals,
     prims: Prims,
     sites: Vec<SiteDesc>,
@@ -802,6 +814,7 @@ pub(super) fn compile(
             .collect(),
         clause_locals,
         links: Vec::new(),
+        returns: marks::Returns::default(),
         prims: Prims::default(),
         roots: Vec::new(),
         sites: Vec::new(),
@@ -836,6 +849,7 @@ pub(super) fn compile(
         xentries,
         sites,
         roots,
+        returns,
         literals,
         prims,
         ..
@@ -849,7 +863,8 @@ pub(super) fn compile(
             xentries: &xentries,
             xret,
             sites: &sites,
-            roots: &roots,
+            roots,
+            returns,
             literals: &literals,
             prims,
         },
@@ -1651,6 +1666,15 @@ impl<'a, 'state> Emitter<'a, 'state> {
                 _ => None,
             };
             if splits_call(instr) && direct_bif.is_none() {
+                // Both tiers can leave this frame below a compiled callee.
+                // RecvWait only resumes the current frame with a timeout result.
+                if !matches!(instr, SsaInstr::RecvWait { .. })
+                    && !self.plan.sites.get(&(self.block, index)).is_some_and(|&site| {
+                        self.global.sites[site as usize - 1].flags.return_index() != 0
+                    })
+                {
+                    return Err(error("Wasm caller without return ABI"));
+                }
                 let next = n.next.expect("call continuation");
                 if self.is_direct() {
                     let check = self.direct_call_or_helper(instr, next)?;
@@ -3359,7 +3383,7 @@ mod tests {
             )
             .unwrap();
             // The call site keeps one slot and one root, for the parameter.
-            let site: Vec<_> = [16, 0, 0, 1, module, module + 1, 1, 7]
+            let site: Vec<_> = [16, SiteFlags::caller(1).0, 0, 1, module, module + 1, 1, 7]
                 .into_iter()
                 .flat_map(u32::to_le_bytes)
                 .collect();
@@ -3375,6 +3399,18 @@ mod tests {
         assert!(remat_table(&boxed)[atom.0 as usize].is_none());
         boxed.val_types[atom.0 as usize] = ssa::ValType::F64;
         assert!(remat_table(&boxed)[atom.0 as usize].is_some());
+
+        // Removing the only call site must fail before either backend
+        // emits a caller frame that the runtime could not mark.
+        let mut missing = program;
+        missing.functions[0].safepoints.clear();
+        for tier in [Tier::CpsOnly, Tier::Direct, Tier::MinBudget] {
+            let options = CompileOptions { tier, ..CompileOptions::default() };
+            assert_eq!(
+                compile(&missing, vec![], &options).unwrap_err(),
+                error("Wasm caller without return ABI"),
+            );
+        }
     }
 
     #[test]

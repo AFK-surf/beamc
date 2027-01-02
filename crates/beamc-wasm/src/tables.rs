@@ -386,7 +386,8 @@ pub(crate) struct TableInputs<'a> {
     pub xentries: &'a [Option<Func>],
     pub xret: Func,
     pub sites: &'a [SiteDesc],
-    pub roots: &'a [RootDesc],
+    pub roots: Vec<RootDesc>,
+    pub returns: crate::emit::marks::Returns,
     pub literals: &'a Literals,
     pub prims: Prims,
 }
@@ -416,7 +417,7 @@ pub(crate) fn emit_tables(
         on_load_table(program, &xentries, options.on_load_digests)?,
     );
     let site_table = object.data(SYM_STACKMAP_TABLE, false, site_table(program, state.sites));
-    let root_table = object.data(SYM_PCLN_TABLE, false, root_table(state.roots));
+    let roots = object.reserve_data(SYM_PCLN_TABLE, false);
     let prims = state.prims.emit(object);
     let families = bif_families(object, options.bif_families);
     let bundle = bundle(object, &options.bundle);
@@ -465,7 +466,7 @@ pub(crate) fn emit_tables(
         exports,
         records,
         site_table,
-        root_table,
+        roots,
         on_load,
         prims,
         state.literals.relocatable,
@@ -484,6 +485,8 @@ pub(crate) fn emit_tables(
     if options.command {
         command_main(object, descriptor);
     }
+    let data = state.returns.emit(object, state.roots);
+    object.set_data(roots, 3, data);
     Ok(())
 }
 
@@ -775,14 +778,14 @@ fn site_table(program: &LowProgram, sites: &[SiteDesc]) -> Vec<u8> {
     bytes
 }
 
-fn root_table(roots: &[RootDesc]) -> Vec<u8> {
+pub(crate) fn root_table(roots: &[RootDesc], return_count: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     let header = RootTableHeader {
         root_count: roots.len() as u32,
-        reserved: 0,
+        return_count,
     };
     bytes.extend_from_slice(&header.root_count.to_le_bytes());
-    bytes.extend_from_slice(&header.reserved.to_le_bytes());
+    bytes.extend_from_slice(&header.return_count.to_le_bytes());
     for root in roots {
         bytes.extend_from_slice(&root.byte_offset.to_le_bytes());
         bytes.extend_from_slice(&root.kind.to_le_bytes());

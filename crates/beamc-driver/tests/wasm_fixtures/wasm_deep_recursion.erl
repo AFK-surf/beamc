@@ -16,12 +16,16 @@ run_descent() ->
     Ticker = spawn(fun() -> receive go -> heartbeat(Parent, 3) end end),
     put(heartbeat_ticker, Ticker),
     Result = descend(1000000),
+    expect_heartbeats(3),
     Ticker = erase(heartbeat_ticker),
     Result.
 
 descend(0) ->
     expect_heartbeats(3),
     Peak = stack_words(),
+    %% A ticker started at the bottom can only make progress on the
+    %% exceptional unwind. No receiving process can wake us up here.
+    start_ticker(),
     erlang:error({deepest, Peak});
 descend(500000) ->
     try descend_odd(499999) of
@@ -32,6 +36,14 @@ descend(500000) ->
              {?MODULE, descend, 1, _}, {?MODULE, descend_odd, 1, _},
              {?MODULE, descend, 1, _}, {?MODULE, descend_odd, 1, _},
              {?MODULE, descend, 1, _}, {?MODULE, descend_odd, 1, _}] = Trace,
+            expect_heartbeats(3),
+            %% The second ascent returns live tuples through the marks.
+            %% Collect the suspended parent from a different process.
+            Pid = self(),
+            spawn(fun() ->
+                true = erlang:garbage_collect(Pid),
+                heartbeat(Pid, 3)
+            end),
             {0, Trace}
     end;
 descend(100000) ->
@@ -51,6 +63,10 @@ descend_odd(N) ->
 stack_words() ->
     {stack_size, Words} = process_info(self(), stack_size),
     Words.
+
+start_ticker() ->
+    Pid = self(),
+    spawn(fun() -> heartbeat(Pid, 3) end).
 
 heartbeat(_, 0) -> ok;
 heartbeat(Parent, N) ->

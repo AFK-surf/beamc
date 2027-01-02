@@ -65,6 +65,16 @@ pub const SITE_FLAG_TAIL: SiteFlags = SiteFlags(1 << 0);
 pub const SITE_FLAG_DEAD_FRAME: SiteFlags = SiteFlags(1 << 1);
 
 impl SiteFlags {
+    /// Above the two control bits, a one-based index into the return table.
+    pub fn caller(index: u32) -> Self {
+        assert!(index < (1 << 30));
+        Self(index << 2)
+    }
+
+    pub const fn return_index(self) -> u32 {
+        self.0 >> 2
+    }
+
     pub const fn contains(self, flag: Self) -> bool {
         self.0 & flag.0 == flag.0
     }
@@ -77,7 +87,7 @@ impl SiteFlags {
 ///
 /// `stackmap_table` points to a [`SiteTableHeader`] followed by site records
 /// and sorted module atom ids. `pcln_table` points to a [`RootTableHeader`]
-/// followed by root records. Both tables start at eight-byte boundaries.
+/// followed by root records and then return descriptors. Both tables start at eight-byte boundaries.
 pub const SYM_XENTRY_TABLE: &str = "beamc_xentry_table";
 
 #[repr(C)]
@@ -92,7 +102,18 @@ pub struct SiteTableHeader {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RootTableHeader {
     pub root_count: u32,
-    pub reserved: u32,
+    pub return_count: u32,
+}
+
+/// A suspended caller's typed return path. Root offsets address the saved
+/// results (one u64 slot per value), independently of the caller's spills.
+#[repr(C)]
+pub struct ReturnDesc {
+    pub mark: u32,
+    pub resume: u32,
+    pub slots: u32,
+    pub first_root: u32,
+    pub root_count: u32,
 }
 
 /// Stack walk and source location information for a compiled call site.
@@ -127,7 +148,13 @@ const _: () = {
     assert!(offset_of!(SiteTableHeader, module_count) == 4);
     assert!(size_of::<RootTableHeader>() == 8);
     assert!(offset_of!(RootTableHeader, root_count) == 0);
-    assert!(offset_of!(RootTableHeader, reserved) == 4);
+    assert!(offset_of!(RootTableHeader, return_count) == 4);
+    assert!(size_of::<ReturnDesc>() == 20);
+    assert!(offset_of!(ReturnDesc, mark) == 0);
+    assert!(offset_of!(ReturnDesc, resume) == 4);
+    assert!(offset_of!(ReturnDesc, slots) == 8);
+    assert!(offset_of!(ReturnDesc, first_root) == 12);
+    assert!(offset_of!(ReturnDesc, root_count) == 16);
     assert!(size_of::<SiteDesc>() == 32);
     assert!(offset_of!(SiteDesc, frame_bytes) == 0);
     assert!(offset_of!(SiteDesc, flags) == 4);
@@ -351,6 +378,8 @@ pub const SYM_DELIVER: &str = "beamrt_wasm_deliver";
 pub const SYM_EXIT_CODE: &str = "beamrt_wasm_exit_code";
 pub const SYM_STACK_GROW: &str = "beamrt_wasm_stack_grow";
 pub const SYM_STACK_GROW_DIRECT: &str = "beamrt_wasm_stack_grow_direct";
+/// Pointer to the scheduler hook for a typed return.
+pub const SYM_RETURN_MARK: &str = "beamrt_wasm_return_mark";
 /// Leaf helper. Restores the stack bound without touching heap_top or reds_left.
 pub const SYM_STACK_SHRINK: &str = "beamrt_wasm_stack_shrink";
 pub const SYM_TYPE_TEST: &str = "beamrt_wasm_type_test";

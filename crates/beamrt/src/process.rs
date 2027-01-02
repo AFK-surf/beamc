@@ -864,7 +864,6 @@ pub struct Process {
     pub(crate) seq_trace: Option<Box<crate::trace::SeqTrace>>,
     pub(crate) long_message_queue: Option<u64>,
     // Only processes reaching a deep stack allocate a return register save area.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) return_marks: Option<Box<crate::gc::marks::Marks>>,
     /// Two-slot MRU cache of `(port_id, Arc<Driver>)` for steady-state socket I/O,
     /// invalidated lock-free via `Driver::is_port_removed()` when a port leaves `PortTable`.
@@ -1038,7 +1037,6 @@ impl Process {
             resume_args: [0; 3],
             #[cfg(not(target_arch = "wasm32"))]
             fast_mfa_cache: abi_slot::pack(core::ptr::null_mut()),
-            #[cfg(not(target_arch = "wasm32"))]
             return_marks: None,
             apply_resume: None,
             id,
@@ -1273,12 +1271,12 @@ impl Process {
             + heap.overflow.allocated_bytes()
             + heap.survivors.iter().map(HeapFrag::allocated_bytes).sum::<usize>();
         #[cfg(not(target_arch = "wasm32"))]
-        let stack_bytes = self.stack_window()
-            + self.return_marks.as_ref().map_or(0, |marks| marks.allocated_bytes());
+        let stack_bytes = self.stack_window();
         #[cfg(target_arch = "wasm32")]
         let stack_bytes = self.stack.as_ref().map_or(0, Stack::allocated_bytes)
             + self.wasm_x_extra.as_ref().map_or(0, |regs| size_of_val(regs.as_ref()));
         core::mem::size_of::<ProcCell>() + block_bytes + fragment_bytes + stack_bytes
+            + self.return_marks.as_ref().map_or(0, |marks| marks.allocated_bytes())
             + self.mbox.allocated_bytes()
             + self.dict.allocated_bytes()
     }

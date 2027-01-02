@@ -2,7 +2,7 @@
 
 use super::{ProgramDesc, RegisterError};
 use beamc_wasm_abi::{
-    FrameHeader, RootDesc, RootTableHeader, SiteDesc, SiteTableHeader, ROOT_BINARY_MATCH_BASE,
+    FrameHeader, ReturnDesc, RootDesc, RootTableHeader, SiteDesc, SiteTableHeader, ROOT_BINARY_MATCH_BASE,
     ROOT_RAW_HEAP_PTR, ROOT_TAGGED_TERM, MAX_SITE_ID, site_id,
 };
 use core::mem::{align_of, size_of};
@@ -14,6 +14,7 @@ struct Code {
     reverse: HashMap<u32, u32>,
     sites: &'static [SiteDesc],
     roots: &'static [RootDesc],
+    returns: &'static [ReturnDesc],
 }
 
 static CODE: OnceLock<Code> = OnceLock::new();
@@ -52,14 +53,18 @@ pub(super) unsafe fn register(d: &ProgramDesc) -> Result<&'static [u32], Registe
     let inventory = sites.as_ptr().add(sites.len()).cast::<u32>();
     let modules = core::slice::from_raw_parts(inventory, (*site_header).module_count as usize);
     let root_header = d.pcln_table() as *const RootTableHeader;
-    if (*root_header).reserved != 0 {
-        return Err(invalid());
-    }
     let roots: &[RootDesc] = core::slice::from_raw_parts(
         root_header.add(1).cast(),
         (*root_header).root_count as usize,
     );
-    if !modules.is_sorted() || !valid_sites(sites, roots) {
+    let returns: &[ReturnDesc] = core::slice::from_raw_parts(
+        roots.as_ptr().add(roots.len()).cast(),
+        (*root_header).return_count as usize,
+    );
+    if !modules.is_sorted() || !valid_sites(sites, roots)
+        || sites.iter().any(|s| s.flags.return_index() as usize > returns.len())
+        || !returns.iter().all(|ret| valid_return(ret, roots))
+    {
         return Err(invalid());
     }
 
@@ -70,16 +75,37 @@ pub(super) unsafe fn register(d: &ProgramDesc) -> Result<&'static [u32], Registe
         reverse,
         sites,
         roots,
+        returns,
     });
     if !core::ptr::eq(code.forward, forward)
         || !core::ptr::eq(code.sites, sites)
         || !core::ptr::eq(code.roots, roots)
+        || !core::ptr::eq(code.returns, returns)
     {
         return Err(RegisterError(
             "a different Wasm program is already registered".into(),
         ));
     }
     Ok(modules)
+}
+
+fn valid_return(ret: &ReturnDesc, roots: &[RootDesc]) -> bool {
+    let Some(end) = ret.first_root.checked_add(ret.root_count) else { return false };
+    let Some(entries) = roots.get(ret.first_root as usize..end as usize) else { return false };
+    ret.mark != 0 && ret.resume != 0 && entries.iter().all(|root| {
+        matches!(root.kind, ROOT_RAW_HEAP_PTR | ROOT_TAGGED_TERM)
+            && root.byte_offset.is_multiple_of(8) && root.byte_offset / 8 < ret.slots
+    })
+}
+
+pub(crate) fn return_desc(site: &SiteDesc) -> Option<&'static ReturnDesc> {
+    CODE.get()?.returns.get(site.flags.return_index().checked_sub(1)? as usize)
+}
+
+pub(crate) fn return_roots(ret: &ReturnDesc) -> &'static [RootDesc] {
+    let roots = CODE.get().expect("registered Wasm sites").roots;
+    let start = ret.first_root as usize;
+    &roots[start..start + ret.root_count as usize]
 }
 
 fn valid_sites(sites: &[SiteDesc], roots: &[RootDesc]) -> bool {
