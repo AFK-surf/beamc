@@ -74,11 +74,20 @@ macro "nv_crawl" : tactic => `(tactic| (
   repeat' (first
     | nv_leaf
     | exact prim_bo_row_nv
+    | exact bs_start_bo_row_nv
     | (with_reducible refine res_ite (fun _ => ?_) (fun _ => ?_))
     | (with_reducible refine res_uncurry (fun _ _ => ?_))
     | (with_reducible refine res_bind (fun _ _ => ?_))
     | split
     | dsimp only)))
+
+theorem bs_start_bo_row_nv {ar : ssa_sym.sym.Arena} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {px : BeamcCore.Opt.certfmt.PathExt} {defs : Slice (ssa.ValId × U32)} {res : Slice U32}
+    {handler : U32} {takes : Bool} {work : U64} :
+    Res (BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row ar ps px defs res handler takes work)
+      (fun x => x.1 ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row
+  nv_crawl
 
 theorem prim_bo_row_nv {ar : ssa_sym.sym.Arena} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {px : BeamcCore.Opt.certfmt.PathExt} {defs : Slice (ssa.ValId × U32)} {res : Slice U32}
@@ -96,6 +105,7 @@ theorem srcTail_nv {ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   repeat' (first
     | nv_leaf
     | exact prim_bo_row_nv
+    | exact bs_start_bo_row_nv
     | (with_reducible refine res_ite (fun _ => ?_) (fun _ => ?_))
     | (with_reducible refine res_uncurry (fun _ _ => ?_))
     | (with_reducible refine res_bind (fun _ _ => ?_))

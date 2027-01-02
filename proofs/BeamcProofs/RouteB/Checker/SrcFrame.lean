@@ -108,6 +108,14 @@ theorem gt_join_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certc
   unfold certcheck_mach.path_check.join_row
   kcrawl
 
+theorem gt_bs_start_bo_row {ar : Arena} {ps : certcheck_mach.path_check.P}
+    {px : BeamcCore.Opt.certfmt.PathExt} {defs : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)}
+    {res : Slice Std.U32} {handler : Std.U32} {takes : Bool} {work : Std.U64} :
+    GT ar (certcheck_mach.path_check.bs_start_bo_row ar ps px defs res handler takes work) (fun x => x.2.1) := by
+  have j1 := @gt_just
+  unfold certcheck_mach.path_check.bs_start_bo_row
+  kcrawl
+
 theorem gt_prim_bo_row {ar : Arena} {ps : certcheck_mach.path_check.P}
     {px : BeamcCore.Opt.certfmt.PathExt} {defs : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)}
     {res : Slice Std.U32} {handler : Std.U32} {takes : Bool} {work : Std.U64} :
@@ -126,6 +134,7 @@ theorem gt_srcTail {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcC
   have j2 := @gt_pair_barrier
   have j3 := @gt_exc_decide
   have j4 := @gt_prim_bo_row
+  have j5 := @gt_bs_start_bo_row
   unfold certcheck_mach.path_check.srcTail
   kcrawl
 
@@ -278,6 +287,7 @@ theorem gt_src_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcC
     have j2 := @gt_pair_barrier
     have j3 := @gt_exc_decide
     have j4 := @gt_prim_bo_row
+    have j5 := @gt_bs_start_bo_row
     exact g1.trans ((by kcrawl : GT ar1 _ (fun x => x.2.1)) _ h)
   all_goals exact g1.trans (gt_srcTail (ins := _) _ h)
 
