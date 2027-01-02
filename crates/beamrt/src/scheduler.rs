@@ -4194,8 +4194,7 @@ pub(crate) fn install_monitor_alias(
     mode: AliasMode,
     priority: bool,
 ) {
-    scope::keep(&mut process.aliases, (ref_id, priority));
-    scope::keep(&mut process.monitor_aliases, (ref_id, mode));
+    process.aliases.push((ref_id, priority, Some(mode)));
 }
 
 /// Moves pending signals into the process (messages to the queue; exits/links/monitors
@@ -4285,7 +4284,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
             }
         }
         Signal::AliasMsg { alias, mut msg } => {
-            if p.aliases.iter().any(|a| a.0 == alias) {
+            if p.aliases.lookup(alias).is_some() {
                 if p.mbox.data() == MessageQueueData::OnHeap && p.max_heap.size() == 0 {
                     if let Some(root) = msg.frag.try_relocate_into_young(msg.term, p) {
                         msg = OwnedTerm::on_receiver_heap(root);
@@ -4296,7 +4295,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
             }
         }
         Signal::PrioMsg { alias, mut msg } => {
-            if let Some(&(_, alias_priority)) = p.aliases.iter().find(|a| a.0 == alias) {
+            if let Some(&(_, alias_priority, _)) = p.aliases.lookup(alias) {
                 if p.mbox.data() == MessageQueueData::OnHeap && p.max_heap.size() == 0 {
                     if let Some(root) = msg.frag.try_relocate_into_young(msg.term, p) {
                         msg = OwnedTerm::on_receiver_heap(root);
@@ -4308,7 +4307,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
         }
         Signal::Foreign { alias: None, msg, .. } => p.enqueue_foreign(msg, false),
         Signal::Foreign { alias: Some(alias), priority, msg, .. } => {
-            if let Some(&(_, alias_priority)) = p.aliases.iter().find(|a| a.0 == alias.get()) {
+            if let Some(&(_, alias_priority, _)) = p.aliases.lookup(alias.get()) {
                 p.enqueue_foreign(msg, priority && alias_priority);
                 alias_replied(p, alias.get());
             }
@@ -4328,7 +4327,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
         Signal::Remote(signal)
             if p.pending_exit.is_some() && matches!(*signal, RemoteSignal::Exit { .. }) => {}
         Signal::Link { from } => {
-            if from.is_local_port() && !p.ports.contains(&from.port_id()) {
+            if from.is_local_port() && p.ports.lookup(from.port_id()).is_none() {
                 p.ports.push(from.port_id());
             }
             if p.add_link(from, None) {
@@ -4337,7 +4336,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
         }
         Signal::Unlink { from } => {
             if from.is_local_port() {
-                p.ports.retain(|&id| id != from.port_id());
+                p.ports.remove_key(from.port_id());
             }
             if p.remove_link(from).is_some() {
                 crate::trace::procs::procs(p.shared(), p.pid(), "getting_unlinked", from);
@@ -4365,9 +4364,9 @@ fn handle_signal(p: &mut Process, s: Signal) {
                 p.enqueue_msg(msg, priority);
             }
         }
-        Signal::Demonitor { ref_id, .. } => p
-            .monitors
-            .retain(|m| !matches!(m, MonEntry::In { ref_id: r, .. } if *r == ref_id)),
+        Signal::Demonitor { ref_id, .. } => {
+            p.monitors.remove_key((false, ref_id));
+        }
         Signal::Remote(signal) => match *signal {
             RemoteSignal::Link { from } => {
                 // The peer's fragment becomes part of the heap: the link list is a GC root.
@@ -4447,7 +4446,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
 /// A message came through `alias`: the first one ends a `reply_demonitor` alias, with its monitor,
 /// and a `reply` alias.
 fn alias_replied(p: &mut Process, alias: u64) {
-    let mode = p.monitor_aliases.iter().find(|m| m.0 == alias).map(|m| m.1);
+    let mode = p.aliases.lookup(alias).and_then(|m| m.2);
     match mode {
         Some(AliasMode::ReplyDemonitor) => {
             demonitor_id(p, alias);
@@ -4466,7 +4465,7 @@ fn handle_exit(p: &mut Process, from: Eterm, reason: OwnedTerm, kind: ExitKind) 
         ExitKind::Link | ExitKind::PortClosed => {
             if from.is_local_port() {
                 // A port exits only once it has closed.
-                p.ports.retain(|&id| id != from.port_id());
+                p.ports.remove_key(from.port_id());
             }
             let Some(link) = p.remove_link(from) else {
                 return;
@@ -4477,7 +4476,7 @@ fn handle_exit(p: &mut Process, from: Eterm, reason: OwnedTerm, kind: ExitKind) 
             kill_self_on_normal,
         } => (false, false, kill_self_on_normal),
         ExitKind::Alias { id, priority } => {
-            let Some(&(_, alias_priority)) = p.aliases.iter().find(|alias| alias.0 == id)
+            let Some(&(_, alias_priority, _)) = p.aliases.lookup(id)
             else {
                 return;
             };
@@ -4769,10 +4768,9 @@ pub(crate) fn forget_spawn_monitor(p: &mut Process, ref_id: u64) {
 
 fn remove_monitor(p: &mut Process, rid: u64) -> Option<MonEntry> {
     // A `monitor/3` alias in `demonitor` / `reply_demonitor` mode goes with the monitor.
-    if let Some(i) = p.monitor_aliases.iter().position(|m| m.0 == rid) {
-        if !matches!(p.monitor_aliases[i].1, AliasMode::ExplicitUnalias | AliasMode::Reply) {
-            p.monitor_aliases.swap_remove(i);
-            p.aliases.retain(|a| a.0 != rid);
+    if let Some(i) = p.aliases.position(rid) {
+        if matches!(p.aliases[i].2, Some(AliasMode::Demonitor | AliasMode::ReplyDemonitor)) {
+            p.aliases.swap_remove(i);
         }
     }
     p.monitors.remove_out(rid)
@@ -4810,10 +4808,7 @@ pub(crate) fn demonitor_id(p: &mut Process, rid: u64) -> DemonitorOutcome {
 /// `alias/0,1`: `reply` for one that ends with the first message through it.
 pub fn alias(p: &mut Process, priority: bool, reply: bool) -> Eterm {
     let rid = new_ref_id();
-    scope::keep(&mut p.aliases, (rid, priority));
-    if reply {
-        scope::keep(&mut p.monitor_aliases, (rid, AliasMode::Reply));
-    }
+    p.aliases.push((rid, priority, reply.then_some(AliasMode::Reply)));
     heap::make_ref(p, rid, p.id)
 }
 
@@ -4825,10 +4820,7 @@ pub fn unalias(p: &mut Process, r: Eterm) -> bool {
 }
 
 fn remove_alias(p: &mut Process, id: u64) -> bool {
-    let before = p.aliases.len();
-    p.aliases.retain(|a| a.0 != id);
-    p.monitor_aliases.retain(|a| a.0 != id);
-    before != p.aliases.len()
+    p.aliases.remove_unique(id).is_some()
 }
 
 // ------------------------------------------------------------------------------------------
@@ -5351,8 +5343,7 @@ fn finish_exit(pr: ProcRef, reason: OwnedTerm) {
     p.heap = ProcHeap::new(1);
     p.mbox.clear();
     p.roots = Vec::new();
-    p.aliases = Vec::new();
-    p.monitor_aliases = Vec::new();
+    p.aliases = Default::default();
     p.exit_reason = None;
     p.pending_exit = crate::process::PendingExit::None;
     p.entry = Entry::Compiled(0);
@@ -7917,7 +7908,7 @@ mod tests {
         let pid = |n: u64| Eterm::from_pid(990_200 + n);
         p.trap_exit = trap_exit;
         crate::stdio::install_group_leader(p.shared(), OwnedTerm::immediate(Eterm::from_pid(FETCH_LOCAL_LEADER)));
-        p.aliases.extend([(17, false), (42, true)]);
+        p.aliases.extend([(17, false, None), (42, true, None)]);
         p.add_link(pid(9), None);
         p.add_link(pid(10), None);
         p.monitors.push(MonEntry::Out { ref_id: 70, target: pid(11), registered_name: None, tag: crate::atom!("DOWN"), priority: false });
@@ -8479,7 +8470,7 @@ mod tests {
         let last = heap::make_tuple(&mut source, &[binary, Eterm::small(4)]);
         let cell = local_message_test_cell();
         let p = unsafe { cell.proc_mut() };
-        p.aliases.extend([(17, false), (42, true)]);
+        p.aliases.extend([(17, false, None), (42, true, None)]);
         for sig in [
             Signal::InlineMsg(InlineMessage::from_term(first).unwrap()),
             Signal::AliasMsg {

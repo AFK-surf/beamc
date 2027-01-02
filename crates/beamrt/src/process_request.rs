@@ -597,7 +597,7 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
         // Whether an alias, monitor or link of the process takes priority messages.
         "priority_messages" if !pass_wide(process.aliases.len() + process.links.len() + process.monitors.len()) => return None,
         "priority_messages" => Eterm::from_bool(
-            process.aliases.iter().any(|&(_, priority)| priority)
+            process.aliases.iter().any(|&(_, priority, _)| priority)
                 || process.links.iter().any(|link| link.priority)
                 || process.monitors.iter().any(|entry| {
                     matches!(entry, crate::process::MonEntry::Out { priority: true, .. })

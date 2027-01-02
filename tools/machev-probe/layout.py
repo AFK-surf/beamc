@@ -158,7 +158,7 @@ try:
     slot = field(T, "data_ptr").type.target()
     extra["dict_slots_ptr"], extra["dict_slots_len"] = (o + field(T, k).bitpos // 8 for k in ("data_ptr", "length"))
     entry = gdb.lookup_type("beamrt::process::MonEntry")
-    for name, at, T in (("dict_slot", None, slot), ("link", ["links"], gdb.lookup_type("beamrt::process::Link")),
+    for name, at, T in (("dict_slot", None, slot), ("link", ["links", "entries"], gdb.lookup_type("beamrt::process::Link")),
                         ("monitor", ["monitors", "entries"], entry), ("root", ["roots"], None)):
         if T is not None:
             extra[name + "_bytes"] = T.sizeof

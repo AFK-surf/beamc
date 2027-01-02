@@ -14,7 +14,6 @@
 use crate::asm_ctx::Stack;
 use crate::heap::{Block, HeapFrag, OwnedTerm, TermAlloc};
 use crate::mailbox::{MsgQueue, SignalQueue};
-use crate::scope;
 use crate::term::Eterm;
 use beamc_core::abi;
 use core::cell::UnsafeCell;
@@ -554,118 +553,9 @@ pub enum MonEntry {
     },
 }
 
-impl MonEntry {
-    #[inline]
-    fn out_ref(&self) -> Option<u64> {
-        match *self {
-            MonEntry::Out { ref_id, .. } => Some(ref_id),
-            MonEntry::In { .. } => None,
-        }
-    }
-}
-
-/// A process's monitors. Short lists are scanned; a long list keeps an index
-/// from each outgoing monitor's reference to its slot, so removing monitors
-/// one `'DOWN'` at a time stays linear in their number overall.
-#[derive(Default)]
-pub struct MonitorList {
-    entries: Vec<MonEntry>,
-    // Boxed: most processes never index, and `Process` stays one word larger.
-    #[allow(clippy::box_collection)]
-    out_index: Option<Box<std::collections::HashMap<u64, u32>>>,
-}
-
-impl MonitorList {
-    /// Lists at least this long index their outgoing monitors on lookup.
-    const INDEX_FROM: usize = 64;
-
-    pub fn push(&mut self, entry: MonEntry) {
-        // (Without room for a larger index the scope ends.)
-        self.out_index.take_if(|index| !scope::has_place(index));
-        if let (Some(index), Some(rid)) = (&mut self.out_index, entry.out_ref()) {
-            index.insert(rid, self.entries.len() as u32);
-        }
-        scope::keep(&mut self.entries, entry);
-    }
-
-    pub fn pop(&mut self) -> Option<MonEntry> {
-        let entry = self.entries.pop()?;
-        if let (Some(index), Some(rid)) = (&mut self.out_index, entry.out_ref()) {
-            index.remove(&rid);
-        }
-        Some(entry)
-    }
-
-    fn out_position(&mut self, rid: u64) -> Option<usize> {
-        let len = self.entries.len();
-        if self.out_index.is_none() && len >= Self::INDEX_FROM && scope::has_room_for::<(u64, u32)>(2 * len) {
-            let index = self
-                .entries
-                .iter()
-                .enumerate()
-                .filter_map(|(i, m)| Some((m.out_ref()?, i as u32)))
-                .collect();
-            self.out_index = Some(Box::new(index));
-        }
-        match &self.out_index {
-            Some(index) => index.get(&rid).map(|&i| i as usize),
-            None => self.entries.iter().position(|m| m.out_ref() == Some(rid)),
-        }
-    }
-
-    /// Removes outgoing monitor `rid`, not preserving the order of the rest.
-    pub fn remove_out(&mut self, rid: u64) -> Option<MonEntry> {
-        let pos = self.out_position(rid)?;
-        let entry = self.entries.swap_remove(pos);
-        if let Some(index) = &mut self.out_index {
-            index.remove(&rid);
-            if let Some(moved) = self.entries.get(pos).and_then(MonEntry::out_ref) {
-                index.insert(moved, pos as u32);
-            }
-            if self.entries.len() < Self::INDEX_FROM / 2 {
-                self.out_index = None;
-            }
-        }
-        Some(entry)
-    }
-
-    /// Keeps the entries `keep` accepts.
-    pub fn retain(&mut self, keep: impl FnMut(&MonEntry) -> bool) {
-        self.entries.retain(keep);
-        self.out_index = None;
-    }
-}
-
-impl<'a> IntoIterator for &'a MonitorList {
-    type Item = &'a MonEntry;
-    type IntoIter = core::slice::Iter<'a, MonEntry>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.entries.iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a mut MonitorList {
-    type Item = &'a mut MonEntry;
-    type IntoIter = core::slice::IterMut<'a, MonEntry>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.entries.iter_mut()
-    }
-}
-
-impl core::ops::Deref for MonitorList {
-    type Target = [MonEntry];
-    fn deref(&self) -> &[MonEntry] {
-        &self.entries
-    }
-}
-
-impl core::ops::DerefMut for MonitorList {
-    /// Entries may be updated in place (GC moves their terms) but not added,
-    /// removed or reordered here, which keeps the index valid.
-    fn deref_mut(&mut self) -> &mut [MonEntry] {
-        &mut self.entries
-    }
-}
+mod relations;
+pub use relations::Relations;
+pub type MonitorList = Relations<MonEntry>;
 
 /// When the alias of a `monitor/3` monitor (`{alias, Mode}`) is deactivated besides an
 /// explicit `unalias/1`.
@@ -803,7 +693,7 @@ pub struct Process {
     pub entry: Entry,
     pub started: bool,
     pub hibernating: bool,
-    pub(crate) links: Vec<Link>,
+    pub(crate) links: Relations<Link>,
     pub(crate) suspensions: Vec<(Eterm, u32)>,
     pub(crate) suspended_by: Vec<Eterm>,
     /// An op this process waits on in a busy reactor host port's queue: the scheduler keeps
@@ -836,10 +726,9 @@ pub struct Process {
     pub roots: Vec<Eterm>,
     /// Number of live x registers at the current GC point.
     pub live_x: usize,
-    /// Active aliases: `(ref id, priority)`.
-    pub aliases: Vec<(u64, bool)>,
-    /// Aliases that are also monitor references (`monitor/3` `{alias, Mode}`).
-    pub monitor_aliases: Vec<(u64, AliasMode)>,
+    /// Keep deactivation mode in the alias record's padding. This saves
+    /// a separate list, including a second lookup on reply and removal.
+    pub aliases: Relations<(u64, bool, Option<AliasMode>)>,
     /// Generation of the armed `receive ... after` timer.
     pub recv_timer: Option<u64>,
     /// Where that timer sits: its scheduler and wheel node, to remove it when the wait ends.
@@ -853,7 +742,7 @@ pub struct Process {
     pub reductions: u64,
     pub(crate) call_history: Option<Box<CallHistory>>,
     pub dirty: Option<DirtyCall>,
-    pub ports: Vec<u64>,
+    pub ports: Relations<u64>,
     pub spawned_by: Eterm,
     pub initial_call: (Eterm, Eterm, u32),
     pub context_switches: u64,
@@ -1054,7 +943,7 @@ impl Process {
             entry,
             started: false,
             hibernating: false,
-            links: Vec::new(),
+            links: Relations::default(),
             suspensions: Vec::new(),
             suspended_by: Vec::new(),
             #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
@@ -1072,8 +961,7 @@ impl Process {
             dict: ProcDict::default(),
             roots: Vec::new(),
             live_x: abi::CTX_X_REG_COUNT,
-            aliases: Vec::new(),
-            monitor_aliases: Vec::new(),
+            aliases: Relations::default(),
             recv_timer: None,
             recv_timer_at: (0, usize::MAX),
             recv_timer_deadline: 0,
@@ -1084,7 +972,7 @@ impl Process {
             reductions: 0,
             call_history: None,
             dirty: None,
-            ports: Vec::new(),
+            ports: Relations::default(),
             spawned_by: Eterm::NIL,
             initial_call: (Eterm::UNDEFINED, Eterm::UNDEFINED, 0),
             context_switches: 0,
@@ -1118,23 +1006,14 @@ impl Process {
 
     /// Adds a peer, returning whether a link signal still needs to be sent.
     /// A remote link signal leaves an existing local priority option alone.
+    #[inline(always)]
     pub(crate) fn add_link(&mut self, peer: Eterm, priority: Option<bool>) -> bool {
-        if let Some(link) = self.links.iter_mut().find(|link| same_peer(link.peer, peer)) {
-            if let Some(priority) = priority {
-                link.priority = priority;
-            }
-            return false;
-        }
-        self.links.push(Link {
-            peer,
-            priority: priority.unwrap_or(false),
-        });
-        true
+        self.links.link(peer, priority)
     }
 
+    #[inline(always)]
     pub(crate) fn remove_link(&mut self, peer: Eterm) -> Option<Link> {
-        let index = self.links.iter().position(|link| same_peer(link.peer, peer))?;
-        Some(self.links.swap_remove(index))
+        self.links.remove_unique(peer)
     }
 
     /// Sets the priority; the one before.

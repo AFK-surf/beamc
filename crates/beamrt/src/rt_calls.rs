@@ -104,7 +104,7 @@ pub(crate) fn own_half(p: &Process) -> Items {
         reductions: _, context_switches: _, call_history: _,
         id, max_heap, started, hibernating, links, suspensions, suspended_by, system_tasks, monitors, trap_exit,
         async_dist, sensitive, late_downs, error_handler, exit_reason, pending_exit, name, aliases,
-        monitor_aliases, recv_timer, recv_timer_at: _, recv_timer_deadline, paused_recv_ms, ports, spawned_by,
+        recv_timer, recv_timer_at: _, recv_timer_deadline, paused_recv_ms, ports, spawned_by,
         initial_call, seq_trace, long_message_queue, literal_sweep_requested, apply_resume, trap, dirty,
         pending_bif, nif_call,
     } = p;
@@ -118,6 +118,10 @@ pub(crate) fn own_half(p: &Process) -> Items {
             MonEntry::In { ref_id, watcher, priority } => ("in", ref_id, show(watcher), None, None, priority),
         })
         .collect();
+    // Aliases are a set keyed by reference id. Swap removal can leave
+    // identical alias sets in different slot orders after signal delivery.
+    let mut aliases = aliases.to_vec();
+    aliases.sort_unstable_by_key(|a| a.0);
     let messages: Vec<_> = mbox.terms().map(show).collect();
     let mut entries: Vec<_> = dict.entries().collect();
     crate::term::sort_map_entries(&mut entries);
@@ -127,7 +131,7 @@ pub(crate) fn own_half(p: &Process) -> Items {
         ("links", format!("{links:?}")),
         ("monitors", format!("{monitors:?}")),
         ("late_downs", format!("{late_downs:?}")),
-        ("aliases", format!("{aliases:?} {monitor_aliases:?}")),
+        ("aliases", format!("{aliases:?}")),
         ("suspensions", format!("{suspensions:?} {suspended_by:?}")),
         ("system_tasks", format!("{} {literal_sweep_requested}", system_tasks.len())),
         ("flags", format!("{trap_exit} {async_dist} {sensitive} {error_handler:?} {max_heap:?} {:?}", mbox.data())),

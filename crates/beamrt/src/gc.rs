@@ -1904,10 +1904,10 @@ fn collect_inner(
     c.evacuate(&mut p.ctx.exc_trace);
     // Boxed peers continue to be roots after a retired value has moved
     // from its slab onto the process heap.
-    for link in &mut p.links {
+    for link in p.links.entries_mut() {
         c.evacuate(&mut link.peer.0);
     }
-    for monitor in &mut p.monitors {
+    for monitor in p.monitors.entries_mut() {
         let term = match monitor {
             crate::process::MonEntry::Out { target, tag, .. } => {
                 c.evacuate(&mut tag.0);
