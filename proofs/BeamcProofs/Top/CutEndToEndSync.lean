@@ -7487,9 +7487,8 @@ theorem fullSsa_execTerm_done_drain
     | none => simp [hh] at hdone
     | some p =>
       rw [hh] at hdone
-      by_cases hc : (p.1.slot == slot && p.1.kind == FullMachine.HandlerKind.catchHandler) = true <;>
-        simp [hc, FullMachine.popHandler, FullMachine.State.advance] at hdone <;>
-        (try (cases hhs : s.frame.handlers <;> simp [hhs] at hdone))
+      by_cases hc : (p.1.slot == slot && p.1.kind == FullMachine.HandlerKind.tryHandler) = true <;>
+        simp [hc] at hdone
   | raiseTryClause operand =>
     simp only [FullSsa.execTerm] at hdone ⊢
     cases ho : operand.read s.frame.regs with
