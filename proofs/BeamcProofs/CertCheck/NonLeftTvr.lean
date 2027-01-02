@@ -1387,14 +1387,19 @@ theorem src_row_next_env_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     obtain ⟨ins, hins, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
     obtain ⟨uses, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
     obtain ⟨⟨args, ar1⟩, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
-    change (if ar1.overflow = true then _ else _) = _ at h'
-    split at h'
-    · exact absurd (Result.ok_injective h') (by simp)
-    · obtain ⟨b1, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
-      change (if b1 = true then _ else _) = _ at h'
-      split at h'
-      · exact absurd (Result.ok_injective h') (by simp)
-      · obtain ⟨lt1, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hblk
+    cases hov1 : ar1.overflow
+    case true =>
+      rw [hov1] at h'; simp only [↓reduceIte] at h'
+      exact absurd (Result.ok_injective h') (by simp)
+    case false =>
+      rw [hov1] at h'; simp only [Bool.false_eq_true, ↓reduceIte] at h'
+      obtain ⟨b1, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
+      cases hb1 : b1
+      case true =>
+        rw [hb1] at h'; simp only [↓reduceIte] at h'
+        exact absurd (Result.ok_injective h') (by simp)
+      case false =>
+        rw [hb1] at h'; simp only [Bool.false_eq_true, ↓reduceIte] at h' obtain ⟨lt1, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hblk
         obtain ⟨lt2, he_ins⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
         have hnd := hnot _ ins (List.getElem?_eq_getElem lt1)
           (by rw [he_ins]; exact List.getElem?_eq_getElem lt2)
