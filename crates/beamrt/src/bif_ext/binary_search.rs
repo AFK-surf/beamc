@@ -1,9 +1,10 @@
 use super::{compiled_pattern, scope_of, search_opts, CompiledPattern, SearchOpts};
 use std::sync::Arc;
-use crate::bif::{charge, set_trap, take_trap, BifResult, Exc, BIF_BINARY_SEARCH};
+use crate::bif::{charge, set_trap, take_trap, BifResult, Exc, BIF_BINARY_SEARCH, BIF_BINARY_COMPILE};
 use crate::binary;
 use crate::heap::{self, ListBuilder};
 use crate::process::Process;
+use crate::scope;
 use crate::term::{Eterm, HEAP_BIN_LIMIT};
 
 const WINDOW: usize = 1024;
@@ -69,17 +70,327 @@ impl Bytes {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Pat {
-    Term(Bytes),
-    Compiled { idx: usize, len: usize },
+// Reserve room for one complete transition even on a full byte fanout.
+// Nothing has to remember a half-consumed sibling chain across a trap.
+#[derive(Default)]
+struct Work {
+    steps: usize,
+    probes: usize,
 }
 
-impl Pat {
-    fn len(self) -> usize {
-        match self {
-            Pat::Term(b) => b.len,
-            Pat::Compiled { len, .. } => len,
+impl Work {
+    #[inline]
+    fn available(&self) -> bool {
+        self.steps + self.probes < WINDOW - 256
+    }
+
+    fn reds(&self, building: bool) -> i64 {
+        // Linux x86_64: ~2 ns per root transition, ~10 ns per construction
+        // step. Charge dependent sibling loads separately.
+        let ns = self.steps * if building { 10 } else { 2 } + self.probes * 5;
+        crate::work::reds_for_ns(ns as u64).max(1)
+    }
+}
+
+/// Flat Aho-Corasick trie. State 0 is the root and also the missing
+/// edge sentinel. No recursive drop or per-prefix allocation. Non-root
+/// edges are sparse and bounded by the byte alphabet.
+#[derive(Default)]
+struct State {
+    byte: u8,
+    sibling: u32,
+    child: u32,
+    fail: u32,
+    depth: u32,
+    longest: u32,
+}
+
+pub(super) struct Automaton {
+    root: [u32; 256],
+    states: Vec<State>,
+    longest: u32,
+}
+
+struct Builder {
+    table: Automaton,
+    queue: Vec<u32>,
+    head: usize,
+    fallback: u32,
+    current: u32,
+}
+
+#[derive(Default)]
+struct Scanner {
+    current: u32,
+    limit: usize,
+    next: usize,
+    lengths: Vec<u32>,
+    #[cfg(test)]
+    scanned: usize,
+}
+
+impl Automaton {
+    #[inline]
+    fn edge(&self, from: u32, byte: u8, work: &mut Work) -> u32 {
+        if from == 0 {
+            return self.root[byte as usize];
+        }
+        let mut i = self.states[from as usize].child;
+        while i != 0 {
+            work.probes += 1;
+            if self.states[i as usize].byte == byte {
+                break;
+            }
+            i = self.states[i as usize].sibling;
+        }
+        i
+    }
+}
+
+impl Builder {
+    fn new() -> Self {
+        Self {
+            table: Automaton { root: [0; 256], states: vec![State::default()], longest: 0 },
+            queue: Vec::new(),
+            head: 0,
+            fallback: 0,
+            current: 0,
+        }
+    }
+
+    fn insert(&mut self, bytes: &[u8], last: bool, work: &mut Work) -> Result<usize, Exc> {
+        for (offset, &byte) in bytes.iter().rev().enumerate() {
+            if !work.available() {
+                return Ok(offset);
+            }
+            work.steps += 1;
+            let parent = self.current;
+            let mut next = self.table.edge(parent, byte, work);
+            if next == 0 {
+                next = u32::try_from(self.table.states.len()).map_err(|_| Exc::system_limit())?;
+                let state = State {
+                    byte,
+                    sibling: self.table.states[parent as usize].child,
+                    depth: self.table.states[parent as usize].depth + 1,
+                    ..State::default()
+                };
+                scope::push(&mut self.table.states, state)?;
+                self.table.states[parent as usize].child = next;
+                if parent == 0 {
+                    self.table.root[byte as usize] = next;
+                }
+            }
+            self.current = next;
+        }
+        if last {
+            let depth = self.table.states[self.current as usize].depth;
+            self.table.states[self.current as usize].longest = depth;
+            self.table.longest = self.table.longest.max(depth);
+            self.current = 0;
+        }
+        Ok(bytes.len())
+    }
+
+    // Breadth first: a parent's failure link and its inherited longest
+    // suffix are final before we visit the children. A long failure chain
+    // itself can span several calls.
+    fn build(&mut self, work: &mut Work) -> Result<bool, Exc> {
+        if self.queue.is_empty() {
+            scope::push(&mut self.queue, 0)?;
+            self.current = self.table.states[0].child;
+        }
+        while work.available() {
+            work.steps += 1;
+            let child = self.current;
+            if child == 0 {
+                self.head += 1;
+                let Some(&parent) = self.queue.get(self.head) else {
+                    self.queue = Vec::new();
+                    return Ok(true);
+                };
+                self.current = self.table.states[parent as usize].child;
+                self.fallback = self.table.states[parent as usize].fail;
+                continue;
+            }
+            let parent = self.queue[self.head];
+            let fail = if parent == 0 { 0 } else {
+                self.table.edge(self.fallback, self.table.states[child as usize].byte, work)
+            };
+            if fail == 0 && self.fallback != 0 {
+                self.fallback = self.table.states[self.fallback as usize].fail;
+                continue;
+            }
+            self.table.states[child as usize].fail = fail;
+            self.table.states[child as usize].longest = self.table.states[child as usize].longest.max(self.table.states[fail as usize].longest);
+            scope::push(&mut self.queue, child)?;
+            self.current = self.table.states[child as usize].sibling;
+            self.fallback = self.table.states[parent as usize].fail;
+        }
+        Ok(false)
+    }
+}
+
+impl Scanner {
+    // Reversed patterns make the longest output at i the longest match
+    // *starting* at i. Overlap by L bytes so every start is decidable.
+    // Only starts inside the window are committed in the forward pass.
+    fn scan(&mut self, table: &Automaton, hay: Bytes, pos: &mut usize, end: usize, work: &mut Work)
+        -> Result<SearchStep, Exc>
+    {
+        if *pos >= end {
+            return Ok(SearchStep::Done);
+        }
+        if *pos >= self.limit {
+            let longest = table.longest as usize;
+            // Start small for line-oriented searches. At the next boundary
+            // lengths still contains one entry per start in the last window.
+            // Once at the cap, right context costs at most 25% extra.
+            let cap = ALIGNED_WINDOW.max(longest.saturating_mul(4));
+            let width = self.lengths.len().saturating_mul(2)
+                .clamp(64.max(longest), cap).min(end - *pos);
+            self.limit = *pos + width;
+            self.next = end.min(self.limit.saturating_add(longest));
+            self.current = 0;
+            self.lengths.clear();
+            if self.lengths.capacity() < width {
+                if !crate::scope::has_room_for::<u32>(width) {
+                    return Err(Exc::system_limit());
+                }
+                self.lengths.try_reserve_exact(width).map_err(|_| Exc::system_limit())?;
+            }
+        }
+        // pos stays at the left boundary until the reverse pass is done.
+        if self.next > *pos {
+            let from = (*pos).max(self.next.saturating_sub(WINDOW));
+            hay.with_range::<WINDOW, _>(from, self.next, |bytes| {
+                for &byte in bytes.iter().rev() {
+                    loop {
+                        if !work.available() {
+                            return;
+                        }
+                        work.steps += 1;
+                        let dest = table.edge(self.current, byte, work);
+                        if dest != 0 || self.current == 0 {
+                            self.current = dest;
+                            break;
+                        }
+                        self.current = table.states[self.current as usize].fail;
+                    }
+                    self.next -= 1;
+                    #[cfg(test)]
+                    { self.scanned += 1; }
+                    if self.next < self.limit {
+                        self.lengths.push(table.states[self.current as usize].longest);
+                    }
+                }
+            });
+            if self.next > *pos {
+                return Ok(SearchStep::Pending);
+            }
+        }
+        while *pos < self.limit && work.available() {
+            work.steps += 1;
+            let at = *pos;
+            let len = self.lengths[self.limit - 1 - at] as usize;
+            *pos += len.max(1);
+            if len != 0 {
+                return Ok(SearchStep::Found(at, len));
+            }
+        }
+        Ok(SearchStep::Pending)
+    }
+}
+
+fn next_pattern(pending: &mut Eterm) -> Result<Bytes, Exc> {
+    let term = if pending.is_cons() {
+        let head = pending.head();
+        *pending = pending.tail();
+        if !pending.is_nil() && !pending.is_cons() {
+            return Err(Exc::badarg());
+        }
+        head
+    } else {
+        core::mem::replace(pending, Eterm::NIL)
+    };
+    let bytes = Bytes::new(term)?;
+    if bytes.len == 0 {
+        return Err(Exc::badarg());
+    }
+    Ok(bytes)
+}
+
+impl Builder {
+    fn feed(&mut self, pat: Bytes, offset: &mut usize, work: &mut Work) -> Result<bool, Exc> {
+        let to = pat.len - *offset;
+        let from = to.saturating_sub(WINDOW);
+        *offset += pat.with_range::<WINDOW, _>(from, to, |part| {
+            self.insert(part, from == 0, work)
+        })?;
+        if *offset == pat.len {
+            *offset = 0;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+}
+
+struct Compile {
+    pending: Eterm,
+    current: Option<Bytes>,
+    offset: usize,
+    single: bool,
+    builder: Box<Builder>,
+}
+
+fn compiled_ref(p: &mut Process, cp: CompiledPattern, size: usize) -> BifResult {
+    let kind = if cp.single { crate::atom!("bm") } else { crate::atom!("ac") };
+    let r = super::compiled_pattern_type().make_owning(p, Arc::new(cp), size)?;
+    Ok(heap::make_tuple(p, &[kind, r]))
+}
+
+/// Compile without retaining input terms. A short single needle continues
+/// to use memmem. Long single needles keep the bm tag but use the trie.
+pub fn binary_compile_pattern(p: &mut Process, args: &[Eterm]) -> BifResult {
+    let mut state = if let Some(state) = take_trap::<Compile>(p, BIF_BINARY_COMPILE) {
+        *state
+    } else {
+        let mut pending = args[0];
+        let first = next_pattern(&mut pending)?;
+        let single = pending.is_nil();
+        if single && first.len <= WINDOW {
+            if !crate::scope::has_room(first.len) {
+                return Err(Exc::system_limit());
+            }
+            let needle = first.with_range::<WINDOW, _>(0, first.len, |bytes| Box::<[u8]>::from(bytes));
+            let cp = CompiledPattern { single, needle: Some(needle), table: None };
+            charge(p, 1);
+            return compiled_ref(p, cp, first.len);
+        }
+        Compile {
+            pending, current: Some(first), offset: 0, single,
+            builder: Box::new(Builder::new()),
+        }
+    };
+    loop {
+        let mut work = Work::default();
+        if let Some(pat) = state.current {
+            if state.builder.feed(pat, &mut state.offset, &mut work)? {
+                state.current = if state.pending.is_nil() {
+                    None
+                } else {
+                    Some(next_pattern(&mut state.pending)?)
+                };
+            }
+        } else if state.builder.build(&mut work)? {
+            charge(p, work.reds(true));
+            let table = state.builder.table;
+            let size = size_of::<Automaton>() + table.states.capacity() * size_of::<State>();
+            let cp = CompiledPattern { single: state.single, needle: None, table: Some(Box::new(table)) };
+            return compiled_ref(p, cp, size);
+        }
+        charge(p, work.reds(true));
+        if p.ctx.reds_left <= 0 {
+            return Err(set_trap(p, BIF_BINARY_COMPILE, state));
         }
     }
 }
@@ -88,14 +399,16 @@ struct Cursor {
     hay: Bytes,
     pending: Eterm,
     compiled: Option<Arc<CompiledPattern>>,
-    compiled_next: usize,
-    patterns: Vec<Pat>,
+    patterns: Vec<Bytes>,
     finder: Option<memchr::memmem::Finder<'static>>,
     pos: usize,
     end: usize,
     pattern: usize,
-    compared: usize,
-    longest: usize,
+    offset: usize,
+    machine: Option<Box<Builder>>,
+    ready: bool,
+    scanner: Scanner,
+    work: Work,
 }
 
 enum SearchStep {
@@ -106,44 +419,24 @@ enum SearchStep {
 
 impl Cursor {
     fn step(&mut self) -> Result<SearchStep, Exc> {
-        if let Some(cp) = &self.compiled {
-            if let Some(bytes) = cp.get(self.compiled_next) {
-                let idx = self.compiled_next;
-                self.compiled_next += 1;
-                if self.compiled_next == cp.len() && self.patterns.is_empty() && bytes.len() <= WINDOW
-                {
-                    self.finder = Some(memchr::memmem::Finder::new(bytes).into_owned());
-                }
-                let len = bytes.len();
-                crate::scope::push(&mut self.patterns, Pat::Compiled { idx, len })?;
+        if self.finder.is_none() {
+            if let Some(needle) = self.compiled.as_ref().and_then(|cp| cp.single()) {
+                self.finder = Some(memchr::memmem::Finder::new(needle).into_owned());
                 return Ok(SearchStep::Pending);
             }
-        } else if !self.pending.is_nil() {
-            let term = if self.pending.is_cons() {
-                let head = self.pending.head();
-                self.pending = self.pending.tail();
-                if !(self.pending.is_nil() || self.pending.is_cons()) {
-                    return Err(Exc::badarg());
-                }
-                head
-            } else {
-                core::mem::replace(&mut self.pending, Eterm::NIL)
-            };
-            let bytes = Bytes::new(term)?;
-            if bytes.len == 0 {
-                return Err(Exc::badarg());
-            }
+        }
+        if !self.pending.is_nil() {
+            let bytes = next_pattern(&mut self.pending)?;
             if self.pending.is_nil() && self.patterns.is_empty() && bytes.len <= WINDOW {
                 // Copy a bounded needle. Heap storage may move between reductions.
-                let finder = bytes.with_range::<WINDOW, _>(0, bytes.len, |needle| {
+                self.finder = Some(bytes.with_range::<WINDOW, _>(0, bytes.len, |needle| {
                     memchr::memmem::Finder::new(needle).into_owned()
-                });
-                self.finder = Some(finder);
+                }));
             }
-            crate::scope::push(&mut self.patterns, Pat::Term(bytes))?;
+            scope::push(&mut self.patterns, bytes)?;
             return Ok(SearchStep::Pending);
         }
-        if self.patterns.is_empty() {
+        if self.patterns.is_empty() && self.compiled.is_none() {
             return Err(Exc::badarg());
         }
         if self.pos >= self.end {
@@ -172,46 +465,54 @@ impl Cursor {
             self.pos = stop;
             return Ok(SearchStep::Pending);
         }
-        let Some(&pat) = self.patterns.get(self.pattern) else {
-            let start = self.pos;
-            let len = core::mem::take(&mut self.longest);
-            self.pos += len.max(1);
-            self.pattern = 0;
-            return Ok(if len == 0 {
-                SearchStep::Pending
-            } else {
-                SearchStep::Found(start, len)
-            });
-        };
-        let pat_len = pat.len();
-        if pat_len <= self.longest || pat_len > self.end - self.pos {
-            self.pattern += 1;
-            return Ok(SearchStep::Pending);
-        }
-        let from = self.compared;
-        let to = pat_len.min(from + WINDOW);
-        let equal = match pat {
-            Pat::Term(bytes) => bytes.with_range::<WINDOW, _>(from, to, |needle| {
-                self.hay
-                    .with_range::<WINDOW, _>(self.pos + from, self.pos + to, |hay| needle == hay)
-            }),
-            Pat::Compiled { idx, .. } => {
-                let needle = &self.compiled.as_ref().unwrap().get(idx).unwrap()[from..to];
-                self.hay
-                    .with_range::<WINDOW, _>(self.pos + from, self.pos + to, |hay| needle == hay)
-            }
-        };
-        if !equal {
-            self.compared = 0;
-            self.pattern += 1;
-        } else if to == pat_len {
-            self.longest = pat_len;
-            self.compared = 0;
-            self.pattern += 1;
+        let table = if let Some(cp) = &self.compiled {
+            cp.table.as_deref().unwrap()
         } else {
-            self.compared = to;
-        }
-        Ok(SearchStep::Pending)
+            // Up to 64 position/pattern pairs cost less than allocating
+            // a root table. Never switch algorithms mid-candidate.
+            if self.machine.is_none() && (self.end - self.pos).saturating_mul(self.patterns.len()) <= 64 {
+                return Ok(self.direct());
+            }
+            let machine = self.machine.get_or_insert_with(|| Box::new(Builder::new()));
+            if let Some(&pat) = self.patterns.get(self.pattern) {
+                if pat.len > self.end - self.pos || machine.feed(pat, &mut self.offset, &mut self.work)? {
+                    self.pattern += 1;
+                }
+                return Ok(SearchStep::Pending);
+            }
+            if !self.ready {
+                if machine.table.states.len() == 1 {
+                    return Ok(SearchStep::Done);
+                }
+                self.ready = machine.build(&mut self.work)?;
+                return Ok(SearchStep::Pending);
+            }
+            &machine.table
+        };
+        self.scanner.scan(table, self.hay, &mut self.pos, self.end, &mut self.work)
+    }
+
+    fn direct(&mut self) -> SearchStep {
+        self.hay.with_range::<64, _>(self.pos, self.end, |bytes| {
+            for i in 0..bytes.len() {
+                let mut longest = 0;
+                for pat in &self.patterns {
+                    self.work.steps += 1;
+                    if pat.len > longest && pat.len <= bytes.len() - i
+                        && pat.with_range::<64, _>(0, pat.len, |p| bytes[i..].starts_with(p))
+                    {
+                        longest = pat.len;
+                    }
+                }
+                self.pos += 1;
+                if longest != 0 {
+                    let start = self.pos - 1;
+                    self.pos = start + longest;
+                    return SearchStep::Found(start, longest);
+                }
+            }
+            SearchStep::Done
+        })
     }
 }
 
@@ -394,15 +695,17 @@ impl Search {
             cursor: Cursor {
                 hay,
                 pending,
-                compiled,
-                compiled_next: 0,
-                patterns: Vec::new(),
                 finder: None,
+                ready: compiled.is_some(),
+                compiled,
+                patterns: Vec::new(),
                 pos: opts.scope.0,
                 end: opts.scope.1,
                 pattern: 0,
-                compared: 0,
-                longest: 0,
+                offset: 0,
+                machine: None,
+                scanner: Scanner::default(),
+                work: Work::default(),
             },
             opts,
             output,
@@ -413,6 +716,7 @@ impl Search {
     }
 
     fn step(&mut self, p: &mut Process) -> Result<Option<Eterm>, Exc> {
+        self.cursor.work = Work::default();
         let hay = self.cursor.hay;
         let emitted = match &mut self.output {
             Output::Split(split) => split.emit(p, hay, self.tail_prepared && !self.opts.trim),
@@ -798,8 +1102,9 @@ fn search(p: &mut Process, args: &[Eterm], kind: Kind) -> BifResult {
         Search::new(args, kind)?
     };
     loop {
+        let building = !state.cursor.ready;
         let result = state.step(p)?;
-        charge(p, 1);
+        charge(p, state.cursor.work.reds(building));
         if let Some(result) = result {
             return Ok(result);
         }
@@ -846,6 +1151,168 @@ mod tests {
             if let Some(result) = result {
                 return result;
             }
+        }
+    }
+
+    #[test]
+    fn early_match_reads_only_the_first_window() {
+        let mut p = process();
+        let hay = heap::make_binary(&mut p, &vec![b'a'; 1_000_000]);
+        let first = heap::make_binary(&mut p, b"a");
+        let longer = heap::make_binary(&mut p, b"aa");
+        let unrelated = heap::make_binary(&mut p, b"bb");
+        let patterns = heap::make_list(&mut p, &[first, unrelated, longer]);
+        let mut search = Search::new(&[hay, patterns], Kind::Match).unwrap();
+        let found = loop {
+            if let Some(result) = search.step(&mut p).unwrap() { break result; }
+        };
+        assert_eq!(found.tuple_elems(), &[Eterm::small(0), Eterm::small(2)]);
+        assert_eq!(search.cursor.scanner.scanned, 64 + 2);
+    }
+
+    #[test]
+    fn full_fanout_bounds_every_step_and_reuses_compiled_table() {
+        let mut p = process();
+        let needles: Vec<_> = (0..=255).map(|b| heap::make_binary(&mut p, &[b'a', b, b'z'])).collect();
+        let pats = heap::make_list(&mut p, &needles);
+        let hay = heap::make_binary(&mut p, &[b'y', 0, b'z'].repeat(1024));
+        p.ctx.reds_left = 1;
+        assert!(binary_compile_pattern(&mut p, &[pats]).is_err());
+        p.ctx.reds_left = 100_000;
+        let cp = binary_compile_pattern(&mut p, &[pats]).unwrap();
+        for pat in [pats, cp] {
+            let mut search = Search::new(&[hay, pat], Kind::Match).unwrap();
+            let mut probes = 0;
+            loop {
+                let scanning = search.cursor.ready;
+                let result = search.step(&mut p).unwrap();
+                let work = &search.cursor.work;
+                assert!(work.steps + work.probes <= WINDOW);
+                if scanning {
+                    probes += work.probes;
+                }
+                if let Some(value) = result {
+                    assert_eq!(value, crate::atom!("nomatch"));
+                    break;
+                }
+            }
+            assert!(probes >= 256 * 1024);
+            assert_eq!(search.cursor.machine.is_none(), pat == cp);
+        }
+    }
+
+    // Tight for a full scan without boundary-crossing matches. A match
+    // skipping a boundary can only reduce the remaining input and overlap.
+    fn scan_bound(n: usize, longest: usize) -> usize {
+        let mut width = longest.max(64);
+        let mut end = width;
+        let mut bound = n;
+        while end < n {
+            bound += longest.min(n - end);
+            width = (width * 2).min(ALIGNED_WINDOW.max(4 * longest));
+            end += width;
+        }
+        bound
+    }
+
+    #[test]
+    fn global_matches_bound_rescans_across_repeated_prefixes() {
+        let run = |patterns: &[&[u8]], hay: &[u8]| {
+            let mut ac = Builder::new();
+            for pat in patterns {
+                let mut offset = 0;
+                while offset < pat.len() {
+                    offset += ac.insert(&pat[..pat.len() - offset], true, &mut Work::default()).unwrap();
+                }
+            }
+            while !ac.build(&mut Work::default()).unwrap() {}
+            let mut scanner = Scanner::default();
+            let mut pos = 0;
+            let mut hits = Vec::new();
+            let mut p = process();
+            let input = Bytes::new(heap::make_binary(&mut p, hay)).unwrap();
+            loop {
+                let mut work = Work::default();
+                let step = scanner.scan(&ac.table, input, &mut pos, hay.len(), &mut work).unwrap();
+                assert!(work.steps + work.probes <= WINDOW);
+                match step {
+                    SearchStep::Found(at, len) => hits.push((at, len)),
+                    SearchStep::Done => break,
+                    SearchStep::Pending => {}
+                }
+            }
+            let longest = ac.table.longest as usize;
+            assert!(scanner.scanned <= scan_bound(hay.len(), longest));
+            hits
+        };
+        let mut long = vec![b'a'; 1000];
+        long.push(b'b');
+        assert_eq!(run(&[b"a", &long], &[b'a'; 100_000]).len(), 100_000);
+        let mut alternating = b"ab".repeat(500);
+        alternating.push(b'x');
+        assert_eq!(run(&[b"a", &alternating], &b"ab".repeat(50_000)).len(), 50_000);
+        // The cde suffix overlaps abc, de does not.
+        let hits = run(&[b"abc", b"abcdef", b"cde", b"de"], b"abcde");
+        assert_eq!(hits, [(0, 3), (3, 2)]);
+    }
+
+    #[test]
+    fn window_search_matches_leftmost_longest_reference() {
+        let mut seed = 29u64;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 32) as usize % n
+        };
+        let mut p = process();
+        for round in 0..1000 {
+            let mut patterns = vec![b"aba".to_vec(), b"ab".to_vec(), b"ba".to_vec()];
+            for _ in 0..next(12) {
+                patterns.push((0..1 + next(12)).map(|_| b'a' + next(3) as u8).collect());
+            }
+            let hay: Vec<_> = (0..1 + next(if round < 32 { 24_000 } else { 128 })).map(|_| b'a' + next(3) as u8).collect();
+            let mut ac = Builder::new();
+            let mut scanner = Scanner::default();
+            for pattern in &patterns {
+                ac.insert(pattern, true, &mut Work::default()).unwrap();
+            }
+            while !ac.build(&mut Work::default()).unwrap() {}
+            let mut pos = 0;
+            let mut got = Vec::new();
+            let input = if round % 2 == 0 {
+                // Leave one bit before the payload, including for inputs
+                // that cross several windows and resume partway through.
+                let mut shifted = vec![0; hay.len() + 1];
+                for (i, &b) in hay.iter().enumerate() {
+                    shifted[i] |= b >> 1;
+                    shifted[i + 1] = b << 7;
+                }
+                let root = heap::make_binary(&mut p, &shifted);
+                heap::make_sub_binary(&mut p, root, 1, hay.len() as u64 * 8)
+            } else {
+                heap::make_binary(&mut p, &hay)
+            };
+            let input = Bytes::new(input).unwrap();
+            while pos < hay.len() {
+                let mut work = Work { steps: WINDOW - 257 - next(8), probes: 0 };
+                match scanner.scan(&ac.table, input, &mut pos, hay.len(), &mut work).unwrap() {
+                    SearchStep::Done => break,
+                    SearchStep::Pending => {}
+                    SearchStep::Found(at, len) => got.push((at, len)),
+                }
+            }
+            assert!(scanner.scanned <= scan_bound(hay.len(), ac.table.longest as usize));
+            let mut expected = Vec::new();
+            let mut i = 0;
+            while i < hay.len() {
+                if let Some(len) = patterns.iter().filter(|pat| hay[i..].starts_with(pat))
+                    .map(Vec::len).max() {
+                    expected.push((i, len));
+                    i += len;
+                } else {
+                    i += 1;
+                }
+            }
+            assert_eq!(got, expected, "{patterns:?} in {hay:?}");
         }
     }
 
