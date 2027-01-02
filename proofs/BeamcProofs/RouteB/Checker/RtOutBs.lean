@@ -1,0 +1,121 @@
+import BeamcProofs.CertCheck.ArithFrom
+import BeamcProofs.CertCheck.BarrierRow
+import BeamcProofs.RouteB.Checker.BarTgtRun
+import BeamcProofs.RouteB.Checker.CallResume
+import BeamcProofs.RouteB.Checker.RtOutRun
+import BeamcProofs.RouteB.Checker.WholeStep
+
+/-!
+# `BsStartMatch` and `BsMatch` on the run (`RouteB/Checker/RtOutBs`)
+
+At a `.rtcall` step whose call is `CallRt BsStartMatch` (`barrier = B_BS_START`, `collects = false`) or
+`CallRt BsMatch` (`barrier = B_BS_MATCH`, `collects = true`), the machine calls `mach_verify.segprod.bs_call`
+on the 32-byte `BsMatchState` stack slot at `arg 1`.
+
+- `bsStart_row_full` / `bsMatch_row_full`: the rows in `RT_ENTRIES`.
+- `NotBsStart` / `notBsStart_func` / `notBsStart_of_ne` / `bsStart_of_not_notBsStart`: predicate for `RtcallClause`.
+- `bsStart_step` / `bsMatch_step`: producer step shape from `mach_verify.segprod.bs_call`.
+-/
+
+namespace BeamcProofs.RouteB.Checker.RtOutBs
+
+open Aeneas Aeneas.Std Result ControlFlow
+open BeamcCore.CertCheck
+open BeamcProofs.CertCheck.BarrierRow (BsStartRow BsMatchRow rt_row_bsStartMatch rt_row_bsMatch)
+open BeamcProofs.CertCheck.SegprodTrace (Inv NoErr Call bs_call_bar_op)
+open BeamcProofs.RouteB.Checker.RetSiteOf (CallOp)
+open BeamcProofs.Sim
+open BeamcProofs.Sim.MachEv (Arch heapView)
+open BeamcProofs.Ssa (bind_eq_ok)
+
+variable {World : Type}
+
+/-! ## Predicate for `RtcallClause` -/
+
+/-- **The producer's call is not `CallRt .BsStartMatch`.** -/
+def NotBsStart {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    (cl : Call mf sigs atoms) : Prop :=
+  ∀ n, cl.op ≠ .CallRt .BsStartMatch n
+
+theorem notBsStart_func {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    {cl : Call mf sigs atoms} {f n : U32} (h : cl.op = .CallFunc f n) : NotBsStart cl := by
+  intro _ h'; rw [h] at h'; cases h'
+
+theorem notBsStart_of_ne {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    {cl : Call mf sigs atoms} {s : beamc_core.mach.RtSym} {n : U32}
+    (h : cl.op = .CallRt s n) (hs : s ≠ .BsStartMatch) : NotBsStart cl := by
+  intro _ h'; rw [h] at h'; cases h'; exact hs rfl
+
+/-- `¬ NotBsStart cl` unpacks to `cl.op = .CallRt .BsStartMatch n0`. -/
+theorem bsStart_of_not_notBsStart {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
+    {atoms : Slice String} {cl : Call mf sigs atoms} (h : ¬ NotBsStart cl) :
+    ∃ n0, cl.op = .CallRt .BsStartMatch n0 := by
+  by_contra hno
+  exact h fun n0 h1 => hno ⟨n0, h1⟩
+
+/-! ## Table rows -/
+
+/-- `BsStartMatch` in `RT_ENTRIES`: `kind = .RtBs`, `collects = false`, `suspends = false`. -/
+theorem bsStart_row_full :
+    ∃ e, mach_verify.linear.table.rt_row .BsStartMatch = ok (some e) ∧ BsStartRow e :=
+  rt_row_bsStartMatch
+
+/-- `BsMatch` in `RT_ENTRIES`: `kind = .RtBs`, `collects = true`, `suspends = false`. -/
+theorem bsMatch_row_full :
+    ∃ e, mach_verify.linear.table.rt_row .BsMatch = ok (some e) ∧ BsMatchRow e :=
+  rt_row_bsMatch
+
+/-! ## Producer steps -/
+
+/-- A `CallRt .BsStartMatch` step in `one_op` yields a `B_BS_START` barrier from `bs_call`. -/
+theorem bsStart_step {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {pos : Usize} {sp sp' : I64} {start start' on_path on_path' first first' prev prev' sub sub' : Bool}
+    {n0 : U32} {b : U32} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
+    {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .BsStartMatch n0) pos sp start on_path first prev sub =
+      ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier b imm args roots) ws),
+        p', ar', sp', on_path', first', prev', sub')) :
+    b = mach_verify.segprod.B_BS_START ∧
+      mach_verify.segprod.bs_call p mf ar pos sp mach_verify.segprod.B_BS_START false =
+        ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier b imm args roots) ws), ar') := by
+  unfold mach_verify.segprod.one_op at h
+  obtain ⟨⟨r0, a1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
+  exact ⟨bs_call_bar_op h1, h1⟩
+
+/-- A `CallRt .BsMatch` step in `one_op` yields a `B_BS_MATCH` barrier from `bs_call`. -/
+theorem bsMatch_step {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {pos : Usize} {sp sp' : I64} {start start' on_path on_path' first first' prev prev' sub sub' : Bool}
+    {n0 : U32} {b : U32} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
+    {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .BsMatch n0) pos sp start on_path first prev sub =
+      ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier b imm args roots) ws),
+        p', ar', sp', on_path', first', prev', sub')) :
+    b = mach_verify.segprod.B_BS_MATCH ∧
+      mach_verify.segprod.bs_call p mf ar pos sp mach_verify.segprod.B_BS_MATCH true =
+        ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier b imm args roots) ws), ar') := by
+  unfold mach_verify.segprod.one_op at h
+  obtain ⟨⟨r0, a1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
+  exact ⟨bs_call_bar_op h1, h1⟩
+
+/-! ## `atomTrue` / `atomFalse` facts -/
+
+/-- `ATOM_TRUE` (`(1 << 6) | 0x0B = 75`) encoded in `bs_start_bo_row` matches `MachEv.atomTrue`. -/
+theorem atomTrue_val : ((1#u64 <<< 6) ||| 0x0B#u64).val = 75 := by decide
+
+/-- `ATOM_TRUE` is distinct from `TERM_THE_NON_VALUE`. -/
+theorem atomTrue_ne_theNonValue : MachEv.atomTrue ≠ MachEv.theNonValue := by
+  unfold MachEv.atomTrue MachEv.theNonValue; decide
+
+/-- `ATOM_FALSE` is distinct from `MachEv.atomTrue`. -/
+theorem atomFalse_ne_atomTrue : MachEv.atomFalse ≠ MachEv.atomTrue := by
+  unfold MachEv.atomFalse MachEv.atomTrue; decide
+
+end BeamcProofs.RouteB.Checker.RtOutBs
