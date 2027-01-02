@@ -1978,7 +1978,8 @@ theorem src_term_edge_env_readable_frame {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Are
     have hn : (f.blocks.val[bu.val]'lt).term = .TailCallDirect f.id args := by rw [heq, htm]
     rw [hn] at h; dsimp only [ssa_sym.ssa.term_sym] at h
     obtain ⟨tv, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    simp only [Std.bind_ok] at h
+    obtain ⟨ts, hts, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective hts
     cases ha : (arm != 0#u32)
     case true =>
       have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t ha h)
