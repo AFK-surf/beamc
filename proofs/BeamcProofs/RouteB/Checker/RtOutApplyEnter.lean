@@ -2382,16 +2382,18 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           exact ⟨RunSites.chainUp_of_run cs.run hereS.frames upS, RunSites.frameUp_of_run hereS.frames upS,
             hereS.heap.sep, by omega⟩
         have hke_fn : ∀ a, SiteOk P.arch abiReal P.prog a →
-            Kept P.arch abiReal P.prog a (movePc (R.T.st k.1) cl.pos.val) →
+            Kept P.arch abiReal P.prog a (R.T.st k.1) →
             Kept P.arch abiReal P.prog a (R.T.st k'.1) := fun a sa ka => by
           have fc86 := S.ret.fc
           have siteS' := siteS
           have cbV6' := cbV6
           have sl' := sl_k'
           have lims' := lims_k'
-          rw [x86] at fc86 siteS' cbV6' sa ka ⊢
-          exact (CalleeRun.kept_call_site S.ret.row.collects S.ret.row.noSlots saveLayout_x86 fc86 sa ka
-            (RunSites.atCall_of_run hereS.frames upS ka.frames ka.lims.1) siteS' cbV6' sl' lims').1
+          have ka' : Kept P.arch abiReal P.prog a (movePc (R.T.st k.1) cl.pos.val) :=
+            AheadStay.kept_move ka
+          rw [x86] at fc86 siteS' cbV6' sa ka' ⊢
+          exact (CalleeRun.kept_call_site coll ((tblFacts_of S).noSlots _ _) saveLayout_x86 fc86 sa ka'
+            (RunSites.atCall_of_run hereS.frames upS ka'.frames ka'.lims.1) siteS' cbV6' sl' lims').1
         exact CalleeRun.stackK_keep sk_s (hst'.trans pk.stack) fr_k' hke_fn
       · have a1 : Ahead P.runtime P.arch P.prog σ' (R.T.st (j + 1)) := by
           obtain ⟨thunkOf, unpack', exportOf', htbl⟩ := S.tbl
