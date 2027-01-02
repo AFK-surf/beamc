@@ -1402,28 +1402,25 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                   rcases ev with ⟨⟨-, k, hk⟩, -⟩ | ⟨-, h⟩
                   · cases hk
                   · exact UScalar.eq_of_val_eq h) al pre hlit hnames
-              obtain ⟨_, _, _, _, _, _, _, σ1', tr1', h1', h2', h5', hnp1', st1', er1', at1', -, -, pk1', -⟩ :=
-                barrier_ready R0 gcG hA ht hy hpc hsg hi hte
-                  (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt P.nnv
-                  BeamcProofs.CertCheck.BootShape.termLane hs0 sy hnp hmod hpcσ env (S.stat Es envT hlit hnames)
-                  link (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps reach safe
-                  (typed_of_accepted hA _ _ _ hs0 _ _ _ _ sy)
-                  (fun _ h => litTuplesOk_of_facts S.lf hlit hnames.1 h)
+              obtain ⟨ok0, -⟩ := ok_at_barrier R0 gcG hA ht hy hs0 hpc hsg hi hte coh' fa
+                BeamcProofs.CertCheck.BootShape.termLane sy hnp side aliveLt envT link
+                (fun i t v hd hv u => (hnd i t v hd hv).2 u) eps
+                (typed_of_accepted hA _ _ _ hs0 _ _ _ _ sy)
+                (fun _ h => litTuplesOk_of_facts S.lf hlit hnames.1 h)
+              obtain ⟨σ1', tr1', st1', er1', at1', pk1'⟩ :=
+                sil_quiet (S.stat Es envT hlit hnames) h3 σp ⟨hmod, hpcσ, env, reach, ok0, safe⟩
               obtain ⟨tr1', st1', -, -⟩ := sil.1.andThen st1' er1' pk1'
-              obtain ⟨_, _, log1', cur1', -⟩ := src_sync_facts_of hA hs0
-                (srcSync_row (hpc := hpc) (hpx := hpx) h1' h2') hnb0 (fun _ he => absurd he hne_fb)
-              have hat1' := atBarrier_of_pairsAt hA hpc hpx hs0 h1' h2' h5' at1'
+              have hat1' := atBarrier_of_pairsAt hA hpc hpx hs0 h1 h2 h5 at1'
                 (by
-                  have hbq := congrArg (·.1) log1'
+                  have hbq := congrArg (·.1) logZ
                   dsimp only at hbq
-                  rw [hbq, cur1', hnp1', hbarS]) rfl rfl na nm nf
+                  rw [hbq, curZ, hn, hbarS]) rfl rfl na nm nf
               obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run st1' stop hat1'
               have hsb0 : X.f.blocks.val[b0.val]? = some sb := by rw [eb0, hbw]; exact h2.hsb
               have hpc_eq : BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b0.val + k0.val =
                   BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base bM + kM := by
-                rw [eb0, ek0]
-                have := at1'.pc.symm.trans hMpc
-                exact this
+                rw [eb0, hbw, ek0]
+                exact at1'.pc.symm.trans hMpc
               obtain ⟨hb_eq, hk_eq⟩ := BeamcProofs.CertCheck.CutWalk.pos_uniq hsb0 hMb
                 (Nat.le_of_lt (by rw [ek0]; exact hklt)) (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hMk).1) hpc_eq
               exact hnoEdge sb insM eM hsb0 (by rwa [← hb_eq, ← hk_eq]) hMe
@@ -1451,7 +1448,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                 (by
                   have hbq := congrArg (·.1) logR'
                   dsimp only at hbq
-                  rw [hbq, curR', hnpR', hbarS]; rfl) rfl rfl na nm nf
+                  rw [hbq, curR', hnpR', hbarS]) rfl rfl na nm nf
               obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run st1R stop hat1R
               rcases hrcR with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, fn, xs, t, hcd, -⟩ | ⟨ds, pa, t, hprR⟩
               · exact hnoEdge sbR (.CallBif d m fn xs t) t h2R.hsb hcb rfl
