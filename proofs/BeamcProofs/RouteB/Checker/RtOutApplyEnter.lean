@@ -2204,8 +2204,9 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           rw [hkj6]
           have hfl_eq : MachEv.frameLoc P.arch P.prog (movePc (R.T.st (j + 6)) (cl.pos.val + 1)) 0 0 (.reg r) =
               MachEv.frameLoc P.arch P.prog (R.T.st (j + 1)) 0 0 (.reg r) := by
-            simp only [MachEv.frameLoc, MachEv.youngerFrames, movePc, MState.goto, hfr6, hfn6]
-            congr 1
+            simp only [MachEv.frameLoc, MachEv.youngerFrames, movePc, MState.goto, hfr6, hfn6,
+              show (R.T.st (j + 6)).m.regs P.arch.spReg = (R.T.st (j + 1)).m.regs P.arch.spReg from
+                hregs6 _ (by rw [x86]; decide)]
           rw [hfl_eq]
           cases hfl : MachEv.frameLoc P.arch P.prog (R.T.st (j + 1)) 0 0 (.reg r) with
           | reg r0 =>
@@ -2240,8 +2241,8 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
             cases hloc : Callee.lvlLoc P.arch P.prog K0.call 0 i0 x0 with
             | reg r =>
               simp only [entryWord]
-              obtain rfl := EntryCsrOf.lvlLoc_reg hloc
-              have := h_hc r (EntryCsrOf.regRoot_csr S.ret.fc hrow0)
+              obtain rfl := Callee.lvlLoc_reg hloc
+              have := h_hc r (CalleeFrame.regRoot_csr S.ret.fc hrow0)
               rw [hkj6] at this
               exact this
             | slot a => simp only [entryWord, hmem6])
