@@ -1290,7 +1290,7 @@ theorem prim_bo_row_env_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         have e := ControlFlow.cont.inj (Result.ok_injective step)
         have hmem : (vi, ci) ∈ defs.val := by
           obtain ⟨hlt, heq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
-          rwa [heq] at (List.getElem_mem hlt)
+          rw [heq]; exact List.getElem_mem hlt
         have hne : vi.val ≠ v := hnot (vi, ci) hmem
         rw [← e]; dsimp only
         rw [BeamcProofs.SsaSym.Ext.envOf_index_mut _ hi3 hb, List.getElem?_set_ne hne]
@@ -1322,7 +1322,9 @@ theorem prim_bo_row_env_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     · obtain ⟨⟨o, ps1⟩, hnd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨n1, hp1⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
       have e1 : (BeamcProofs.SsaSym.Ext.envOf ps1)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? := by
-        exact congrArg (fun p => (BeamcProofs.SsaSym.Ext.envOf p)[v]?) hp1
+        unfold BeamcProofs.SsaSym.Ext.envOf
+        have he : ps1.env = ps.env := by rw [hp1]
+        rw [he]
       cases o with
       | none => simp at h
       | some x =>
