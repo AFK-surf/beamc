@@ -6875,4 +6875,140 @@ theorem relR_stop_drain_of_no_blocked
       | exact absurd hs (hnotBlock _ _)
   exact relR_stop_drain_of_commute prelude hq noNextD htgtComm hmatchD hpidEnd hworldEnd
 
+/-- **Minimal `canSyncOfSyncWeak` builder for `hcsMid`** with `.blocked` ruled out by
+`not_waitPair_of_atSyncChain_project` and `RelR.pre` split into `k = 0` (`relR_pre_zero_drain`)
+and `k > 0` (`relR_pre_resumableSyncOf_of_nonquiet_next`, zero BIF commutation needed). -/
+theorem canSyncOfSyncWeak_of_drain_cases_no_blocked
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {start booted landed t : FullMachine.State World}
+    {prefixEvents : Trace}
+    (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
+      booted prefixEvents landed)
+    (quiet : eraseInternalEvents prefixEvents = [])
+    (covered : JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed
+      (fun a b => LiftMixed.StatesAgree core lifted a b ∨
+        LiftReceiveWait.WaitPair runtime folded lifted core a b))
+    (hagree : ∀ {s}, (resumableSyncOf prefixSteps quiet covered).simulation.related t s →
+      t.process.pid = s.process.pid ∧ t.process.world = s.process.world)
+    (hcases : ∀ {s r pending w'},
+      LiftResumable.RelR (resumableSyncOf prefixSteps quiet covered) r t s →
+      SyncStep runtime s.process.pid commutes drainPrefix s.process.world pending w' →
+      (∀ {s0 t0 s' t' events raw n j},
+        LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) s0 t0 →
+        LiftResumable.Span (runtime := runtime) (source := folded) (target := lifted)
+          s0 t0 s' t' events raw n j →
+        t = t0 → s = s0 →
+        ¬ LiftReceiveWait.WaitPair runtime folded lifted core s0 t0 ∧
+        ¬ (s0 = start ∧ t0 = booted)) ∧
+      (∀ {s0 t0 s' t' events raw pre n j k},
+        LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) s0 t0 →
+        LiftResumable.Span (runtime := runtime) (source := folded) (target := lifted)
+          s0 t0 s' t' events raw n j →
+        0 < k → k ≤ j →
+        Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted) t0 k pre t →
+        ¬ LiftReceiveWait.WaitPair runtime folded lifted core s0 t0 ∧
+        ¬ (s0 = start ∧ t0 = booted) ∧
+        ∃ eventsD s'D,
+          LiftGuard.sourceStep runtime folded (drainState s0 pending w') = .next eventsD s'D ∧
+          eraseInternalEvents eventsD ≠ [] ∧
+          (t.process.pid = t0.process.pid ∧ t.process.world = t0.process.world) ∧
+          Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted)
+            (drainState t0 pending w') k pre (drainState t pending w') ∧
+          (∀ {nD rawD t'D},
+            Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted)
+              (drainState t0 pending w') nD rawD t'D →
+            eraseInternalEvents rawD = eraseInternalEvents eventsD →
+            k ≤ nD)) ∧
+      ((∀ x y ev, LiftSsaExt.step runtime lifted x = .next ev y →
+          LiftSsaExt.step runtime lifted (drainState x pending w') =
+            .next ev (drainState y pending w') ∧
+          y.process.pid = x.process.pid ∧
+          y.process.world = x.process.world) ∧
+        (∀ x y ev, LiftGuard.sourceStep runtime folded x = .next ev y →
+          LiftGuard.sourceStep runtime folded (drainState x pending w') =
+            .next ev (drainState y pending w') ∧
+          y.process.pid = x.process.pid ∧
+          y.process.world = x.process.world) ∧
+        (∀ {a b}, LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) a b →
+          LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered)
+            (drainState a pending w') (drainState b pending w') ∧
+          b.process.pid = a.process.pid ∧
+          b.process.world = a.process.world) ∧
+        (∀ {s0 atEnd},
+          (∀ events s', LiftGuard.sourceStep runtime folded s0 ≠ .next events s') →
+          (∀ events s',
+            LiftGuard.sourceStep runtime folded (drainState s0 pending w') ≠ .next events s') ∧
+          (∀ ev sw, LiftGuard.sourceStep runtime folded s0 ≠ .blocked ev sw) ∧
+          (LiftGuard.sourceStep runtime folded s0 = .stuck →
+            LiftGuard.sourceStep runtime folded (drainState s0 pending w') = .stuck) ∧
+          (LiftSsaExt.step runtime lifted atEnd = .stuck →
+            LiftSsaExt.step runtime lifted (drainState atEnd pending w') = .stuck) ∧
+          (∀ ev f, LiftGuard.sourceStep runtime folded s0 = .done ev f →
+            LiftGuard.sourceStep runtime folded (drainState s0 pending w') = .done ev f) ∧
+          (∀ ev f, LiftSsaExt.step runtime lifted atEnd = .done ev f →
+            LiftSsaExt.step runtime lifted (drainState atEnd pending w') = .done ev f) ∧
+          atEnd.process.pid = s0.process.pid ∧
+          atEnd.process.world = s0.process.world))) :
+    canSyncOfSyncWeak prefixSteps quiet covered t := by
+  intro s hrel
+  obtain ⟨hp, hw⟩ := hagree hrel
+  obtain ⟨r, hr⟩ := hrel
+  refine ⟨hp, hw, fun pending w' hsync => ?_⟩
+  obtain ⟨hpre0, hpreP, htgt, hsrc, hpair, hstop⟩ := hcases hr hsync
+  cases hr with
+  | @pre s0 t0 s' t' _ events raw pre n j k pair0 _ span hk pref =>
+    rcases Nat.eq_zero_or_pos k with hk0 | hpos
+    · subst hk0
+      cases pref
+      obtain ⟨hnw, hnb⟩ := hpre0 pair0 span rfl rfl
+      exact (relR_pre_zero_drain prefixSteps quiet covered pair0 (.nil _) hnw hnb).2.2
+        pending w' hsync
+    · obtain ⟨hnw, hnb, eventsD, s'D, hsrcD, hneD, hpw, hpreD, hkn⟩ :=
+        hpreP pair0 span hpos hk pref
+      exact (relR_pre_resumableSyncOf_of_nonquiet_next prefixSteps quiet covered
+        pair0 hnw hnb hsync hsrcD hneD hpw hpreD (span.before hk pref) hkn).2.2
+  | @post s0 t0 s' t' _ events raw pre n j k r0 span hjk hk pref tail =>
+    have hstop' : ∀ {s0 t0 atEnd setup r0},
+        (∀ events s', LiftGuard.sourceStep runtime folded s0 ≠ .next events s') →
+        Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted)
+          (drainState t0 pending w') r0 setup (drainState atEnd pending w') →
+        eraseInternalEvents setup = [] →
+        LiftResumable.StopMatch (resumableSyncOf prefixSteps quiet covered)
+          (LiftGuard.sourceStep runtime folded s0)
+          (LiftSsaExt.step runtime lifted atEnd) →
+        (∀ events s',
+          LiftGuard.sourceStep runtime folded (drainState s0 pending w') ≠ .next events s') ∧
+        LiftResumable.StopMatch (resumableSyncOf prefixSteps quiet covered)
+          (LiftGuard.sourceStep runtime folded (drainState s0 pending w'))
+          (LiftSsaExt.step runtime lifted (drainState atEnd pending w')) ∧
+        atEnd.process.pid = s0.process.pid ∧
+        atEnd.process.world = s0.process.world := by
+      intro s0' t0' atEnd' setup' r0' noNext' _ _ hmatch'
+      obtain ⟨noNextD', hnb', hss', hst', hds', hdt', hpe', hwe'⟩ := hstop noNext'
+      refine ⟨noNextD', ?_, hpe', hwe'⟩
+      unfold LiftResumable.StopMatch at hmatch' ⊢
+      cases hs0 : LiftGuard.sourceStep runtime folded s0' <;>
+        cases ht0 : LiftSsaExt.step runtime lifted atEnd' <;>
+        rw [hs0, ht0] at hmatch'
+      all_goals
+        first
+        | exact hmatch'.elim
+        | (rw [hss' hs0, hst' ht0]; trivial)
+        | (rw [hds' _ _ hs0, hdt' _ _ ht0]; exact hmatch')
+        | exact absurd hs0 (hnb' _ _)
+    exact (relR_drain_of_commute_closed htgt hsrc hpair hstop'
+      (.post span hjk hk pref tail)).2.2
+  | @stop _ _ atEnd setup r0 noNext prelude hq hmatch =>
+    obtain ⟨noNextD, hnb, hss, hst, hds, hdt, hpe, hwe⟩ := hstop noNext
+    exact (relR_stop_drain_of_no_blocked prefixSteps quiet covered prelude hq noNext noNextD
+      htgt hmatch hnb hss hst hds hdt hpe hwe hsync).2.2
+  | @erased _ s' _ events pair hsrc0 hq pair' hrank =>
+    obtain ⟨pD, _, _⟩ := hpair pair
+    obtain ⟨p'D, _, _⟩ := hpair pair'
+    obtain ⟨hsrcD, _, _⟩ := hsrc _ _ _ hsrc0
+    exact ⟨0, .erased pD hsrcD hq p'D (by simpa only [sourceRank_drainState] using hrank)⟩
+
 end BeamcProofs.Top.CutEndToEndSync
