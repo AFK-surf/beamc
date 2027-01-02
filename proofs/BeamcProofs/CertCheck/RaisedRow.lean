@@ -453,7 +453,7 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
           | some imm =>
             obtain ⟨_, -, hok⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hok
             have e := Option.some.inj (Result.ok_injective hok); rw [← e] at hk1
-            exact absurd hk1 (by unfold certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_BS_START; decide)
+            exact absurd hk1 (by simp [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_BS_START])
         have not_bs_match_tail : ∀ {b2 : Bool},
             (if b2 = true then
                 if core.option.Option.is_none fail1 = true then do
@@ -492,15 +492,16 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
               obtain ⟨_, -, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
               obtain ⟨_, -, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
               have e := Option.some.inj (Result.ok_injective h2); rw [← e] at hk1
-              exact absurd hk1 (by unfold certcheck_mach.path_check.B_BS_MATCH certcheck_mach.path_check.B_BS_START; decide)
+              exact absurd hk1 (by simp [certcheck_mach.path_check.B_BS_MATCH, certcheck_mach.path_check.B_BS_START])
             · exact tail_ne rfl h2
           · exact tail_ne rfl h2
         have hok_bs_and_fail : op = .BsStartMatch ∧ fail1.isSome = true := by
           split at hkey
           · rename_i hbs_true
             have hop_eq : op = .BsStartMatch := by
-              cases op <;> simp at hbs hbs_true ⊢
-              all_goals rfl
+              cases op <;> simp only [] at hbs <;> first
+              | rfl
+              | (exfalso; have := Result.ok_injective hbs; subst this; cases hbs_true)
             split at hkey
             · split at hkey
               · split at hkey
@@ -522,7 +523,7 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
                     obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
                     obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
                     have e := Option.some.inj (Result.ok_injective hkey); rw [← e] at hk1
-                    exact absurd hk1 (by unfold certcheck_mach.path_check.B_BS_MATCH certcheck_mach.path_check.B_BS_START; decide)
+                    exact absurd hk1 (by simp [certcheck_mach.path_check.B_BS_MATCH, certcheck_mach.path_check.B_BS_START])
                   · exact tail_ne rfl hkey
                 · exact tail_ne rfl hkey
               · exact tail_ne rfl hkey
