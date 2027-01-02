@@ -170,10 +170,12 @@ theorem terms_val_of_finish_barrier {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
                   · dsimp only at hss1
                     unfold certcheck_mach.reg_set at hss1
                     obtain ⟨_, -, hss1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hss1
+                    try dsimp only at hss1
                     split at hss1
-                    · obtain ⟨_, -, hss1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hss1
+                    · obtain ⟨⟨k, _⟩, -, hss1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hss1
+                      change (if k = _ then _ else _) = _ at hss1
                       split at hss1
-                      · obtain ⟨_, -, hss1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hss1
+                      · obtain ⟨⟨⟨_, _⟩, _⟩, -, hss1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hss1
                         cases Result.ok_injective hss1; rfl
                       · obtain ⟨_, -, hss1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hss1
                         cases Result.ok_injective hss1; rfl
