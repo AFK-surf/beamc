@@ -4954,12 +4954,15 @@ theorem fullBeam_exec_drain_of_bif
         | some regs =>
           rw [hwr] at hnext; simp only [TracedStep.next.injEq] at hnext
           obtain ⟨rfl, rfl⟩ := hnext
-          exact ⟨rfl, hpid, hworld⟩
+          refine ⟨?_, hpid, hworld⟩
+          simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hwr]
+          rfl
       | failed exc proc tr =>
         rw [hev] at hE hnext; obtain ⟨hED, hpid, hworld⟩ := hE
         rw [show (drainState s pending w').currentModule = s.currentModule from rfl, hED]; dsimp only at hnext ⊢
         cases fail with
         | some pc =>
+          dsimp only at hnext ⊢
           cases hj : FullMachine.jump runtime { s with process := proc } pc with
           | next jtr js =>
             rw [hj] at hnext
@@ -4986,6 +4989,7 @@ theorem fullBeam_exec_drain_of_bif
           | blocked _ _ => rw [hj] at hnext; cases hnext
           | stuck => rw [hj] at hnext; cases hnext
         | none =>
+          dsimp only at hnext ⊢
           cases hu : FullMachine.State.raise { s with process := proc } exc with
           | next utr us =>
             rw [hu] at hnext
@@ -5019,15 +5023,13 @@ theorem fullBeam_exec_drain_of_bif
   | tryEnter slot target =>
     dsimp only [FullBeam.exec] at hnext ⊢
     unfold FullMachine.pushHandler at hnext ⊢
-    cases h : s.frame.handlers.isEmpty with
-    | false =>
-      simp only [h, ↓reduceIte] at hnext
-      cases hnext
-    | true =>
-      simp only [h, ↓reduceIte, TracedStep.next.injEq] at hnext
+    cases hh : s.frame.handlers with
+    | cons _ _ => simp [hh] at hnext
+    | nil =>
+      simp only [hh, List.isEmpty_nil, ↓reduceIte, TracedStep.next.injEq] at hnext
       obtain ⟨rfl, rfl⟩ := hnext
       refine ⟨?_, rfl, rfl⟩
-      simp only [show (drainState s pending w').frame.handlers = s.frame.handlers from rfl, h, ↓reduceIte]
+      simp only [show (drainState s pending w').frame.handlers = [] from hh, List.isEmpty_nil, ↓reduceIte]
       rfl
   | tryEnd slot =>
     dsimp only [FullBeam.exec] at hnext ⊢
@@ -5037,13 +5039,12 @@ theorem fullBeam_exec_drain_of_bif
     | cons hd tl =>
       rw [hh] at hnext
       simp only [show (drainState s pending w').frame.handlers = hd :: tl from hh]
-      split at hnext
-      · rename_i hc
-        rw [if_pos hc]
-        simp only [TracedStep.next.injEq] at hnext
+      by_cases hc : (hd.slot == slot && hd.kind == .tryHandler) = true
+      · simp only [hc, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
         obtain ⟨rfl, rfl⟩ := hnext
         exact ⟨rfl, rfl, rfl⟩
-      · cases hnext
+      · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hnext
+        cases hnext
   | tryCase slot =>
     dsimp only [FullBeam.exec] at hnext ⊢
     unfold FullMachine.tryCase FullMachine.popHandler at hnext ⊢
@@ -5052,13 +5053,12 @@ theorem fullBeam_exec_drain_of_bif
     | cons hd tl =>
       rw [hh] at hnext
       simp only [show (drainState s pending w').frame.handlers = hd :: tl from hh]
-      split at hnext
-      · rename_i hc
-        rw [if_pos hc]
-        simp only [TracedStep.next.injEq] at hnext
+      by_cases hc : (hd.slot == slot && hd.kind == .tryHandler) = true
+      · simp only [hc, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
         obtain ⟨rfl, rfl⟩ := hnext
         exact ⟨rfl, rfl, rfl⟩
-      · cases hnext
+      · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hnext
+        cases hnext
   | tryCaseEnd arg =>
     dsimp only [FullBeam.exec] at hnext ⊢
     unfold FullMachine.tryCaseEnd at hnext ⊢
@@ -5073,15 +5073,13 @@ theorem fullBeam_exec_drain_of_bif
   | catchEnter slot target =>
     dsimp only [FullBeam.exec] at hnext ⊢
     unfold FullMachine.pushHandler at hnext ⊢
-    cases h : s.frame.handlers.isEmpty with
-    | false =>
-      simp only [h, ↓reduceIte] at hnext
-      cases hnext
-    | true =>
-      simp only [h, ↓reduceIte, TracedStep.next.injEq] at hnext
+    cases hh : s.frame.handlers with
+    | cons _ _ => simp [hh] at hnext
+    | nil =>
+      simp only [hh, List.isEmpty_nil, ↓reduceIte, TracedStep.next.injEq] at hnext
       obtain ⟨rfl, rfl⟩ := hnext
       refine ⟨?_, rfl, rfl⟩
-      simp only [show (drainState s pending w').frame.handlers = s.frame.handlers from rfl, h, ↓reduceIte]
+      simp only [show (drainState s pending w').frame.handlers = [] from hh, List.isEmpty_nil, ↓reduceIte]
       rfl
   | catchEnd slot =>
     dsimp only [FullBeam.exec] at hnext ⊢
@@ -5091,13 +5089,12 @@ theorem fullBeam_exec_drain_of_bif
     | cons hd tl =>
       rw [hh] at hnext
       simp only [show (drainState s pending w').frame.handlers = hd :: tl from hh]
-      split at hnext
-      · rename_i hc
-        rw [if_pos hc]
-        simp only [TracedStep.next.injEq] at hnext
+      by_cases hc : (hd.slot == slot && hd.kind == .catchHandler) = true
+      · simp only [hc, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
         obtain ⟨rfl, rfl⟩ := hnext
         exact ⟨rfl, rfl, rfl⟩
-      · cases hnext
+      · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hnext
+        cases hnext
   | raise cls reason stacktrace =>
     dsimp only [FullBeam.exec] at hnext ⊢
     cases h1 : reason.read s.frame.regs with
@@ -5120,7 +5117,8 @@ theorem fullBeam_exec_drain_of_bif
       rw [hargs] at hnext; rw [hargsD]; dsimp only at hnext ⊢
       unfold FullMachine.callLocal FullMachine.enterCall at hnext ⊢
       cases mode <;> simp only [FullMachine.State.charge, TracedStep.prepend, TracedStep.next.injEq] at hnext ⊢ <;>
-        obtain ⟨rfl, rfl⟩ := hnext <;> exact ⟨rfl, rfl, rfl⟩
+        obtain ⟨rfl, rfl⟩ := hnext <;>
+        exact ⟨by simp only [show (drainState s pending w').process.reds = s.process.reds from rfl]; rfl, rfl, rfl⟩
   | callExt modAtom funAtom args mode =>
     dsimp only [FullBeam.exec] at hnext ⊢
     cases hargs : args.mapM (FullBeam.Src.read s.frame.regs) with
@@ -5161,7 +5159,9 @@ theorem fullBeam_exec_drain_of_bif
     dsimp only [FullBeam.exec] at hnext ⊢
     simp only [FullMachine.State.charge, TracedStep.next.injEq] at hnext ⊢
     obtain ⟨rfl, rfl⟩ := hnext
-    exact ⟨rfl, rfl, rfl⟩
+    refine ⟨?_, rfl, rfl⟩
+    simp only [show (drainState s pending w').process.reds = s.process.reds from rfl]
+    rfl
   | ret arg =>
     dsimp only [FullBeam.exec] at hnext ⊢
     cases hread : arg.read s.frame.regs with
@@ -5172,10 +5172,10 @@ theorem fullBeam_exec_drain_of_bif
       rw [hreadD]; dsimp only
       unfold FullMachine.returnValue at hnext ⊢
       cases hs : s.stack with
-      | nil => rw [hs] at hnext; cases hnext
+      | nil => simp [hs] at hnext
       | cons c rs =>
         rw [hs] at hnext
-        rw [show (drainState s pending w').stack = c :: rs from hs]
+        simp only [show (drainState s pending w').stack = c :: rs from hs]
         cases hd : c.dst with
         | none => rw [hd] at hnext; cases hnext
         | some dst =>
