@@ -435,6 +435,7 @@ theorem tramp_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (
   have e3_step := τ.step (i + 2) (hin.le (by omega))
   have ⟨q3, hlab_q, e3⟩ : ∃ q3, BeamcProofs.Sim.LabelAt ops l_rerr q3 ∧
       τ.st (i + 3) = { τ.st (i + 2) with m := (τ.st (i + 2)).m.goto q3 } := by
+    generalize τ.ev (i + 2) = ev3 at e3_step
     cases e3_step with
     | localOp _ hops' ms _ =>
       rw [f2, hops] at hops'; cases hops'
@@ -466,6 +467,7 @@ theorem tramp_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (
     exact ⟨r3, _, o3, .inr (.inr (.inl ⟨_, rfl⟩))⟩
   have e4_step := τ.step (i + 3) (hin.le (by omega))
   have e4 : τ.st (i + 4) = { τ.st (i + 3) with m := (τ.st (i + 3)).m.adv } := by
+    generalize τ.ev (i + 3) = ev4 at e4_step
     cases e4_step with
     | localOp _ hops' ms _ =>
       rw [f3, hops] at hops'; cases hops'
@@ -485,6 +487,7 @@ theorem tramp_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (
     exact ⟨r4, _, o4, .inr (.inr (.inr (.inl ⟨_, _, rfl, hr0_ne⟩)))⟩
   have e5_step := τ.step (i + 4) (hin.le (by omega))
   have e5 : τ.st (i + 5) = { τ.st (i + 4) with m := ((τ.st (i + 4)).m.set r0.val abi.TERM_THE_NON_VALUE.bv).adv } := by
+    generalize τ.ev (i + 4) = ev5 at e5_step
     cases e5_step with
     | localOp _ hops' ms _ =>
       rw [f4, hops] at hops'; cases hops'
@@ -495,7 +498,7 @@ theorem tramp_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (
     | rtCall _ hc' => simp [MachEv.AbiTable.calleeAt, o4] at hc'
     | _ => simp_all
   have f5 : (τ.st (i + 5)).func = (τ.st i).func := by rw [e5]; exact f4
-  have p5 : (τ.st (i + 5)).m.pc = atPos.val + 2 := by rw [e5]; simp [MState.adv, p4]
+  have p5 : (τ.st (i + 5)).m.pc = atPos.val + 2 := by rw [e5]; simp [MState.adv, MState.set, p4]
   have r5 : (τ.st (i + 5)).outcome = .running := by rw [e5]; exact r4
   have o5 : P.prog.opAt (τ.st (i + 5)).func (τ.st (i + 5)).m.pc = some (.Jmp l_chk) := by
     rw [f5, p5, at_, hmf]; exact hj
