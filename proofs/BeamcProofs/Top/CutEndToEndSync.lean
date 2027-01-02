@@ -6207,7 +6207,9 @@ theorem relR_resumableSyncOf_drain_cases
     · subst hk0
       cases pref
       obtain ⟨hnw, hnb⟩ := hpreZero pair0 span rfl rfl
-      exact relR_pre_zero_drain prefixSteps quiet covered pair0 hnw hnb hsync
+      obtain ⟨hpt, hwt, hrelD⟩ :=
+        relR_pre_zero_drain prefixSteps quiet covered pair0 (.nil _) hnw hnb
+      exact ⟨hpt, hwt, hrelD pending w' hsync⟩
     · obtain ⟨hnw, hnb, eventsD, s'D, hsrcD, hneD, hpw, hpreD, hkn⟩ :=
         hprePos pair0 span hpos hk pref rfl rfl
       exact relR_pre_resumableSyncOf_of_nonquiet_next prefixSteps quiet covered
