@@ -2256,8 +2256,7 @@ theorem clear_defs_notStartRd {ps ps' : certcheck_mach.path_check.P}
       obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       cases Result.ok_injective step
-    · have e := ControlFlow.break_.inj (Result.ok_injective step)
-      subst e; exact hns
+    · ok_inj step; subst step; exact hns
 
 /-- `join_row` returning `true` preserves `NotStartRd` for every value `v` (and every pushed
 `saved` index already has `readable[u] = false`). -/
@@ -2290,18 +2289,16 @@ theorem bind_params_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
   obtain ⟨i, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨sb, hsb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
-  have hl : ¬ (alloc.vec.Vec.len (f.blocks.val[i.val]'lt).params != Slice.len a) = true := by
-    intro hbad
-    rw [BeamcProofs.SsaSym.Ext.iteB_t hbad h] at h
-    exact by cases Result.ok_injective h
-  have h1 := BeamcProofs.SsaSym.Ext.iteB_f (by
+  have hl : (alloc.vec.Vec.len (f.blocks.val[i.val]'lt).params != Slice.len a) = false := by
     cases hc : (alloc.vec.Vec.len (f.blocks.val[i.val]'lt).params != Slice.len a)
     · rfl
-    · exact (hl hc).elim) h
+    · have := BeamcProofs.SsaSym.Ext.iteB_t hc h
+      cases Result.ok_injective this
+  have h1 := BeamcProofs.SsaSym.Ext.iteB_f hl h
   obtain ⟨ps1, hl1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   unfold certcheck_mach.path_check.bind_params_loop at hl1
-  exact BeamcProofs.Opt.Escape.loop_success _
+  refine BeamcProofs.Opt.Escape.loop_success _
     (fun (st : certcheck_mach.path_check.P × Std.Usize) => NotStartRd st.1 v)
     (fun r => NotStartRd r v) ?_ ?_ (ps, 0#usize) _ h0 hl1
   · rintro ⟨p, q⟩ ⟨p', q'⟩ hns step
@@ -2350,8 +2347,7 @@ theorem bind_params_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
       obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       cases Result.ok_injective step
-    · have e := ControlFlow.break_.inj (Result.ok_injective step)
-      subst e; exact hns
+    · ok_inj step; subst step; exact hns
 
 /-- Extract `src_projs_start_ok ps1 start_rd = ok true` from an accepted `path` check
 (`Edge`, `Exit`, and `Raise` arms all enforce it). -/
@@ -2363,7 +2359,7 @@ theorem path_valid_src_projs_start_ok
     {bifs : Aeneas.Std.Slice (Std.U32 × Std.U32 × Std.Usize)}
     {segs : Aeneas.Std.Slice opt_verify.seg.Segment}
     {pi ci : Std.Usize} {w wOut : Std.U64}
-    (h : certcheck_mach.path_check.path ar f cert abi bifs segs pi ci w =
+    (h : certcheck_mach.path_check.path ar f segs cert pi ci bifs abi w =
       ok (opt_verify.VALID, arOut, wOut)) :
     ∃ (hpc : pi.val < cert.cut.paths.val.length)
       (hpx : pi.val < cert.paths.val.length)
