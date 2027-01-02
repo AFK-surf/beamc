@@ -659,13 +659,12 @@ private theorem apply_writes_loop1_terms {st1 st2 : certcheck_mach.MState}
             obtain ⟨_, -, hs3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs3
             obtain ⟨_, -, hs3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs3
             rw [← Result.ok_injective hs3]
-          | Flag =>
+          | Flags =>
             rw [hloc] at hs3; simp only at hs3
             obtain ⟨_, -, hs3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs3
             rw [← Result.ok_injective hs3]
         exact hts.trans ht
-      · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        cases Result.ok_injective step
+      · cases Result.ok_injective step
     · cases Result.ok_injective step
   · rintro ⟨s, j⟩ y' ht step
     unfold certcheck_mach.apply_writes_loop1.body at step; dsimp only at step
@@ -675,8 +674,7 @@ private theorem apply_writes_loop1_terms {st1 st2 : certcheck_mach.MState}
         obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         cases Result.ok_injective step
-      · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        cases Result.ok_injective step
+      · cases Result.ok_injective step
         exact ht
     · cases Result.ok_injective step
       exact ht
