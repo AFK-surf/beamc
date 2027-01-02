@@ -1912,7 +1912,7 @@ theorem src_term_edge_env_readable_frame {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Are
     {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps ps1 : certcheck_mach.path_check.P} {bu : Std.Usize} {arm : Std.U32} {w w1 : Std.U64}
     {t : Std.U32} {a : alloc.vec.Vec Std.U32} {blk : BeamcCore.Opt.ssa.SsaBlock}
-    (hb : f.blocks.val[bu.val]? = some blk) (ht : BeamcProofs.RouteB.Cut.Word.EdgeTerm blk.term)
+    (hb : f.blocks.val[bu.val]? = some blk)
     (h : certcheck_mach.path_check.src_term ar f px ps bu arm w = ok (.Edge t a, ar1, ps1, w1))
     (hdefs_sub : ∀ ar1 s3 ar2 ins args,
       certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
@@ -1925,7 +1925,7 @@ theorem src_term_edge_env_readable_frame {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Are
           (s3.kind = .Marker ∨ s3.kind = .Pure)) → d.val ≠ v) :
     (BeamcProofs.SsaSym.Ext.envOf ps1)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
     ps1.readable.val[v]? = ps.readable.val[v]? := by
-  rcases ht with hj | ⟨val, kind, cs, df, da, htm⟩
+  rcases (BeamcProofs.SsaSym.Ext.src_term_edge h hb).2 with hj | ⟨val, kind, cs, df, da, htm⟩ | ⟨args, htm⟩
   · obtain ⟨_, _, _, _, _, -, -, -, -, -, _, -, -, -, hcase⟩ :=
       BeamcProofs.SsaSym.Ext.src_term_goto h hb hj
     rcases hcase with ⟨-, -, rfl, -⟩ | ⟨-, -, d, ps2, hnd, -, -, _, -, hps⟩ |
@@ -1959,6 +1959,36 @@ theorem src_term_edge_env_readable_frame {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Are
     replace h := BeamcProofs.SsaSym.Ext.iteB_f hb1 h
     obtain ⟨he, hr⟩ := src_switch_env_readable_eq h
     exact ⟨by simp [BeamcProofs.SsaSym.Ext.envOf, he], by rw [hr]⟩
+  · unfold certcheck_mach.path_check.src_term at h
+    obtain ⟨sb, hsb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+    have heq : f.blocks.val[bu.val]'lt = blk :=
+      Option.some.inj ((List.getElem?_eq_getElem lt).symm.trans hb)
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, arS⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases hov : arS.overflow
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov h) (fun e => by cases Result.ok_injective e)
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hov h
+    obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases hb1 : b1
+    case true =>
+      have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t hb1 h)
+      simp at e
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hb1 h
+    have hn : (f.blocks.val[bu.val]'lt).term = .TailCallDirect f.id args := by rw [heq, htm]
+    rw [hn] at h; dsimp only [ssa_sym.ssa.term_sym] at h
+    obtain ⟨tv, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    simp only [Std.bind_ok] at h
+    cases ha : (arm != 0#u32)
+    case true =>
+      have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t ha h)
+      simp at e
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f ha h
+    obtain ⟨so, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    have hps : ps1 = ps := e.2.2.1.symm
+    rw [hps]; exact ⟨rfl, rfl⟩
 
 /-- `clear_defs` preserves both `envOf[v]` and `readable[v]` for every value `v` not in `defs`. -/
 theorem clear_defs_env_readable_frame {ps ps' : certcheck_mach.path_check.P}
@@ -5044,7 +5074,7 @@ theorem barResAt_edge_bind {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     hbra j bar hj hbar x v hxm hval
   have he_bind := (bind_params_env_readable_frame hbind (w := v)
     (fun tblk' htblk' => uniqueDefs_param_ne uniq hb0 hk0 hv0 htblk')).1
-  have he_term := (src_term_edge_env_readable_frame hb ht hterm hdefs_sub (v := v.val)
+  have he_term := (src_term_edge_env_readable_frame hb hterm hdefs_sub (v := v.val)
     (fun t0 sb ins hsb hins d hd hpure => by
       obtain ⟨k1, hk1⟩ := List.mem_iff_getElem?.mp hins
       by_cases hne : b0 ≠ t0 ∨ k0 ≠ k1
@@ -5315,10 +5345,6 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       ((∀ d ∈ s3.defs.val, d.1.val ≠ v) →
         (BeamcProofs.SsaSym.Ext.envOf ps'0)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps0)[v]?) ∧
       ps'0.bars = ps0.bars ∧ ps'0.next_bar.val = ps0.next_bar.val + 1)
-    (hsrc_edge_term : ∀ ar1 ps1 b i2 w1 t a ar2 ps3 w2 sb,
-      f.blocks.val[b.val]? = some sb →
-      certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 = ok (.Edge t a, ar2, ps3, w2) →
-      BeamcProofs.RouteB.Cut.Word.EdgeTerm sb.term)
     (hkind_disj : ∀ ins0 ar1 s3 ar2 args ar1' s3' ar2' args',
       certcheck_mach.path_check.instr_sym ar1 f ins0 args = ok (s3, ar2) →
       certcheck_mach.path_check.instr_sym ar1' f ins0 args' = ok (s3', ar2') →
@@ -5436,8 +5462,6 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       hbo_res0 hbo_leaf hbra
     have hterm_edge : certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 = ok (.Edge t a, ar', ps3, w') := by
       rwa [ho_eq] at hterm
-    have ht_edge : BeamcProofs.RouteB.Cut.Word.EdgeTerm sb.term :=
-      hsrc_edge_term ar1 ps1 b i2 w1 t a ar' ps3 w' sb hsb hterm_edge
     have hkept_term := (BeamcProofs.SsaSym.Ext.src_term_edge hterm_edge hsb).1
     have hbars3 : ps3.bars = ps1.bars := congrArg (fun x => x.2.2.1.1.1) hkept_term
     have hnb3 : ps3.next_bar = ps1.next_bar := congrArg (fun x => x.2.1) hkept_term
@@ -5460,7 +5484,7 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       hbra1 j bar hj hbar x v hxm hval
     have he_bind := (bind_params_env_readable_frame (by rw [hps_eq] at hbind; exact hbind) (w := v)
       (fun tblk' htblk' => uniqueDefs_param_ne uniq hb0 hk0 hv0 htblk')).1
-    have he_term := (src_term_edge_env_readable_frame hsb ht_edge hterm_edge hdefs_sub (v := v.val)
+    have he_term := (src_term_edge_env_readable_frame hsb hterm_edge hdefs_sub (v := v.val)
       (fun t0 sb' ins hsb' hins d hd hpure => by
         obtain ⟨k', hk'⟩ := List.mem_iff_getElem?.mp hins
         by_cases hne : b0 ≠ t0 ∨ k0 ≠ k'
@@ -5547,10 +5571,6 @@ theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
       ((∀ d ∈ s3.defs.val, d.1.val ≠ v) →
         (BeamcProofs.SsaSym.Ext.envOf ps'0)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps0)[v]?) ∧
       ps'0.bars = ps0.bars ∧ ps'0.next_bar.val = ps0.next_bar.val + 1)
-    (hsrc_edge_term : ∀ ar1 ps1 b i2 w1 t a ar2 ps3 w2 sb,
-      f.blocks.val[b.val]? = some sb →
-      certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 = ok (.Edge t a, ar2, ps3, w2) →
-      BeamcProofs.RouteB.Cut.Word.EdgeTerm sb.term)
     (hkind_disj : ∀ ins0 ar1 s3 ar2 args ar1' s3' ar2' args',
       certcheck_mach.path_check.instr_sym ar1 f ins0 args = ok (s3, ar2) →
       certcheck_mach.path_check.instr_sym ar1' f ins0 args' = ok (s3', ar2') →
@@ -5581,7 +5601,7 @@ theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
     have h1 := barResAt_src_block_more (hmore ▸ hblk) hnb_o hnd_fb uniq hpre_blk hpre_term
       hres_lt_all hne_res hdefs_sub hdefs_nd hdefs_lt hdefs1_cb hcall_kind hnone_1
       hpb_bar hbo_res0 hbo_leaf hrn_taken_no_val hbo_taken_no_val hcleared_frame hexc_frame
-      hsrc_edge_term hkind_disj h0a
+      hkind_disj h0a
     have hbi_eq : bi1.val = biA.val + 1 := by
       have hadd := UScalar.add_equiv biA 1#usize
       rw [hbi1] at hadd; simp at hadd; omega
