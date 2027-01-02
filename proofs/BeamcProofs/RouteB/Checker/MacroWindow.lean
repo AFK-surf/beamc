@@ -435,8 +435,11 @@ theorem tramp_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (
   have e3_step := τ.step (i + 2) (hin.le (by omega))
   have ⟨q3, hlab_q, e3⟩ : ∃ q3, BeamcProofs.Sim.LabelAt ops l_rerr q3 ∧
       τ.st (i + 3) = { τ.st (i + 2) with m := (τ.st (i + 2)).m.goto q3 } := by
-    generalize τ.ev (i + 2) = ev3 at e3_step
-    cases e3_step with
+    suffices ∀ {s' ev}, MachEvStep P.arch mabi P.prog P.tbl P.runtime (τ.st (i + 2)) ev s' →
+        ∃ q3, BeamcProofs.Sim.LabelAt ops l_rerr q3 ∧ s' = { τ.st (i + 2) with m := (τ.st (i + 2)).m.goto q3 } from
+      this e3_step
+    intro s' ev hstep
+    cases hstep with
     | localOp _ hops' ms _ =>
       rw [f2, hops] at hops'; cases hops'
       simp only [MachEv.Prog.opAt, f2, hops, Option.bind_eq_bind, Option.bind_some] at o2
@@ -467,8 +470,11 @@ theorem tramp_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (
     exact ⟨r3, _, o3, .inr (.inr (.inl ⟨_, rfl⟩))⟩
   have e4_step := τ.step (i + 3) (hin.le (by omega))
   have e4 : τ.st (i + 4) = { τ.st (i + 3) with m := (τ.st (i + 3)).m.adv } := by
-    generalize τ.ev (i + 3) = ev4 at e4_step
-    cases e4_step with
+    suffices ∀ {s' ev}, MachEvStep P.arch mabi P.prog P.tbl P.runtime (τ.st (i + 3)) ev s' →
+        s' = { τ.st (i + 3) with m := (τ.st (i + 3)).m.adv } from
+      this e4_step
+    intro s' ev hstep
+    cases hstep with
     | localOp _ hops' ms _ =>
       rw [f3, hops] at hops'; cases hops'
       simp only [MachEv.Prog.opAt, f3, hops, Option.bind_eq_bind, Option.bind_some] at o3
@@ -487,8 +493,11 @@ theorem tramp_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (
     exact ⟨r4, _, o4, .inr (.inr (.inr (.inl ⟨_, _, rfl, hr0_ne⟩)))⟩
   have e5_step := τ.step (i + 4) (hin.le (by omega))
   have e5 : τ.st (i + 5) = { τ.st (i + 4) with m := ((τ.st (i + 4)).m.set r0.val abi.TERM_THE_NON_VALUE.bv).adv } := by
-    generalize τ.ev (i + 4) = ev5 at e5_step
-    cases e5_step with
+    suffices ∀ {s' ev}, MachEvStep P.arch mabi P.prog P.tbl P.runtime (τ.st (i + 4)) ev s' →
+        s' = { τ.st (i + 4) with m := ((τ.st (i + 4)).m.set r0.val abi.TERM_THE_NON_VALUE.bv).adv } from
+      this e5_step
+    intro s' ev hstep
+    cases hstep with
     | localOp _ hops' ms _ =>
       rw [f4, hops] at hops'; cases hops'
       simp only [MachEv.Prog.opAt, f4, hops, Option.bind_eq_bind, Option.bind_some] at o4
