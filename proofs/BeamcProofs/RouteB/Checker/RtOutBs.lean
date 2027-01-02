@@ -1409,4 +1409,75 @@ theorem bsStart_valLinkV_prefix {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     · exact .inl ⟨u, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hu, he⟩
     · exact .inr ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk, he⟩
 
+/-- Machine-side execution across a `CallRt .BsStartMatch` step: the table row runs without
+collecting, returns `atomTrue` or `atomFalse` in `retReg` matching `FullRepr`, does not hit
+`AtFail`, lands at `cl.pos + 1`, and preserves `StackR`, `EntryCsr`, and `Pend`. -/
+theorem bsStart_machine_half
+    {P : BeamcProofs.RouteB.Checker.CutWhole.WProg World}
+    {row : MachEv.AbiRow} {sigs : BeamcProofs.SsaSym.Sigs}
+    {R : BeamcProofs.RouteB.Checker.CutWhole.WRun P BeamcProofs.Sim.F0.AbiWitness.abiReal}
+    (S : BeamcProofs.RouteB.Checker.WholeStep.ProgStat P BeamcProofs.Sim.F0.AbiWitness.abiReal row sigs)
+    (r : BeamcProofs.RouteB.Checker.WholeStep.RunStat R)
+    {g : Nat} (hg : g < P.nfun)
+    {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core.mach.Cond → Bool}
+    (cs : BeamcProofs.RouteB.Checker.RunGuard.CodeStatic P.prog P.tbl dep fl)
+    (here : ∀ m, BeamcProofs.RouteB.Checker.StackRun.InLen R.T.len m →
+      (R.T.st m).outcome = .running → BeamcProofs.RouteB.Checker.StoreRun.RunHere P dep (R.T.st m))
+    {c k0 i : Nat} {k k' : Nat × Nat} {ev : List (BeamcProofs.RouteB.Checker.CutWhole.semM P BeamcProofs.Sim.F0.AbiWitness.abiReal).Ev}
+    (hop : R.T.hop R.B R.E k ev k')
+    (trav : R.Trav g c k0 i k) {π : Nat → Nat}
+    {eC : Nat → BitVec 64} {pin : BeamcProofs.CertCheck.CutWalk.EntryPin}
+    {σs : BeamcProofs.Spec.FullMachine.State World}
+    (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
+      (R.T.st k.1))
+    {p : BeamcProofs.CertCheck.CutChecked.CPath} (hp : p ∈ P.paths g)
+    (hx : BeamcProofs.CertCheck.CutChecked.Extends p c π i)
+    {ks : List (BeamcProofs.RouteB.Checker.CutWhole.Kont World)}
+    (stack : BeamcProofs.RouteB.Checker.StackRun.StackR P BeamcProofs.Sim.F0.AbiWitness.abiReal R row ks σs (R.T.st k.1))
+    {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    (A : BeamcProofs.RouteB.Checker.RtcallClause.RtAt P g pin (R.T.st k.1) ci y cl)
+    (hnbs : ¬ NotBsStart cl) (he : k.2 = R.E k.1) :
+    ∃ (n0 : U32) (tr : BeamcProofs.Spec.Trace) (j : Nat) (w₁ : World),
+      cl.op = .CallRt .BsStartMatch n0 ∧
+      P.prog.opAt g cl.pos.val = some (.CallRt .BsStartMatch n0) ∧
+      P.tbl.calleeAt P.prog g cl.pos.val = some (.rt .BsStartMatch) ∧
+      P.tbl.calleeAt P.prog (R.T.st j).func (R.T.st j).m.pc = some (.rt .BsStartMatch) ∧
+      tr = [] ∧
+      k' = (k'.1, 0) ∧
+      (R.T.st k'.1).func = g ∧
+      (R.T.st k'.1).m.pc = cl.pos.val + 1 ∧
+      (R.T.st k'.1).outcome = .running ∧
+      ((R.T.st k'.1).m.regs P.arch.retReg = MachEv.atomTrue ∨
+       (R.T.st k'.1).m.regs P.arch.retReg = MachEv.atomFalse) ∧
+      MachEv.RowSat P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog P.runtime (P.tbl.row (.rt .BsStartMatch))
+        (R.T.st j) tr (R.T.st k'.1) ∧
+      MachEv.RowSem.holds P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog P.runtime .bsStartMatch
+        (BeamcProofs.RouteB.Checker.CutWhole.movePc (R.T.st k.1) cl.pos.val) tr w₁ (R.T.st k'.1) ∧
+      ev = tr := by
+  have F := S.fn g hg
+  obtain ⟨-, -, -, -, -, eF⟩ := S.shared g hg
+  have fk : (R.T.st k.1).func = g := A.pos.1.trans eF
+  obtain ⟨-, -, -, -⟩ := BeamcProofs.RouteB.Checker.StayRunsOf.macro_at r hop he
+  have br := r.branch S hg trav hop hI ⟨p, hp, hx⟩
+  obtain ⟨n0, hcop⟩ := bsStart_of_not_notBsStart hnbs
+  obtain ⟨-, next, sem, _⟩ := bsStart_row_abi S
+  have hopP : P.prog.opAt g cl.pos.val = some (.CallRt .BsStartMatch n0) := by
+    simp only [MachEv.Prog.opAt, F.table.code, Option.bind_eq_bind, Option.bind_some]
+    exact cl.atOp.trans (congrArg some hcop)
+  have hcal : P.tbl.calleeAt P.prog g cl.pos.val = some (.rt .BsStartMatch) := by
+    simp [MachEv.AbiTable.calleeAt, hopP]
+  obtain ⟨j, tr, -, hk', hinj, hsj, hcal', sat, hev⟩ :=
+    BeamcProofs.RouteB.Checker.GcRun.row_run S r hg hop he br A.pos A.call hcal
+      (by rintro (h | h | h) <;> cases h)
+  have hereS : BeamcProofs.RouteB.Checker.StoreRun.RunHere P dep
+      (BeamcProofs.RouteB.Checker.CutWhole.movePc (R.T.st k.1) cl.pos.val) := by
+    have h := here j (hinj.le (Nat.le_succ j)) (by rw [hsj]; exact stack.1.1)
+    rwa [hsj] at h
+  have cb := BeamcProofs.RouteB.Checker.CallContract.rowSat_callBack sat next hereS.extra
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hh, -⟩ := sat
+  rw [sem] at hh
+  obtain ⟨htr, -, hret01, -⟩ := bsStart_holds_iff hh
+  exact ⟨n0, tr, j, w₁, hcop, hopP, hcal, hcal', htr, hk', cb.func.trans fk, cb.pc, cb.running, hret01, sat, hh, hev⟩
+
 end BeamcProofs.RouteB.Checker.RtOutBs
