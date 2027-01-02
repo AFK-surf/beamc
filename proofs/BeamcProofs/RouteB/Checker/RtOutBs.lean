@@ -318,7 +318,7 @@ theorem bsStart_exec_fail (rt : BeamcProofs.Spec.Runtime World)
     BeamcProofs.Spec.FullSsa.execPrim rt s ⟨.bsStartMatch, [op], [dst], some target⟩ =
       BeamcProofs.Spec.FullMachine.jump rt s target := by
   have hev : BeamcProofs.Spec.Prim.eval rt s.currentModule s.process .bsStartMatch [v] =
-      .failed BeamcProofs.Spec.badarg s.process [] := by
+      .failed BeamcProofs.Spec.FullMachine.badarg s.process [] := by
     cases v with
     | bitstring slice => exact absurd rfl (hnbs slice)
     | matchCtx addr =>
@@ -328,5 +328,6 @@ theorem bsStart_exec_fail (rt : BeamcProofs.Spec.Runtime World)
       simp [hc]
     | _ => rfl
   simp [BeamcProofs.Spec.FullSsa.execPrim, hread, hev, BeamcProofs.Spec.TracedStep.prepend]
+  cases BeamcProofs.Spec.FullMachine.jump rt s target <;> rfl
 
 end BeamcProofs.RouteB.Checker.RtOutBs
