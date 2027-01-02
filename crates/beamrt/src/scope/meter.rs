@@ -20,6 +20,9 @@ pub(crate) trait Walk {
     fn words(&mut self, words: usize) -> bool;
     /// Goes through the object `term` points to; whether to go on.
     fn object(&mut self, term: Eterm) -> bool;
+    // Compiled comparisons keep their current reduction contract. Bulk
+    // runtime operations opt into accounting for bytes actually compared.
+    const COUNT_BYTES: bool = false;
     /// Whether there is room for `bytes` more, to be allocated at once.
     fn room(&self, bytes: usize) -> bool;
 }
@@ -216,7 +219,7 @@ impl Meter {
     fn poll(&mut self) -> bool {
         let reds = std::mem::take(&mut self.unpolled) / WORDS_PER_RED;
         let most = (TIMES_ALL * (Self::all(self.line) / WORDS_PER_RED)).max(beamc_core::abi::CONTEXT_REDS as usize);
-        if account::charge_running(reds as i64) < -(most as i64) {
+        if account::charge_running(None, reds as i64) < -(most as i64) {
             return self.refuse();
         }
         !self.line.is_ending()
@@ -474,17 +477,69 @@ mod tests {
 
     /// What becomes of a scope whose entry function is `f`.
     fn outcome(f: impl FnOnce(&mut Proc) + Send + 'static) -> String {
+        limited_outcome(16 << 20, f)
+    }
+
+    fn limited_outcome(limit: u64, f: impl FnOnce(&mut Proc) + Send + 'static) -> String {
         let told = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
         let tell = told.clone();
         let owner = move |h: &mut Proc| {
             let entry = Entry::Rust(Some(Box::new(f)));
-            open_plain(h.process(), 16 << 20, entry, Eterm::NIL);
+            open_plain(h.process(), limit, entry, Eterm::NIL);
             let down = h.receive_any(Some(Duration::from_secs(30))).expect("the scope ends");
             *tell.lock().unwrap() = down.tuple_elems()[4].to_string();
         };
         assert_eq!(spawn_and_wait(owner, SpawnOpts::default()).term, Eterm::NORMAL);
         let told = told.lock().unwrap().clone();
         told
+    }
+
+    #[test]
+    fn refused_hash_stack_never_returns_a_hash_or_traps() {
+        for legacy in [false, true] {
+            let ended = limited_outcome(4 << 20, move |h| {
+                // The first child leaves its sibling pending. Force a spill
+                // large enough to require an explicit space reservation.
+                let mut t = Eterm::OK;
+                for _ in 0..4096 {
+                    t = h.tuple(&[t, Eterm::OK]);
+                }
+                let held = crate::account::room() as i64 - 64 * 1024;
+                crate::account::other(held);
+                h.process().ctx.reds_left.set(4000);
+                let result = if legacy {
+                    crate::otp_hash::phash(h.process(), &[t, Eterm::small(17)])
+                } else {
+                    crate::otp_hash::phash2(h.process(), &[t])
+                };
+                crate::account::other(-held);
+                assert_eq!(result, Err(crate::bif::Exc::system_limit()));
+                assert!(h.process().trap.is_none());
+            });
+            assert_eq!(ended, "memory_exceeded");
+        }
+    }
+
+    #[test]
+    fn ordinary_gc_debt_allows_a_metered_walk_in_a_small_scope() {
+        let ended = limited_outcome(4 << 20, |h| {
+            let n = 32_768;
+            let list = h.list(&vec![Eterm::OK; n]);
+            let slot = h.push_root(list);
+            h.process().ctx.reds_left.set(beamc_core::abi::CONTEXT_REDS);
+            h.gc(true);
+            let debt = h.process().ctx.reds_left.get();
+            assert!(debt <= beamc_core::abi::CONTEXT_REDS - (2 * n / crate::work::GC_WORDS) as i64);
+            let live = h.root(slot);
+            let hash = term::hash_term(live, 0);
+            assert!(h.process().ctx.reds_left.get() < debt);
+            assert!(!h.process().scope.is_ending());
+            h.yield_now();
+            assert_eq!(term::hash_term(h.root(slot), 0), hash);
+            let list = h.root(slot);
+            assert_eq!(crate::bif::call_by_name(h, "erlang", "length", &[list]).unwrap(), Eterm::small(n as i64));
+        });
+        assert_eq!(ended, "{returned,normal}");
     }
 
     #[test]
@@ -568,7 +623,7 @@ mod tests {
             let options = h.list(&[crate::atom!("global")]);
             let args = [subject, pattern, pattern, options];
             let traps = |h: &mut Proc, f: fn(&mut Process, &[Eterm]) -> BifResult, args: &[Eterm]| {
-                h.process().ctx.reds_left = 1;
+                h.process().ctx.reds_left.set(1);
                 matches!(f(h.process(), args), Err(e) if e.is_trap())
             };
             assert!(traps(h, crate::re::replace, &args));

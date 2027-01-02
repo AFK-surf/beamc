@@ -625,7 +625,7 @@ pub(crate) fn to_binary(p: &mut Process, term: Eterm, radix: u32) -> BifResult {
             return Ok(heap::make_binary_from_vec(p, text.finish()?));
         }
         charge(p, (limbs / ELEMS_PER_RED) as i64);
-        if p.ctx.reds_left <= 0 {
+        if p.ctx.reds_left.get() <= 0 {
             return Err(set_trap(p, BIF_BIGNUM_TO_LIST, text));
         }
     }
@@ -966,7 +966,7 @@ mod tests {
         let b = [u64::MAX; 129];
         let x = heap::make_bignum(&mut p, true, &a);
         let y = heap::make_bignum(&mut p, false, &b);
-        p.ctx.reds_left = 1;
+        p.ctx.reds_left.set(1);
         assert!(arithmetic(&mut p, x, y, Operation::Mul).unwrap_err().is_trap());
         let trap = p.trap.as_ref().unwrap();
         let saved = trap.saved::<ArithJob>().unwrap();
@@ -976,7 +976,7 @@ mod tests {
         assert_eq!((mul.row, mul.col, mul.carry), (ELEMS_PER_RED, 0, 0));
         assert_eq!(saved.output.limbs, [0; ELEMS_PER_RED]);
 
-        p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+        p.ctx.reds_left.set(beamc_core::abi::CONTEXT_REDS);
         let product = arithmetic(&mut p, x, y, Operation::Mul).unwrap();
         let result = Int::from_term(product).unwrap();
         assert!(result.neg);
@@ -999,17 +999,17 @@ mod tests {
         {
             let mut p = make_proc(MIN_HEAP_SIZE);
             let too_long_10 = heap::make_binary(&mut p, &vec![b'x'; 1_262_612]);
-            p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+            p.ctx.reds_left.set(beamc_core::abi::CONTEXT_REDS);
             assert_eq!(parse_binary(&mut p, too_long_10, 10), Err(Exc::system_limit()));
 
             let bad_at_limit_10 = heap::make_binary(&mut p, &vec![b'x'; 1_262_611]);
-            p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+            p.ctx.reds_left.set(beamc_core::abi::CONTEXT_REDS);
             assert_eq!(parse_binary(&mut p, bad_at_limit_10, 10), Err(Exc::badarg()));
 
             let over_big_10 = heap::make_binary(&mut p, &vec![b'1'; 1_262_594]);
             let mut trapped = false;
             let err = loop {
-                p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+                p.ctx.reds_left.set(beamc_core::abi::CONTEXT_REDS);
                 match parse_binary(&mut p, over_big_10, 10) {
                     Ok(v) => panic!("expected system_limit, got {v}"),
                     Err(e) if e.is_trap() => trapped = true,
@@ -1020,7 +1020,7 @@ mod tests {
             assert!(trapped, "1.26M-digit validation must yield");
 
             let too_long_2 = heap::make_binary(&mut p, &vec![b'x'; 4_194_305]);
-            p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+            p.ctx.reds_left.set(beamc_core::abi::CONTEXT_REDS);
             assert_eq!(parse_binary(&mut p, too_long_2, 2), Err(Exc::system_limit()));
 
             // Leading zeros reduce to 0 or a small int.
@@ -1036,11 +1036,11 @@ mod tests {
                 v.extend_from_slice(b"42");
                 heap::make_binary(&mut p, &v)
             };
-            p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+            p.ctx.reds_left.set(beamc_core::abi::CONTEXT_REDS);
             assert_eq!(parse_binary(&mut p, zeros, 10), Ok(Eterm::small(0)));
-            p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+            p.ctx.reds_left.set(beamc_core::abi::CONTEXT_REDS);
             assert_eq!(parse_binary(&mut p, neg_zeros, 10), Ok(Eterm::small(0)));
-            p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+            p.ctx.reds_left.set(beamc_core::abi::CONTEXT_REDS);
             assert_eq!(parse_binary(&mut p, padded_42, 10), Ok(Eterm::small(42)));
         }
         // Aligned and unaligned sub-binary, forced to yield with reds_left = 1.
@@ -1068,7 +1068,7 @@ mod tests {
                 };
                 let mut yields = 0;
                 let got = loop {
-                    p.ctx.reds_left = 1;
+                    p.ctx.reds_left.set(1);
                     match parse_binary(&mut p, bin, radix) {
                         Ok(t) => break t,
                         Err(e) if e.is_trap() => yields += 1,
@@ -1099,7 +1099,7 @@ mod tests {
         let mut slice_us = Vec::new();
         let total_start = Instant::now();
         let got = loop {
-            p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+            p.ctx.reds_left.set(beamc_core::abi::CONTEXT_REDS);
             let t0 = Instant::now();
             let res = parse_binary(&mut p, bin, 10);
             slice_us.push(t0.elapsed().as_micros() as u64);

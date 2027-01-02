@@ -1141,6 +1141,11 @@ pub unsafe extern "C" fn enif_schedule_nif(
         core::slice::from_raw_parts(argv as *const Term, argc as usize).to_vec()
     };
     let name = String::from_utf8_lossy(cstr_bytes(fun_name)).into_owned();
+    // Every scheduled call costs at least one reduction even for a NIF
+    // which never calls enif_consume_timeslice.
+    if let Some(ctx) = e.context() {
+        crate::account::charge_running(Some(ctx), 1 + i64::from(argc) / crate::work::ELEMENTS as i64);
+    }
     e.scheduled = Some(Scheduled {
         name,
         flags,
@@ -1157,8 +1162,8 @@ pub unsafe extern "C" fn enif_consume_timeslice(env: *mut ErlNifEnv, percent: c_
     }
     e.timeslice_pct = e.timeslice_pct.saturating_add(percent);
     if let Some(ctx) = e.context() {
-        ctx.reds_left -= abi::CONTEXT_REDS * percent as i64 / 100;
-        if ctx.reds_left <= 0 {
+        crate::account::charge_running(Some(ctx), abi::CONTEXT_REDS * percent as i64 / 100);
+        if ctx.reds_left.get() <= 0 {
             return 1;
         }
     }
@@ -1347,7 +1352,11 @@ pub unsafe extern "C" fn enif_make_unique_integer(
 #[no_mangle]
 pub extern "C" fn enif_hash(htype: c_int, term: ErlNifTerm, salt: u64) -> u64 {
     match htype {
-        ERL_NIF_PHASH2 => u64::from(crate::otp_hash::phash2_raw(crate::Eterm(t(term)))) % (1 << 27),
+        ERL_NIF_PHASH2 => {
+            // enif_hash has no error channel. A refused scope is ending and
+            // cannot use the return value. Never expose a partial hash.
+            crate::otp_hash::phash2_raw(crate::Eterm(t(term))).map_or(0, |h| u64::from(h) % (1 << 27))
+        }
         _ => heap::hash_exact(t(term), salt),
     }
 }

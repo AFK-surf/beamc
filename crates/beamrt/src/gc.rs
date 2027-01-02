@@ -990,6 +990,7 @@ struct Collector {
     old_end: *mut u64,
     old_start: usize,
     old_has_young: bool,
+    roots: usize,
     copied: usize,
     retired: Option<RetiredCopies>,
 }
@@ -1097,6 +1098,7 @@ impl Collector {
     /// immediates without a call while keeping `collect_inner` and `Collector::scan` compact.
     #[inline(always)]
     fn evacuate(&mut self, slot: &mut u64) {
+        self.roots += 1;
         if !Eterm(*slot).is_immed() {
             self.evacuate_non_immed(slot);
         }
@@ -1244,7 +1246,7 @@ impl Collector {
             // SAFETY: `spilled` has only been used with `to.spill`, which only allocates while
             // the collector runs.
             while let Some((from, to)) = unsafe { self.to.spill.take_new(&mut spilled) } {
-                unsafe { heap::scan_range_with(from, to, |w| self.evacuate(w)) };
+                unsafe { heap::scan_range_with(from, to, |w| self.evacuate_child(w)) };
                 progress = true;
             }
             if !progress {
@@ -1851,6 +1853,7 @@ fn collect_inner(
         old_end,
         old_start,
         old_has_young: false,
+        roots: 0,
         copied: 0,
         retired,
     };
@@ -1921,7 +1924,9 @@ fn collect_inner(
     scan_stack_roots(p, &mut c, &mut rebase);
     #[cfg(target_arch = "wasm32")]
     scan_stack_roots(p, &mut c, &mut rebase, major);
+    let roots = c.roots + p.heap.mso.len() + if major { p.heap.old_mso.len() } else { 0 };
     c.scan(old_scan_start);
+    crate::work::count(c.copied + roots, crate::work::GC_WORDS);
     // Match states are rebased once every object (incl. sub-binary originals) is fixed.
     for (s, rel, rel_end) in rebase.drain(..) {
         let ms = unsafe { &mut *(s as *mut BsMatchState) };
@@ -2017,7 +2022,12 @@ fn collect_inner(
             p.heap.minor_since_major += 1;
         }
     }
-    p.heap.frags.clear_attached_chunks();
+    if p.heap.frag_chunks > crate::work::INLINE_FREE {
+        p.heap.retired.absorb(core::mem::take(&mut p.heap.frags));
+    } else {
+        crate::work::count(p.heap.frag_chunks, crate::work::FRAGMENTS);
+        p.heap.frags.clear_attached_chunks();
+    }
     p.heap.frag_words = 0;
     p.heap.frag_chunks = 0;
     p.heap.overflow = HeapFrag::new();
@@ -2957,6 +2967,7 @@ mod mailbox_collection_tests {
             old_end: old.end(),
             old_start: old.start() as usize,
             old_has_young: false,
+            roots: 0,
             copied: 0,
             retired: None,
         };
@@ -3016,6 +3027,7 @@ mod mailbox_collection_tests {
             old_end: old.end(),
             old_start: old.start() as usize,
             old_has_young: false,
+            roots: 0,
             copied: 0,
             retired: None,
         };
@@ -3333,6 +3345,7 @@ mod mailbox_collection_tests {
             old_end: core::ptr::null_mut(),
             old_start: 0,
             old_has_young: false,
+            roots: 0,
             copied: 0,
             retired: None,
         };

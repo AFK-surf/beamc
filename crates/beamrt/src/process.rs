@@ -27,13 +27,33 @@ use crate::abi_slot::{self, AbiPtr, AbiSlot, AbiUsize};
 pub(crate) mod proc_dict;
 pub use proc_dict::ProcDict;
 
+/// The running thread can charge this slot through RUNNING during a call
+/// borrowing Process. Cell permits writes through a shared reference.
+/// PhantomPinned makes the context and Process !Unpin, preventing rustc
+/// from adding noalias to mutable references to either. A published
+/// process stays in its ProcCell until its last turn returns.
+#[repr(transparent)]
+pub struct Reductions(std::cell::Cell<i64>, std::marker::PhantomPinned);
+
+impl Reductions {
+    #[inline]
+    pub fn get(&self) -> i64 {
+        self.0.get()
+    }
+
+    #[inline]
+    pub fn set(&self, value: i64) {
+        self.0.set(value);
+    }
+}
+
 #[repr(C)]
 pub struct ProcessCtx {
     pub heap_top: AbiPtr<u64>,
     pub heap_limit: AbiPtr<u64>,
     pub stack_limit: AbiPtr<u64>,
     pub sched_os_sp: AbiPtr<u8>,
-    pub reds_left: i64,
+    pub reds_left: Reductions,
     pub pid: u64,
     pub exc_class: u64,
     pub exc_reason: u64,
@@ -315,6 +335,8 @@ pub struct ProcHeap {
     pub old_top: usize,
     /// Fragments attached to the process (received messages).
     pub frags: HeapFrag,
+    /// From-space chunks awaiting release, with neither roots nor MSOs.
+    pub(crate) retired: HeapFrag,
     /// Overflow allocations made by BIFs while the young heap was full.
     pub overflow: HeapFrag,
     /// GC survivors that did not fit the new young block (promoted on the next minor GC).
@@ -402,6 +424,7 @@ impl ProcHeap {
             old: None,
             old_top: 0,
             frags: HeapFrag::new(),
+            retired: HeapFrag::new(),
             overflow: HeapFrag::new(),
             survivors: Vec::new(),
             last_live: 0,
@@ -490,6 +513,7 @@ impl ProcHeap {
         self.old_bin_vheap_words = 0;
         self.bin_vheap_words = 0;
         self.frags = HeapFrag::new();
+        self.retired = HeapFrag::new();
         self.frag_words = 0;
         self.frag_chunks = 0;
         self.survivors.clear();
@@ -810,7 +834,7 @@ pub struct Process {
     /// the process suspended until the op is done (`port.rs` `HostQueue`).
     #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
     pub(crate) host_port_wait: Option<crate::port::HostSlot>,
-    pub(crate) system_tasks: Vec<crate::process_request::Request>,
+    pub(crate) system_tasks: std::collections::VecDeque<crate::process_request::Request>,
     pub monitors: MonitorList,
     pub trap_exit: bool,
     pub(crate) async_dist: bool,
@@ -1011,7 +1035,7 @@ impl Process {
                 #[cfg(target_arch = "wasm32")]
                 stack_limit: abi_slot::pack(lo as *mut u64),
                 sched_os_sp: abi_slot::pack(core::ptr::null_mut()),
-                reds_left: abi::CONTEXT_REDS,
+                reds_left: Reductions(std::cell::Cell::new(abi::CONTEXT_REDS), std::marker::PhantomPinned),
                 pid: Eterm::from_pid(id).0,
                 exc_class: abi::EXC_NONE,
                 exc_reason: Eterm::NIL.0,
@@ -1057,7 +1081,7 @@ impl Process {
             suspended_by: Vec::new(),
             #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
             host_port_wait: None,
-            system_tasks: Vec::new(),
+            system_tasks: std::collections::VecDeque::new(),
             monitors: MonitorList::default(),
             trap_exit: false,
             async_dist: false,
@@ -1492,8 +1516,8 @@ impl Proc {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn bump_reds(&mut self, n: i64) {
         let p = self.process();
-        p.ctx.reds_left -= n;
-        if p.ctx.reds_left <= 0 {
+        crate::bif::charge(p, n);
+        if p.ctx.reds_left.get() <= 0 {
             self.yield_now();
         }
     }

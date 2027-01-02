@@ -1,0 +1,81 @@
+bytes binary bin_to_list/1 bin_to_list/2 bin_to_list/3 compile_pattern/1 copy/1 copy/2 decode_unsigned/1 decode_unsigned/2 encode_unsigned/1 encode_unsigned/2 longest_common_prefix/1 longest_common_suffix/1 match/2 match/3 matches/2 matches/3 replace/3 replace/4 split/2 split/3
+bytes crypto exor/2 hash/2 hash_equals/2 hash_update/2 mac/4 strong_rand_bytes/1
+bytes erlang adler32/1 adler32/2 binary_to_list/1 binary_to_list/3 bitstring_to_list/1 crc32/1 crc32/2 decode_packet/3 md5/1 md5_update/2
+bytes erts_debug unaligned_bitstring/2
+bytes prim_file internal_name2native/1 internal_native2name/1 internal_normalize_utf8/1 is_translatable/1
+bytes re internal_run/4 replace/3 replace/4 run/2 run/3 split/2 split/3
+bytes unicode bin_is_7bit/1 characters_to_binary/1 characters_to_binary/2 characters_to_binary/3 characters_to_list/1 characters_to_list/2
+cells atomics new/2
+cells counters new/2
+cells erts_internal atomics_new/2 counters_new/1
+compare erlang /=/2 </2 =/=/2 =:=/2 =</2 ==/2 >/2 >=/2 max/2 min/2
+compare erts_internal cmp_term/2
+decimal erlang binary_to_float/1 list_to_float/1
+decimal string list_to_float/1
+dict erlang erase/0 get/0 get_keys/0 get_keys/1
+dict persistent_term get/0 info/0
+etf erlang binary_to_term/1 binary_to_term/2
+ets erts_internal ets_lookup_binary_info/2 ets_raw_first/1 ets_raw_next/2
+ets ets delete/1 delete/2 delete_all_objects/1 delete_object/2 first/1 first_lookup/1 give_away/3 info/1 info/2 insert/2 insert_new/2 internal_delete_all/2 internal_select_delete/2 last/1 last_lookup/1 lookup/2 lookup_element/3 lookup_element/4 match/1 match/2 match/3 match_object/1 match_object/2 match_object/3 member/2 next/2 next_lookup/2 prev/2 prev_lookup/2 select/1 select/2 select/3 select_count/2 select_delete/2 select_replace/2 select_reverse/1 select_reverse/2 select_reverse/3 setopts/2 slot/2 tab2list/1 take/2 update_counter/3 update_counter/4 update_element/3 update_element/4
+fixed atomics add/3 add_get/3 compare_exchange/4 exchange/3 get/2 info/1 put/3 sub/3 sub_get/3
+fixed binary at/2 first/1 last/1 part/2 part/3 referenced_byte_size/1
+fixed crypto generate_key/2 hash_final/1 hash_init/1
+fixed erl_debugger breakpoint/3 breakpoints/1 breakpoints/3 instrumentations/0 peek_stack_frame_slot/4 peek_xreg/3 register/1 stack_frames/2 supported/0 toggle_instrumentations/1 unregister/2 whereis/0 xregs_count/1
+fixed erlang +/1 //2 adler32_combine/3 and/2 atom_to_binary/1 atom_to_binary/2 atom_to_list/1 binary_part/2 binary_part/3 binary_to_atom/1 binary_to_atom/2 binary_to_existing_atom/1 binary_to_existing_atom/2 bit_size/1 bump_reductions/1 byte_size/1 ceil/1 check_old_code/1 crc32_combine/3 date/0 delete_module/1 element/2 error/1 exit/1 float/1 float_to_binary/1 float_to_list/1 floor/1 fun_info_mfa/1 function_exported/3 group_leader/0 group_leader/2 has_prepared_code_on_load/1 hd/1 is_atom/1 is_binary/1 is_bitstring/1 is_boolean/1 is_builtin/3 is_float/1 is_function/1 is_function/2 is_integer/1 is_list/1 is_map/1 is_number/1 is_pid/1 is_port/1 is_process_alive/1 is_record/1 is_record/2 is_record/3 is_reference/1 is_tuple/1 list_to_atom/1 list_to_existing_atom/1 localtime/0 localtime_to_universaltime/1 localtime_to_universaltime/2 make_fun/3 make_ref/0 map_size/1 md5_final/1 md5_init/0 module_loaded/1 monotonic_time/0 monotonic_time/1 nif_error/1 node/0 node/1 not/1 now/0 or/2 pid_to_list/1 port_to_list/1 posixtime_to_universaltime/1 ref_to_list/1 register/2 round/1 self/0 size/1 split_binary/2 system_time/0 system_time/1 throw/1 time/0 time_offset/0 time_offset/1 timestamp/0 tl/1 trunc/1 tuple_size/1 unique_integer/0 universaltime/0 universaltime_to_localtime/1 universaltime_to_posixtime/1 unregister/1 whereis/1 xor/2 yield/0
+fixed error_logger warning_map/0
+fixed erts_debug interpreter_size/0 same/2
+fixed erts_internal check_dirty_process_code/2 check_process_code/1 counters_add/3 counters_get/2 counters_info/1 counters_put/3 get_creation/0 get_dflags/0 is_process_executing_dirty/1 is_system_process/1 no_aux_work_threads/0 notify_breakpoint_hit/3 perf_counter_unit/0 term_type/1 time_unit/0
+fixed erts_literal_area_collector release_area_switch/0 send_copy_request/3
+fixed erts_trace_cleaner check/0 send_trace_clean_signal/1
+fixed ets is_compiled_ms/1 rename/2 safe_fixtable/2 whereis/1
+fixed file native_name_encoding/0
+fixed io printable_range/0
+fixed maps new/0 size/1
+fixed math acos/1 acosh/1 asin/1 asinh/1 atan/1 atan2/2 atanh/1 ceil/1 cos/1 cosh/1 erf/1 erfc/1 exp/1 floor/1 fmod/2 log/1 log10/1 log2/1 pi/0 pow/2 sin/1 sinh/1 sqrt/1 tan/1 tanh/1 tau/0
+fixed net_kernel dflag_unicode_io/1
+fixed os getpid/0 perf_counter/0 system_time/0 system_time/1 timestamp/0 type/0
+fixed re version/0
+heap erlang garbage_collect/0 garbage_collect/1 garbage_collect/2
+heap erts_internal garbage_collect/1
+heir ets new/2
+host beamc_rt scope_info/1 scope_start/3 scope_stop/1
+host erl_ddll demonitor/1 format_error_int/1 info/2 loaded_drivers/0 monitor/2 try_load/3 try_unload/2
+host erlang display/1 display_string/1 display_string/2 dist_ctrl_get_data/1 dist_ctrl_get_data_notification/1 dist_ctrl_get_opt/2 dist_ctrl_input_handler/2 dist_ctrl_put_data/2 dist_ctrl_set_opt/3 halt/0 halt/1 halt/2 load_nif/2 monitor_node/2 monitor_node/3 open_port/2 port_close/1 port_command/2 port_command/3 port_connect/2 port_control/3 port_get_data/1 port_info/1 port_info/2 port_set_data/2 setnode/2
+host os env/0 getenv/0 getenv/1 getenv/2 putenv/2 set_signal/2 unsetenv/1
+iterator erts_internal mc_iterator/1
+key erlang erase/1 get/1 is_map_key/2 map_get/2 put/2
+key maps find/2 get/2 get/3 is_key/2 put/3 remove/2 take/2 update/3
+key persistent_term erase/1 get/1 get/2 put/2 put_new/2
+list binary list_to_bin/1
+list erlang ++/2 --/2 append/2 external_size/1 external_size/2 iolist_size/1 iolist_to_binary/1 iolist_to_iovec/1 length/1 list_to_binary/1 list_to_bitstring/1 list_to_tuple/1 phash/2 phash2/1 phash2/2 subtract/2 term_to_binary/1 term_to_binary/2 term_to_iovec/1 term_to_iovec/2
+list erts_debug copy_shared/2 flat_size/1 size_shared/1
+list erts_internal term_to_string/2
+list lists keyfind/3 keymember/3 keysearch/3 member/2 reverse/1 reverse/2
+mailbox erlang process_info/1 process_info/2
+map erts_debug map_info/1
+map maps from_keys/2 from_list/1 keys/1 merge/2 to_list/1 values/1
+number erlang */2 +/2 -/1 -/2 abs/1 band/2 binary_to_integer/1 binary_to_integer/2 bnot/1 bor/2 bsl/2 bsr/2 bxor/2 convert_time_unit/3 div/2 integer_to_binary/1 integer_to_binary/2 integer_to_list/1 integer_to_list/2 is_integer/3 list_to_integer/1 list_to_integer/2 rem/2
+number erts_internal binary_to_integer/2 list_to_integer/2
+pattern re compile/1 compile/2 import/1
+peers erlang processes/0 registered/0
+process erlang alias/0 alias/1 cancel_timer/1 cancel_timer/2 demonitor/1 demonitor/2 link/1 link/2 monitor/2 monitor/3 process_flag/2 read_timer/1 read_timer/2 resume_process/1 suspend_process/1 unalias/1 unlink/1
+registry code coverage_support/0 ensure_loaded/1 get_coverage/2 get_coverage_mode/0 get_coverage_mode/1 get_debug_info/1 get_mode/0 get_path/0 is_loaded/1 lib_dir/1 load_binary/3 priv_dir/1 purge/1 reset_coverage/1 set_coverage_mode/1 which/1
+registry erlang call_on_load_function/1 dist_get_stat/1 finish_after_on_load/2 finish_loading/1 get_module_info/1 get_module_info/2 loaded/0 memory/0 memory/1 nodes/0 nodes/1 nodes/2 ports/0 pre_loaded/0 statistics/1 system_flag/2 system_info/1
+registry erts_debug alloc_blocks_size/1 breakpoint/2 dirty/3 dirty_cpu/2 dirty_io/2 disassemble/1 dist_ext_to_term/2 get_internal_state/1 instructions/0 lcnt_clear/0 lcnt_collect/0 lcnt_control/1 lcnt_control/2 set_internal_state/2
+registry erts_internal abort_pending_connection/2 beamfile_chunk/2 beamfile_module_md5/1 create_dist_channel/3 dirty_process_handle_signals/1 dist_spawn_request/4 erase_persistent_terms/0 ets_super_user/1 gather_alloc_histograms/1 gather_carrier_info/1 group_leader/2 group_leader/3 is_process_alive/2 map_hashmap_children/1 map_next/3 map_to_tuple_keys/1 mc_refill/1 new_connection/1 open_port/2 port_call/3 port_close/1 port_command/3 port_connect/2 port_control/3 port_info/1 port_info/2 prepare_loading/2 process_display/2 process_flag/3 processes_next/1 purge_module/2 request_system_task/3 request_system_task/4 scheduler_wall_time/1 spawn_request/4 spawn_system_process/3 suspend_process/2 system_check/1 system_monitor/1 system_monitor/3 trace/3 trace/4 trace_info/3 trace_pattern/3 trace_pattern/4 trace_session_create/3 trace_session_destroy/1
+registry records create/4 get/2 get_definition/2 get_field_names/1 get_module/1 get_name/1 is_exported/1 update/4
+send erlang !/2 exit/2 exit/3 exit_signal/2 exit_signal/3 send/2 send/3
+spawn erlang hibernate/0 hibernate/3 spawn/1 spawn/2 spawn/3 spawn/4 spawn_link/1 spawn_link/2 spawn_link/3 spawn_link/4 spawn_monitor/1 spawn_monitor/2 spawn_monitor/3 spawn_monitor/4 spawn_opt/2 spawn_opt/3 spawn_opt/4 spawn_opt/5 spawn_request/1 spawn_request/2 spawn_request/3 spawn_request/4 spawn_request/5 spawn_request_abandon/1
+spec erlang match_spec_test/3
+spec ets match_spec_compile/1 match_spec_run_r/3
+special counters add/3 get/2 info/1 put/3 sub/3
+special crypto sign/4 verify/5
+special erlang error/2 error/3 float_to_binary/2 float_to_list/2 fun_info/1 fun_info/2 fun_to_list/1 list_to_pid/1 list_to_port/1 list_to_ref/1 nif_error/2 raise/3 unique_integer/1
+special init fetch_loaded/0 get_argument/1 get_arguments/0 get_plain_arguments/0
+special prim_inet send/2 send/3
+special prim_tty isatty/1
+special re inspect/2
+tables ets all/0 internal_request_all/0
+timer erlang send_after/3 send_after/4 start_timer/3 start_timer/4
+trace erlang dt_append_vm_tag_data/1 dt_get_tag/0 dt_get_tag_data/0 dt_prepend_vm_tag_data/1 dt_put_tag/1 dt_restore_tag/1 dt_spread_tag/1 seq_trace/2 seq_trace_info/1 seq_trace_print/1 seq_trace_print/2 system_monitor/0 system_monitor/1 system_monitor/2 system_profile/0 system_profile/2 trace_delivered/1 trace_info/2
+tuple erlang append_element/2 delete_element/2 insert_element/3 make_tuple/2 make_tuple/3 setelement/3 tuple_to_list/1

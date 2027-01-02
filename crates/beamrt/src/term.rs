@@ -1381,16 +1381,22 @@ pub(crate) fn equal_again(a: Eterm, b: Eterm, exact: bool) -> bool {
 
 #[inline(never)]
 fn equal_again_slow(a: Eterm, b: Eterm, exact: bool) -> bool {
-    if scope::confined().is_some() { equal_compound(a, b, exact) } else { eq_pair::<2>(a, b, exact) }
+    match scope::confined() {
+        Some(confined) => (confined.compare)(a, b, exact, true, None).is_eq(),
+        None => or_differ(cmp_walk::<true, _>(a, b, exact, None, HashWork(0))).is_eq(),
+    }
 }
 
 /// Whether one of `terms` is `=:=` to `t`, by comparisons as [`equal_again`]'s.
-pub(crate) fn is_among(t: Eterm, mut terms: impl Iterator<Item = Eterm>) -> bool {
-    if scope::confined().is_some() {
-        terms.any(|x| equal_compound(x, t, true))
-    } else {
-        terms.any(|x| eq_exact(x, t))
-    }
+pub(crate) fn is_among(t: Eterm, mut terms: impl ExactSizeIterator<Item = Eterm>) -> bool {
+    let guarded = terms.len() > scope::WIDE;
+    let mut visited = 0;
+    let found = terms.any(|x| {
+        visited += 1;
+        equal_again(x, t, true)
+    });
+    crate::work::after_pass(visited, crate::work::BAG_OBJECTS, guarded);
+    found
 }
 
 fn equal_compound(a: Eterm, b: Eterm, exact: bool) -> bool {
@@ -1735,6 +1741,18 @@ fn cmp_impl<const EQUALITY: bool>(a: Eterm, b: Eterm, exact: bool) -> Ordering {
     }
 }
 
+/// Structural work in a runtime operation. Direct compiled comparisons
+/// still have their own entry points with a distinct effect contract.
+pub(crate) fn work_cmp(a: Eterm, b: Eterm, exact: bool) -> Ordering {
+    if a == b || (a.is_immed() && b.is_immed()) {
+        return if exact { cmp_exact(a, b) } else { cmp(a, b) };
+    }
+    match scope::confined() {
+        None => or_differ(cmp_walk::<false, _>(a, b, exact, None, HashWork(0))),
+        Some(confined) => (confined.compare)(a, b, exact, false, None),
+    }
+}
+
 /// [`cmp_impl`] in a scope with a limit.
 pub(crate) fn compare_metered(a: Eterm, b: Eterm, exact: bool, equality: bool, orders: Option<&MapOrders>) -> Ordering {
     or_differ(if equality {
@@ -1796,7 +1814,9 @@ fn cmp_walk<const EQUALITY: bool, W: Walk>(
                     }
                 }
                 TermClass::Bitstring => {
-                    let o = if EQUALITY {
+                    let o = if W::COUNT_BYTES {
+                        crate::binary::cmp_bits::<true>(a, b)
+                    } else if EQUALITY {
                         if crate::binary::eq_bitstrings(a, b) {
                             Ordering::Equal
                         } else {
@@ -2036,14 +2056,19 @@ fn defer_hash_siblings(stack: &mut InlineStack<HashFrame>, words: &mut &'static 
 }
 
 #[inline]
-fn hash_bitstring(h: u64, term: Eterm) -> u64 {
+fn hash_bitstring(h: u64, term: Eterm, charge: bool) -> Result<u64, Refused> {
     let (base, off, bits) = crate::binary::parts(term);
     let mut h = mix(mix(h, abi::HDR_HEAP_BIN), bits);
     if bits == 0 {
-        return h;
+        return Ok(h);
     }
-    if bits > 8 * scope::LONG_BYTES as u64 && !scope::pass_bytes((bits / 8) as usize) {
-        return h;
+    // Meter::object already charged the entire view on a confined walk.
+    if charge {
+        let guarded = bits > 8 * scope::LONG_BYTES as u64;
+        if guarded && !scope::pass_bytes((bits / 8) as usize) {
+            return Err(Refused);
+        }
+        crate::work::after_pass((bits / 8) as usize, crate::work::SCAN_BYTES, guarded);
     }
     if off.is_multiple_of(8) {
         // SAFETY: parts identifies a live binary and these bytes lie wholly within its view.
@@ -2074,7 +2099,7 @@ fn hash_bitstring(h: u64, term: Eterm) -> u64 {
             i += u64::from(n);
         }
     }
-    h
+    Ok(h)
 }
 
 /// VM-local structural 64-bit hash: equal (`=:=`) terms hash equally regardless of heap location.
@@ -2098,17 +2123,19 @@ fn hash_term_raw(t: Eterm, seed: u64) -> u64 {
         return mix(init, t.0);
     }
     if t.is_bitstring() {
-        return hash_bitstring(init, t);
+        return hash_bitstring(init, t, true).unwrap_or(init);
     }
     if t.is_tuple() && !scope::is_counted(t.arity()) {
         let mut words = t.payload();
+        crate::work::count(words.len(), crate::work::HASH_WORDS);
         let mut h = hash_tuple_header(init, abi::HDR_TUPLE, words.len());
         while let Some((&word, rest)) = words.split_first() {
             let child = Eterm(word);
             if child.is_immed() {
                 h = mix(h, word);
             } else if child.is_bitstring() {
-                h = hash_bitstring(h, child);
+                let Ok(next) = hash_bitstring(h, child, true) else { return h };
+                h = next;
             } else {
                 return hash_compound(child, rest, init, h);
             }
@@ -2122,7 +2149,7 @@ fn hash_term_raw(t: Eterm, seed: u64) -> u64 {
 #[inline(never)]
 fn hash_compound(t: Eterm, siblings: &'static [u64], init: u64, h: u64) -> u64 {
     match scope::confined() {
-        None => hash_walk(t, siblings, init, h, Free).unwrap_or(h),
+        None => hash_walk(t, siblings, init, h, HashWork(0)).unwrap_or(h),
         Some(confined) => (confined.hash)(t, siblings, init, h),
     }
 }
@@ -2130,6 +2157,28 @@ fn hash_compound(t: Eterm, siblings: &'static [u64], init: u64, h: u64) -> u64 {
 /// [`hash_compound`] in a scope with a limit.
 pub(crate) fn hash_metered(t: Eterm, siblings: &'static [u64], init: u64, h: u64) -> u64 {
     hash_walk(t, siblings, init, h, Meter::new()).unwrap_or(h)
+}
+
+// The confined walker has its own polling and refusal rules. In the root
+// scope accumulate locally, including the tight loop over immediate heads.
+struct HashWork(usize);
+
+impl Walk for HashWork {
+    const COUNT_BYTES: bool = true;
+    fn words(&mut self, n: usize) -> bool {
+        self.0 = self.0.saturating_add(n);
+        true
+    }
+    fn object(&mut self, t: Eterm) -> bool {
+        self.words(if t.is_cons() { 2 } else if t.is_immed() { 1 } else if t.is_map() { 2 * crate::map::size(t) } else { 1 + t.arity() })
+    }
+    fn room(&self, _: usize) -> bool { true }
+}
+
+impl Drop for HashWork {
+    fn drop(&mut self) {
+        crate::work::count(self.0, crate::work::HASH_WORDS);
+    }
 }
 
 fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64, mut walk: W) -> Result<u64, Refused> {
@@ -2334,7 +2383,7 @@ fn hash_walk<W: Walk>(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: 
                 }
             }
             abi::HDR_REFC_BIN | abi::HDR_HEAP_BIN | abi::HDR_SUB_BIN => {
-                h = hash_bitstring(h, term);
+                h = hash_bitstring(h, term, W::COUNT_BYTES)?;
             }
             abi::HDR_RESOURCE_BIN => {
                 let (words, len) = resource_ref_words(term);

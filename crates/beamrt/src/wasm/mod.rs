@@ -227,6 +227,7 @@ pub(crate) unsafe fn run_slice(ctx: *mut ProcessCtx) {
 
 thread_local! {
     static ENTERED: Cell<bool> = const { Cell::new(false) };
+    pub(crate) static STEP_REDS: Cell<u64> = const { Cell::new(0) };
     static INITIALIZED: Cell<bool> = const { Cell::new(false) };
     static INIT_PID: Cell<u64> = const { Cell::new(0) };
     static EXIT: Cell<Option<i32>> = const { Cell::new(None) };
@@ -349,6 +350,7 @@ pub extern "C" fn beamrt_wasm_step(now_ms: u64, budget_reds: u64) -> u64 {
         crate::port::host_ports_new_step();
     }
     // Direct frames carry a signed 32-bit reductions lane.
+    STEP_REDS.set(0);
     let result = scheduler::step(now_ms, budget_reds.min(i32::MAX as u64));
     if let Some(code) = result.exit_code() {
         request_halt(code);
@@ -374,6 +376,13 @@ pub extern "C" fn beamrt_wasm_set_stress(flags: u32) -> i32 {
     }
     beamrt_wasm_stress_flags.store(flags, Ordering::Relaxed);
     HOST_OK
+}
+
+/// Reductions spent by the most recent step, including the full final
+/// turn, even when it exhausted the host's allowance.
+#[no_mangle]
+pub extern "C" fn beamrt_wasm_last_step_reds() -> u64 {
+    STEP_REDS.get()
 }
 
 /// `beamrt_wasm_set_schedule_seed(seed)`: see [`schedule`].

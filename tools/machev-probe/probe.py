@@ -1352,9 +1352,19 @@ class C12Fin(gdb.FinishBreakpoint):
     def __init__(self, p, pre, caller):
         super().__init__(gdb.newest_frame(), internal=True)
         self.p, self.pre, self.caller = p, pre, caller
+        # A debt-only turn fetches but never enters compiled code. Attribute
+        # only the scheduler's own direct call, never an unknown caller.
+        self.turn = None
+        if caller == "<beamrt::scheduler::Scheduler>::prepare_slice":
+            pid = c12_pid(p)
+            self.turn = [pid, c12_fetches[pid], rd64(p + LAYOUT["context_switches"]),
+                         int.from_bytes(rd(p + CTXOFF["redsLeft"], 8), "little", signed=True)]
     def stop(self):
         try:
             pid, now = c12_pid(self.p), c12_pe(self.p)
+            if self.turn:
+                left = int.from_bytes(rd(self.p + CTXOFF["redsLeft"], 8), "little", signed=True)
+                OUT.write(json.dumps({"scheduler_fetch": self.turn + [left]}) + "\n")
             c12_last_pe[pid] = now
             if now != self.pre:
                 c12_set_in_fetch[pid] = now

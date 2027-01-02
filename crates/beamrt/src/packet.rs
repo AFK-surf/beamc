@@ -248,7 +248,7 @@ pub(crate) fn get_length(ty: Ty, d: &[u8], max_plen: u32, trunc_len: u32, delim:
         }
         Ty::Line => {
             let (max, trunc) = (max_plen as usize, trunc_len as usize);
-            return match d.iter().position(|&c| c == delim) {
+            return match find_delimiter(d, delim) {
                 None => {
                     if max != 0 && n > max {
                         Length::Error
@@ -289,6 +289,12 @@ pub(crate) fn get_length(ty: Ty, d: &[u8], max_plen: u32, trunc_len: u32, delim:
     }
 }
 
+fn find_delimiter(data: &[u8], delim: u8) -> Option<usize> {
+    let found = data.iter().position(|&c| c == delim);
+    crate::work::count(found.map_or(data.len(), |i| i + 1), crate::work::SCAN_BYTES);
+    found
+}
+
 fn http_length(d: &[u8], headers: bool, max_plen: u32, trunc_len: u32) -> Length {
     let n = d.len();
     if (n == 1 && d[0] == b'\n') || (n == 2 && d[0] == b'\r' && d[1] == b'\n') {
@@ -297,7 +303,7 @@ fn http_length(d: &[u8], headers: bool, max_plen: u32, trunc_len: u32) -> Length
     let max = if max_plen == 0 { trunc_len } else { max_plen } as usize;
     let mut from = 0usize;
     loop {
-        let Some(i) = d[from..].iter().position(|&c| c == b'\n') else {
+        let Some(i) = find_delimiter(&d[from..], b'\n') else {
             if max != 0 && n >= max {
                 return Length::Error;
             }

@@ -983,7 +983,7 @@ fn answered(h: &mut Proc, entry: &BifEntry, name: &str) -> Vec<Vec<usize>> {
             })
             .collect();
         let args: Vec<_> = places.iter().map(|&at| h.root(at)).collect();
-        h.process().ctx.reds_left = 4000;
+        h.process().ctx.reds_left.set(4000);
         let answer = bif::call_entry(h.process(), entry, &args);
         if h.process().scope.is_ending() {
             break;
@@ -1024,7 +1024,7 @@ fn kept(h: &mut Proc, entry: &BifEntry, args: &[usize], from: i64) -> Option<(i6
         if let Some(first) = args.first_mut().filter(|first| first.is_small()) {
             *first = Eterm::small(from + calls);
         }
-        h.process().ctx.reds_left = 4000;
+        h.process().ctx.reds_left.set(4000);
         let answer = bif::call_entry(h.process(), entry, &args);
         h.process().trap = None;
         h.push_root(answer.ok()?);
@@ -1380,7 +1380,7 @@ fn what_is_made_in_one_go_is_refused_before() {
             let bytes = heap::make_refc_binary(h.process(), crate::binary::RcBinary::from_static(BYTES), BYTES.len());
             // With these, the buffer has no room to become 8 MB.
             let _held = h.list(&NILS[..220_000]);
-            h.process().ctx.reds_left = 100_000;
+            h.process().ctx.reds_left.set(100_000);
             let _ = crate::bif_apps::IodataWalk::new(bytes).collect(h.process(), &mut Vec::new());
         }),
         ("list_to_tuple", |h| {
@@ -1574,7 +1574,7 @@ fn what_is_cut_is_no_answer() {
                 let held = crate::account::room() as i64 - left;
                 crate::account::other(held);
                 // (All in one turn: for a second the scope is not there.)
-                h.process().ctx.reds_left = 1 << 30;
+                h.process().ctx.reds_left.set(1 << 30);
                 let answer = bif::call_entry(h.process(), builtin(name), args[i]);
                 crate::account::other(-held);
                 match answer.map(|answer| answer.to_string()) {
@@ -2215,10 +2215,10 @@ fn reading_a_long_number_is_work() {
             ("string:list_to_float/1", vec![text]),
             ("erts_internal:list_to_integer/2", vec![text, Eterm::small(10)]),
         ] {
-            h.process().ctx.reds_left = 4000;
+            h.process().ctx.reds_left.set(4000);
             let _ = bif::call_entry(h.process(), builtin(name), &args);
-            assert!(h.process().ctx.reds_left < 4000 - (1 << 20) / 100, "{name}");
-            h.process().ctx.reds_left = 4000;
+            assert!(h.process().ctx.reds_left.get() < 4000 - (1 << 20) / 100, "{name}");
+            h.process().ctx.reds_left.set(4000);
         }
     });
     assert_eq!(outcome, "{returned,normal}");
@@ -2265,12 +2265,12 @@ fn a_term_named_in_many_places_is_compared_and_hashed_as_often() {
             }),
         ];
         for (name, bytes, work) in works {
-            h.process().ctx.reds_left = 4000;
+            h.process().ctx.reds_left.set(4000);
             assert!(work(h), "{name}");
             // 64 bytes are a word, of which there are 64 to a reduction.
-            assert!(h.process().ctx.reds_left < 4000 - (bytes / 64 / 64) as i64 * 9 / 10, "{name}");
+            assert!(h.process().ctx.reds_left.get() < 4000 - (bytes / 64 / 64) as i64 * 9 / 10, "{name}");
         }
-        h.process().ctx.reds_left = 4000;
+        h.process().ctx.reds_left.set(4000);
         // A builtin that gives up its turn does so by what it hashed, not by how many elements it came to.
         let (text, bytes) = (h.list(&vec![Eterm::small(97); 10_000]), h.binary(&[0; 10_000]));
         let number = heap::make_bignum(h.process(), false, &[u64::MAX; 1250]);
@@ -2280,14 +2280,14 @@ fn a_term_named_in_many_places_is_compared_and_hashed_as_often() {
                 let args = [list, Eterm::small(1 << 27)];
                 let args = if legacy { &args[..] } else { &args[..1] };
                 let mut turns = 1;
-                h.process().ctx.reds_left = 4000;
+                h.process().ctx.reds_left.set(4000);
                 let result = loop {
                     match bif::call_entry(h.process(), builtin(name), args) {
                         Err(e) if e.is_trap() => {}
                         result => break result,
                     }
-                    assert!(h.process().ctx.reds_left > -100, "{name}");
-                    h.process().ctx.reds_left = 4000;
+                    assert!(h.process().ctx.reds_left.get() > -100, "{name}");
+                    h.process().ctx.reds_left.set(4000);
                     turns += 1;
                 };
                 assert!(result.is_ok(), "{name}");
@@ -2329,13 +2329,13 @@ fn what_is_read_or_made_at_once_is_work() {
         ] {
             // The second time, its buffers are there already.
             for _ in 0..2 {
-                h.process().ctx.reds_left = 4000;
+                h.process().ctx.reds_left.set(4000);
                 let _ = bif::call_entry(h.process(), builtin(name), &args);
                 h.process().trap = None;
             }
-            assert!(h.process().ctx.reds_left < 4000 - (words / 64) as i64 * 9 / 10, "{name} {}", h.process().ctx.reds_left);
+            assert!(h.process().ctx.reds_left.get() < 4000 - (words / 64) as i64 * 9 / 10, "{name} {}", h.process().ctx.reds_left.get());
         }
-        h.process().ctx.reds_left = 4000;
+        h.process().ctx.reds_left.set(4000);
     });
     assert_eq!(outcome, "{returned,normal}");
 }
@@ -2384,11 +2384,11 @@ fn what_is_gone_through_many_times_is_work() {
             calls.push(("erlang:process_info/2", vec![h.pid(), items]));
         }
         for (i, (name, args)) in calls.iter().enumerate() {
-            h.process().ctx.reds_left = 4000;
+            h.process().ctx.reds_left.set(4000);
             assert!(bif::call_entry(h.process(), builtin(name), args).is_ok());
             // Half of them are gone through, at 64 words a reduction.
-            assert!(h.process().ctx.reds_left < 4000 - (MANY * MANY / 2 / 64) as i64 * 9 / 10, "{name} {i}");
-            h.process().ctx.reds_left = 4000;
+            assert!(h.process().ctx.reds_left.get() < 4000 - (MANY * MANY / 2 / 64) as i64 * 9 / 10, "{name} {i}");
+            h.process().ctx.reds_left.set(4000);
         }
     });
     assert_eq!(outcome, "{returned,normal}");
@@ -2551,11 +2551,11 @@ fn arithmetic_of_match_specifications_is_work() {
         let [a, b, zero] = numbers(h);
         for (name, [x, y]) in [("*", [a, a]), ("div", [b, a]), ("rem", [b, a])] {
             let call = h.tuple(&[atom(name), x, y]);
-            h.process().ctx.reds_left = 4000;
+            h.process().ctx.reds_left.set(4000);
             let result = matched(h, Eterm::NIL, &[], call).unwrap();
             // Four steps are a word, of which there are 64 to a reduction.
-            assert!(h.process().ctx.reds_left < 4000 - (WIDE * WIDE / 4 / 64) as i64 * 9 / 10, "{name}");
-            h.process().ctx.reds_left = 4000;
+            assert!(h.process().ctx.reds_left.get() < 4000 - (WIDE * WIDE / 4 / 64) as i64 * 9 / 10, "{name}");
+            h.process().ctx.reds_left.set(4000);
             let numbers = [x, y].map(|n| crate::bignum::Int::from_term(n).unwrap());
             let wanted = match name {
                 "*" => numbers[0].mul(&numbers[1]),
@@ -2563,14 +2563,14 @@ fn arithmetic_of_match_specifications_is_work() {
                 _ => numbers[0].divrem(&numbers[1]).unwrap().1,
             };
             assert_eq!(crate::bignum::Int::from_term(result), Some(wanted), "{name}");
-            h.process().ctx.reds_left = 4000;
+            h.process().ctx.reds_left.set(4000);
         }
         // A number of the specification is gone through for every object.
         let shift = h.tuple(&[atom("bsr"), b, Eterm::small(1 << 40)]);
         let shifts = h.list(&vec![shift; 1000]);
         assert_eq!(matched(h, Eterm::NIL, &[], shifts).map(|list| list.is_cons()), Some(true));
-        assert!(h.process().ctx.reds_left < 4000 - (1000 * 2 * WIDE / 64) as i64 * 9 / 10);
-        h.process().ctx.reds_left = 4000;
+        assert!(h.process().ctx.reds_left.get() < 4000 - (1000 * 2 * WIDE / 64) as i64 * 9 / 10);
+        h.process().ctx.reds_left.set(4000);
         // What does not go through a number does not count, however large it is.
         let object = atom("$_");
         for call in [
@@ -2585,8 +2585,8 @@ fn arithmetic_of_match_specifications_is_work() {
             let guard = h.tuple(&[atom("is_integer"), call]);
             assert_eq!(matched(h, b, &vec![guard; 1000], Eterm::TRUE), Some(Eterm::TRUE));
             // Not a hundredth of what it takes to go through it each time.
-            assert!(h.process().ctx.reds_left > 4000 - (1000 * 2 * WIDE / 64) as i64 / 100, "{call}");
-            h.process().ctx.reds_left = 4000;
+            assert!(h.process().ctx.reds_left.get() > 4000 - (1000 * 2 * WIDE / 64) as i64 / 100, "{call}");
+            h.process().ctx.reds_left.set(4000);
         }
         // Where a builtin fails, a guard does not hold and a body gives 'EXIT'.
         for name in ["div", "rem"] {
@@ -2630,10 +2630,10 @@ fn lengths_in_match_specifications_are_work() {
         matched(h, list, &[], lengths)
     }
     let counted = ends(256 * MB, |h| {
-        h.process().ctx.reds_left = 4000;
+        h.process().ctx.reds_left.set(4000);
         let lengths = lengths(h).unwrap();
-        assert!(h.process().ctx.reds_left < 4000 - (LONG * MANY / 64) as i64 * 9 / 10);
-        h.process().ctx.reds_left = 4000;
+        assert!(h.process().ctx.reds_left.get() < 4000 - (LONG * MANY / 64) as i64 * 9 / 10);
+        h.process().ctx.reds_left.set(4000);
         assert_eq!(lengths.proper_list_len(), Some(MANY));
         assert_eq!(lengths.head(), Eterm::small(LONG as i64));
     });
@@ -2649,10 +2649,10 @@ fn copying_bytes_is_work() {
         const BYTES: usize = 4 << 20;
         let whole = h.binary(&vec![b'0'; BYTES]);
         for bytes in [whole, heap::make_sub_binary(h.process(), whole, 4, 8 * (BYTES as u64 - 1))] {
-            h.process().ctx.reds_left = 4000;
+            h.process().ctx.reds_left.set(4000);
             assert!(crate::binary::to_bytes(bytes).len() >= BYTES - 1);
-            assert!(h.process().ctx.reds_left < 4000 - (BYTES / 64 / 64) as i64 * 9 / 10);
-            h.process().ctx.reds_left = 4000;
+            assert!(h.process().ctx.reds_left.get() < 4000 - (BYTES / 64 / 64) as i64 * 9 / 10);
+            h.process().ctx.reds_left.set(4000);
         }
     });
     assert_eq!(outcome, "{returned,normal}");

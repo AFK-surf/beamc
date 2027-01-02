@@ -446,7 +446,9 @@ impl EmptyNodes {
 impl Drop for EmptyNodes {
     #[inline]
     fn drop(&mut self) {
-        self.recycle();
+        if !self.first.is_null() {
+            self.recycle();
+        }
     }
 }
 
@@ -601,19 +603,19 @@ impl SignalQueue {
         self.state.load(Ordering::Relaxed) >> SIGNAL_COUNT_SHIFT
     }
 
-    fn detach(&self) -> *mut Node {
+    fn detach(&self) -> (*mut Node, usize) {
         if self.state.load(Ordering::SeqCst) == 0 {
-            return ptr::null_mut();
+            return (ptr::null_mut(), 0);
         }
-        let _cur = self.lock_head();
+        let state = self.lock_head();
         let head = unsafe { core::mem::replace(&mut *self.head.get(), ptr::null_mut()) };
         self.state.store(0, Ordering::SeqCst);
-        head
+        (head, state >> SIGNAL_COUNT_SHIFT)
     }
 
     pub(crate) fn detach_for_exit(&self) -> SignalCleanup {
         SignalCleanup {
-            incoming: DrainGuard { cur: self.detach() },
+            incoming: DrainGuard { cur: self.detach().0 },
             reversed: DrainGuard {
                 cur: ptr::null_mut(),
             },
@@ -624,33 +626,39 @@ impl SignalQueue {
     /// recycling nodes into the calling thread's local pool (overflow batched to `NODE_DEPOT`).
     /// Returns the count drained.
     pub fn drain_all(&self, mut visit: impl FnMut(Signal)) -> usize {
-        let mut p = self.detach();
+        let (mut p, count) = self.detach();
         if p.is_null() {
             return 0;
         }
-        // Reverse the detached LIFO chain in place to restore per-sender arrival order.
-        let mut rev = ptr::null_mut();
-        let mut count = 0usize;
-        while !p.is_null() {
-            // SAFETY: this chain was exclusively detached from `self.head`.
-            let next = unsafe { (*p).next };
-            unsafe { (*p).next = rev };
-            rev = p;
-            p = next;
-            count += 1;
+        // The stack head is the last signal. Keep it apart and reverse
+        // only its predecessors. A singleton has no list to reverse or
+        // batch to recycle. No signal is visited until the lock is free.
+        // SAFETY: the detached chain is exclusively ours.
+        let last = unsafe { ptr::read(p) };
+        recycle_signal_node(p);
+        if !last.next.is_null() {
+            p = last.next;
+            let mut rev = ptr::null_mut();
+            while !p.is_null() {
+                // SAFETY: these are the remaining detached nodes.
+                let next = unsafe { (*p).next };
+                unsafe { (*p).next = rev };
+                rev = p;
+                p = next;
+            }
+            let mut guard = DrainGuard { cur: rev };
+            let mut empty = EmptyNodes { first: ptr::null_mut(), len: 0 };
+            while !guard.cur.is_null() {
+                let cur = guard.cur;
+                // SAFETY: advance before the visit. On unwind the guard
+                // owns the rest of the chain and last.sig drops normally.
+                let node = unsafe { ptr::read(cur) };
+                guard.cur = node.next;
+                unsafe { empty.push(cur) };
+                visit(node.sig);
+            }
         }
-        let mut guard = DrainGuard { cur: rev };
-        let mut empty = EmptyNodes { first: ptr::null_mut(), len: 0 };
-        while !guard.cur.is_null() {
-            let cur = guard.cur;
-            // SAFETY: `cur` is uniquely owned by `guard`; advance before calling `visit`
-            // so any unwind drops only unvisited nodes.
-            let node = unsafe { ptr::read(cur) };
-            guard.cur = node.next;
-            // SAFETY: the signal was read out of it above.
-            unsafe { empty.push(cur) };
-            visit(node.sig);
-        }
+        visit(last.sig);
         count
     }
     /// Takes every pending signal in arrival order (consumer only).
@@ -1370,6 +1378,14 @@ impl MsgQueue {
         if self.frags.len() <= 2 {
             return None;
         }
+        if self.is_empty() && !self.foreign {
+            // SAFETY: unlink moves each received fragment out of its slot.
+            // Receive markers never own fragments. With no live messages
+            // only empty slots remain, so there are no destructors to run.
+            // Foreign queues must still credit their owners as they shrink.
+            unsafe { self.frags.set_len(2) };
+            return None;
+        }
         let frag = self.frags.pop()?;
         if self.foreign && self.frags.len() <= self.frags.capacity() / 2 {
             let bytes = self.slot_bytes();
@@ -1573,6 +1589,31 @@ mod tests {
         q.marker_clear(42);
         assert_eq!(q.marker_count(), 0);
         assert_eq!(q.peek(), Some(Eterm::small(0)));
+    }
+
+    #[test]
+    fn exit_skips_vacant_slots_but_keeps_live_fragments() {
+        let message = || OwnedTerm::build(|frag| crate::heap::make_tuple(frag, &[Eterm::small(7)]));
+        let mut q = MsgQueue::new();
+        for priority in [true, false] {
+            q.push(message(), priority);
+            q.marker_reserve();
+            assert!(q.peek().is_some());
+            assert!(!q.remove().unwrap().frag.is_empty());
+        }
+        assert!(q.is_empty());
+        assert!(q.frags.len() > 2);
+        assert!(q.take_exit_fragment().is_none());
+        assert_eq!(q.frags.len(), 2);
+        q.clear();
+        q.push(message(), false);
+        q.push(message(), true);
+        assert!(q.peek().is_some());
+        assert!(q.remove().is_some());
+        assert!(q.take_exit_fragment().unwrap().is_empty());
+        assert!(!q.take_exit_fragment().unwrap().is_empty());
+        assert!(q.take_exit_fragment().is_none());
+        q.clear();
     }
 
     #[test]

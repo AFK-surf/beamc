@@ -33,7 +33,7 @@ use std::sync::{Arc, OnceLock};
 
 #[inline]
 fn charge(p: &mut Process, reds: usize) {
-    p.ctx.reds_left -= (reds / 16) as i64;
+    crate::bif::charge(p, (reds / 16) as i64);
 }
 
 fn a(s: &str) -> Eterm {
@@ -307,7 +307,7 @@ fn drain_ets(
         };
         EtsDrain { store, count }
     };
-    let credits = p.ctx.reds_left.clamp(1, 512) as usize;
+    let credits = p.ctx.reds_left.get().clamp(1, 512) as usize;
     let mut remaining = credits;
     let done = state.store.step(&mut remaining);
     crate::bif::charge(p, (credits - remaining) as i64);
@@ -481,7 +481,7 @@ pub fn ets_match_spec_run_r(p: &mut Process, x: &[Eterm]) -> BifResult {
             charge(p, steps);
             steps %= 16;
         }
-        if p.ctx.reds_left <= 0 && left.is_cons() {
+        if p.ctx.reds_left.get() <= 0 && left.is_cons() {
             return Err(set_trap(p, BIF_MATCH_SPEC_RUN, SpecRun { left, acc }));
         }
     }
@@ -579,7 +579,7 @@ fn scan_slice(p: &mut Process, output: ScanResult, mut state: EtsScan) -> BifRes
     use crate::bif::{set_trap, BIF_ETS_SCAN};
     let pid = caller(p);
     let weight = state.spec.as_ref().map_or(1, |spec| spec.weight());
-    let credits = (p.ctx.reds_left.clamp(1, 512) as usize / weight).max(1);
+    let credits = (p.ctx.reds_left.get().clamp(1, 512) as usize / weight).max(1);
     let mut remaining = credits;
     let mut scratch = Scratch::take();
     let done = if output == ScanResult::Delete {
@@ -1079,7 +1079,6 @@ pub fn pt_get(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn pt_get_all(p: &mut Process, _: &[Eterm]) -> BifResult {
     let all = ets::pterm::get_all_for_process(p);
-    charge(p, all.len());
     let items: Vec<Eterm> = all
         .into_iter()
         .map(|(key, value)| heap::make_tuple(p, &[key, value]))
@@ -1088,7 +1087,6 @@ pub fn pt_get_all(p: &mut Process, _: &[Eterm]) -> BifResult {
 }
 
 pub fn pt_put(p: &mut Process, x: &[Eterm]) -> BifResult {
-    charge(p, heap::size_of_term(x[1]));
     ets::pterm::put_term(Some(p), x[0], x[1], false);
     Ok(Eterm::OK)
 }
@@ -1335,7 +1333,7 @@ pub fn term_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
     } else {
         etf::EncodeJob::new(x[0].0, etf_options(x)?)
     };
-    let budget = p.ctx.reds_left.max(1) as usize;
+    let budget = p.ctx.reds_left.get().max(1) as usize;
     let (used, done) = job.step(budget).map_err(|e| match e {
         etf::EtfError::SystemLimit => Exc::system_limit(),
         _ => Exc::badarg(),
@@ -1401,7 +1399,7 @@ pub fn binary_to_term(p: &mut Process, x: &[Eterm]) -> BifResult {
         &state.packed
     };
     let mut h = crate::nif::heap::TermHeap::from_alloc(&mut state.frag);
-    let budget = p.ctx.reds_left.max(1) as usize;
+    let budget = p.ctx.reds_left.get().max(1) as usize;
     let (used, result) = state
         .job
         .step(data, &mut h, budget)
@@ -1637,6 +1635,8 @@ pub fn binary_compile_pattern(p: &mut Process, x: &[Eterm]) -> BifResult {
     } else {
         crate::atom!("ac")
     };
+    crate::work::count(owned_bytes, crate::work::BYTES);
+    crate::work::count(patterns.len(), crate::work::ELEMENTS);
     let cp = Arc::new(CompiledPattern { patterns });
     let r = compiled_pattern_type().make_owning(p, cp, owned_bytes)?;
     Ok(heap::make_tuple(p, &[kind, r]))
@@ -1692,6 +1692,7 @@ pub fn binary_encode_unsigned(p: &mut Process, x: &[Eterm]) -> BifResult {
         }
         let limbs = x[0].payload();
         let mut le = crate::bulk::exact_vec(8 * limbs.len())?;
+        crate::work::count(limbs.len(), crate::work::ELEMENTS);
         limbs.iter().for_each(|limb| le.extend_from_slice(&limb.to_le_bytes()));
         le
     };
@@ -2695,7 +2696,7 @@ fn convert_unicode(p: &mut Process, x: &[Eterm], out: Option<Enc>) -> BifResult 
                     }
                     continue;
                 }
-                let max = (p.ctx.reds_left.max(1) as usize)
+                let max = (p.ctx.reds_left.get().max(1) as usize)
                     .saturating_mul(crate::bif::ELEMS_PER_RED)
                     .min(4096);
                 let mut done = 0;
@@ -2712,7 +2713,7 @@ fn convert_unicode(p: &mut Process, x: &[Eterm], out: Option<Enc>) -> BifResult 
                     let reds = steps / crate::bif::ELEMS_PER_RED - charged;
                     if reds > 0 {
                         crate::bif::charge(p, reds as i64);
-                        if p.ctx.reds_left <= 0 {
+                        if p.ctx.reds_left.get() <= 0 {
                             return Err(set_trap(p, BIF_UNICODE, state));
                         }
                     }
@@ -2854,7 +2855,7 @@ pub fn erts_internal_map_next(p: &mut Process, x: &[Eterm]) -> BifResult {
     };
     let mut cursor =
         map::HamtIter::from_position(map, position, !iterator).ok_or_else(Exc::badarg)?;
-    let limit = (p.ctx.reds_left / 4).clamp(1, MAP_ITER_BATCH as i64) as usize;
+    let limit = (p.ctx.reds_left.get() / 4).clamp(1, MAP_ITER_BATCH as i64) as usize;
     if iterator {
         let mut pairs = [(Eterm::NIL, Eterm::NIL); MAP_ITER_BATCH];
         let mut used = 0;
@@ -2887,7 +2888,7 @@ pub fn erts_internal_map_next(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 fn ordered_map_next(p: &mut Process, mut keys: Eterm, map: Eterm) -> BifResult {
     let mut pairs = [(Eterm::NIL, Eterm::NIL); MAP_ITER_BATCH];
-    let limit = (p.ctx.reds_left / 32).clamp(1, MAP_ITER_BATCH as i64) as usize;
+    let limit = (p.ctx.reds_left.get() / 32).clamp(1, MAP_ITER_BATCH as i64) as usize;
     let mut used = 0;
     while used < limit && keys.is_cons() {
         let key = keys.head();
@@ -2932,7 +2933,7 @@ fn map_iteration_entry(
 
 /// `erts_internal:cmp_term(A, B)`: -1, 0 or 1 in exact term order.
 pub fn erts_internal_cmp_term(_: &mut Process, x: &[Eterm]) -> BifResult {
-    Ok(Eterm::small(match crate::term::cmp_exact(x[0], x[1]) {
+    Ok(Eterm::small(match crate::term::work_cmp(x[0], x[1], true) {
         core::cmp::Ordering::Less => -1,
         core::cmp::Ordering::Equal => 0,
         core::cmp::Ordering::Greater => 1,
@@ -2975,7 +2976,7 @@ mod tests {
             crate::process::MIN_HEAP_SIZE,
             crate::asm_ctx::alloc_stack(64 * 1024),
         );
-        p.ctx.reds_left = i64::MAX;
+        p.ctx.reds_left.set(i64::MAX);
         let bits = crate::bulk::list_to_bitstring(&mut p, &[deep_bits]).expect("deep bitlist");
         assert_eq!(binary::as_bytes(bits), Some(&b"a"[..]));
 
@@ -3005,9 +3006,9 @@ mod tests {
         }
         assert!(matches!(cursor.step(), Ok(CharStep::Done)));
         // Each of those 20,002 steps is charged once.
-        let before = p.ctx.reds_left;
+        let before = p.ctx.reds_left.get();
         unicode_characters_to_list(&mut p, &[nested]).expect("deep chardata");
-        assert_eq!(before - p.ctx.reds_left, 20_002 / 16);
+        assert_eq!(before - p.ctx.reds_left.get(), 20_002 / 16);
 
         // Invalid UTF-8 buried deeply inside chardata returns badarg cleanly.
         let mut bad_utf8 = heap::make_binary(&mut f, &[0xFF]);

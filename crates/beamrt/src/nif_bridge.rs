@@ -2,7 +2,6 @@
 //! Independent arenas share the same term layouts, so terms crossing an ownership
 //! boundary can use the common iterative copier.
 
-#[cfg(not(target_arch = "wasm32"))]
 use crate::asm_ctx::BLOCK;
 use crate::bif::Exc;
 use crate::exports::{fail, xret_addr};
@@ -118,7 +117,9 @@ fn step_nif(p: &mut Process, mut call: Box<NifCall>) -> u64 {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn park_nif(p: &mut Process, mut call: Box<NifCall>) -> u64 {
-    match call.next_kind() {
+    // Only a normal scheduler refills the slice. Return there even if
+    // the scheduled function will itself need a dirty worker.
+    match call.next_kind().filter(|_| p.ctx.reds_left.get() > 0) {
         Some(kind) => {
             call.phase = NifPhase::ToDirty(kind);
             p.dirty = Some(DirtyCall {
@@ -129,9 +130,13 @@ fn park_nif(p: &mut Process, mut call: Box<NifCall>) -> u64 {
             p.yield_reason = Y_DIRTY;
         }
         None => {
-            // A dirty step scheduled a normal continuation: migrate back first.
+            // A normal continuation can also exhaust its budget without migrating.
+            p.yield_reason = if matches!(call.phase, NifPhase::Normal) {
+                crate::process::Y_YIELD
+            } else {
+                Y_DIRTY_DONE
+            };
             call.phase = NifPhase::Normal;
-            p.yield_reason = Y_DIRTY_DONE;
         }
     }
     p.nif_call = Some(call);
@@ -141,9 +146,13 @@ fn park_nif(p: &mut Process, mut call: Box<NifCall>) -> u64 {
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn call_nif_xregs_ref(p: &mut Process, nif: &NifExport, arity: usize) -> u64 {
     crate::nif::check_gated(nif);
+    if p.nif_call.is_some() {
+        return resume_nif_xregs(p);
+    }
     let call = if nif.dirty().is_none() && arity <= 16 {
         match NifCall::run_normal_inline(nif, p, arity) {
             Ok(out) => return finish_nif(p, out),
+            Err(call) if p.ctx.reds_left.get() <= 0 => return suspend_nif(p, *call),
             Err(call) => *call,
         }
     } else {
@@ -159,7 +168,17 @@ fn step_nif_inline(p: &mut Process, mut call: NifCall) -> u64 {
         if let Some(out) = call.run_here(p, kind) {
             return finish_nif(p, out);
         }
+        if p.ctx.reds_left.get() <= 0 {
+            return suspend_nif(p, call);
+        }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn suspend_nif(p: &mut Process, call: NifCall) -> u64 {
+    p.nif_call = Some(Box::new(call));
+    p.yield_reason = crate::process::Y_YIELD;
+    BLOCK
 }
 
 fn finish_nif(p: &mut Process, out: NifOutcome) -> u64 {
@@ -378,6 +397,50 @@ mod tests {
             1,
             &next_arg,
         )
+    }
+
+    unsafe extern "C" fn consume_and_schedule(
+        env: *mut ErlNifEnv,
+        argc: i32,
+        argv: *const ErlNifTerm,
+    ) -> ErlNifTerm {
+        api::enif_consume_timeslice(env, 100);
+        schedule_normal_chain(env, argc, argv)
+    }
+
+    #[test]
+    fn scheduled_nif_honours_a_consumed_slice_before_dirty_migration() {
+        let mut p = process();
+        p.set_x(0, Eterm::small(7));
+        p.ctx.reds_left.set(beamc_core::abi::CONTEXT_REDS);
+        assert_eq!(call_nif_xregs(&mut p, &export(consume_and_schedule, 1), 1), BLOCK);
+        assert_eq!(p.yield_reason, crate::process::Y_YIELD);
+        p.ctx.reds_left.set(beamc_core::abi::CONTEXT_REDS);
+        assert_eq!(resume_nif_xregs(&mut p), xret_addr() as u64);
+        assert_eq!(p.x(0), Eterm::small(42));
+
+        p.ctx.reds_left.set(1);
+        assert_eq!(call_nif_xregs(&mut p, &export(schedule_dirty, 1), 1), BLOCK);
+        assert_eq!(p.yield_reason, crate::process::Y_YIELD);
+        assert!(p.dirty.is_none());
+        p.ctx.reds_left.set(beamc_core::abi::CONTEXT_REDS);
+        assert_eq!(resume_nif_xregs(&mut p), BLOCK);
+        assert_eq!(p.yield_reason, Y_DIRTY);
+    }
+
+    #[test]
+    fn normal_nif_resumes_only_the_scheduled_function() {
+        let mut p = process();
+        p.ctx.reds_left.set(1);
+        p.set_x(0, Eterm::small(7));
+        let exp = export(schedule_normal_chain, 1);
+        assert_eq!(call_nif_xregs(&mut p, &exp, 1), BLOCK);
+        assert_eq!(p.yield_reason, crate::process::Y_YIELD);
+        assert!(p.nif_call.is_some());
+        p.ctx.reds_left.set(1);
+        assert_eq!(resume_nif_xregs(&mut p), xret_addr() as u64);
+        assert_eq!(p.x(0), Eterm::small(42));
+        assert!(p.nif_call.is_none());
     }
 
     #[test]

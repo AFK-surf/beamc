@@ -1240,6 +1240,10 @@ impl NifCall {
                     timeslice_pct: env.timeslice_pct,
                     phase: NifPhase::Normal,
                 });
+                if process.ctx.reds_left.get() <= 0 {
+                    call.timeslice_pct = 0;
+                    return Err(call);
+                }
                 match call.run_here(process, None) {
                     Some(out) => Ok(out),
                     None => Err(call),
@@ -1298,6 +1302,11 @@ impl NifCall {
             self.fptr = fptr;
             self.flags = flags;
             self.args = NifArgs::Owned(args);
+            // SAFETY: a process-bound env borrows the process for this loop.
+            if unsafe { env.context() }.is_some_and(|ctx| ctx.reds_left.get() <= 0) {
+                self.timeslice_pct = 0;
+                return None;
+            }
             if self.next_kind() != here {
                 self.timeslice_pct = env.timeslice_pct;
                 return None;

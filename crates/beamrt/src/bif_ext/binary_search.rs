@@ -708,7 +708,7 @@ fn short_split(
 }
 
 fn short_search(p: &mut Process, args: &[Eterm], kind: Kind) -> Option<BifResult> {
-    if kind == Kind::Replace || p.ctx.reds_left < 3 {
+    if kind == Kind::Replace || p.ctx.reds_left.get() < 3 {
         return None;
     }
     let bytes = binary::as_bytes(args[0])?;
@@ -744,7 +744,7 @@ fn short_search(p: &mut Process, args: &[Eterm], kind: Kind) -> Option<BifResult
         Kind::Split => 2 * split_matches + 5,
         Kind::Replace => unreachable!(),
     };
-    if p.ctx.reds_left < max_reductions as i64 {
+    if p.ctx.reds_left.get() < max_reductions as i64 {
         return None;
     }
 
@@ -803,7 +803,7 @@ fn search(p: &mut Process, args: &[Eterm], kind: Kind) -> BifResult {
         if let Some(result) = result {
             return Ok(result);
         }
-        if p.ctx.reds_left <= 0 {
+        if p.ctx.reds_left.get() <= 0 {
             return Err(set_trap(p, BIF_BINARY_SEARCH, state));
         }
     }
@@ -884,13 +884,13 @@ mod tests {
                             assert!(Search::new(&args, kind).is_err());
                             continue;
                         }
-                        p.ctx.reds_left = 100;
+                        p.ctx.reds_left.set(100);
                         let reference = slow_result(&mut p, &args, kind);
-                        let remaining = p.ctx.reds_left;
-                        p.ctx.reds_left = 100;
+                        let remaining = p.ctx.reds_left.get();
+                        p.ctx.reds_left.set(100);
                         let fast = short_search(&mut p, &args, kind).unwrap().unwrap();
                         assert!(crate::term::eq_exact(fast, reference));
-                        assert_eq!(p.ctx.reds_left, remaining);
+                        assert_eq!(p.ctx.reds_left.get(), remaining);
                     }
                 }
             }
@@ -910,33 +910,33 @@ mod tests {
         let scope = heap::make_tuple(&mut p, &[crate::atom!("scope"), out_of_bounds]);
         let opts = heap::make_list(&mut p, &[scope]);
 
-        p.ctx.reds_left = 3;
+        p.ctx.reds_left.set(3);
         assert_eq!(
             short_search(&mut p, &[hay, pattern], Kind::Match),
             Some(Ok(crate::atom!("nomatch")))
         );
-        assert_eq!(p.ctx.reds_left, 0);
-        p.ctx.reds_left = 10;
+        assert_eq!(p.ctx.reds_left.get(), 0);
+        p.ctx.reds_left.set(10);
         assert!(short_search(&mut p, &[long, pattern], Kind::Match).is_none());
         assert!(short_search(&mut p, &[hay, multi], Kind::Match).is_none());
         assert!(short_search(&mut p, &[unaligned, pattern], Kind::Match).is_none());
         assert!(short_search(&mut p, &[hay, unaligned], Kind::Match).is_none());
         assert!(short_search(&mut p, &[hay, pattern, opts], Kind::Match).is_none());
-        assert_eq!(p.ctx.reds_left, 10);
+        assert_eq!(p.ctx.reds_left.get(), 10);
         assert_eq!(
             binary_match(&mut p, &[hay, pattern, opts]),
             Err(Exc::badarg())
         );
 
-        p.ctx.reds_left = 1;
+        p.ctx.reds_left.set(1);
         assert_eq!(binary_match(&mut p, &[hay, pattern]), Err(Exc::trap()));
         assert!(p.trap.is_some());
-        p.ctx.reds_left = 10;
+        p.ctx.reds_left.set(10);
         assert_eq!(
             binary_match(&mut p, &[hay, pattern]),
             Ok(crate::atom!("nomatch"))
         );
-        assert_eq!(p.ctx.reds_left, 8);
+        assert_eq!(p.ctx.reds_left.get(), 8);
         assert!(p.trap.is_none());
     }
 }

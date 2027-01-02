@@ -610,7 +610,7 @@ pub(crate) fn processes_next(p: &mut Process, args: &[Eterm]) -> crate::bif::Bif
     if first == end {
         return Ok(crate::atom!("none"));
     }
-    let budget = p.ctx.reds_left.clamp(1, abi::CONTEXT_REDS) as usize;
+    let budget = p.ctx.reds_left.get().clamp(1, abi::CONTEXT_REDS) as usize;
     let end = end.min(first.saturating_add(budget as u64 * 25));
     let mut cursor = first;
     let mut pids = Vec::new();
@@ -2456,48 +2456,69 @@ impl Scheduler {
         }
     }
 
-    fn prepare_slice(&self, pr: ProcRef) -> Option<ProcRef> {
+    fn prepare_slice(&self, pr: ProcRef, quantum: i64) -> Result<(ProcRef, i64, u64), u64> {
         let cell: &ProcCell = &pr;
         cell.sh.state.store(ST_RUNNING, Ordering::SeqCst);
         cell.sh.home.store(self.id, Ordering::Relaxed);
         let p = unsafe { cell.proc_mut() };
+        let reds_before = p.reductions;
+        let budget = refill_reductions(p, quantum);
+        let resume_charge = p.reductions - reds_before;
+        // A debt-only turn still processes control signals such as kill.
         fetch_signals(p);
-        if p.literal_sweep_requested && p.pending_exit.is_none() {
+        if !p.heap.retired.is_empty() && p.ctx.reds_left.get() > 0 {
+            let limit = p.ctx.reds_left.get() as usize * crate::work::FRAGMENTS;
+            let n = p.heap.retired.release_retired(limit);
+            crate::bif::charge(p, n.div_ceil(crate::work::FRAGMENTS) as i64);
+        }
+        if p.literal_sweep_requested && p.pending_exit.is_none() && p.ctx.reds_left.get() > 0 {
             crate::gc::sweep_at_suspend(p);
         }
         if p.pending_exit.is_some() && !p.ends_by_itself() {
             let r = p.pending_exit.take().expect("pending exit");
+            let used = account_reductions(p, budget);
             finalize(pr, r);
-            return None;
+            return Err(used.saturating_add(resume_charge).max(1));
         }
-        if run_system_tasks(p) && !p.ends_by_itself() {
+        if !p.system_tasks.is_empty() && p.ctx.reds_left.get() > 0 && run_waiting_tasks(p) && !p.ends_by_itself() {
             if let Some(reason) = p.pending_exit.take() {
+                let used = account_reductions(p, budget);
                 finalize(pr, reason);
-                return None;
+                return Err(used.saturating_add(resume_charge).max(1));
             }
         }
+        // A killed Rust body must unwind on its own stack. A scope runner
+        // checks for termination before deciding whether it can run a child.
+        if p.ctx.reds_left.get() <= 0 && p.pending_exit.is_none() && !matches!(p.entry, Entry::Scope(_)) {
+            let used = account_reductions(p, budget);
+            requeue(pr);
+            return Err(turn_cost(used.saturating_add(resume_charge), budget, quantum));
+        }
         if !p.suspended_by.is_empty() && p.pending_exit.is_none() {
+            let used = account_reductions(p, budget);
             park_process(pr, false, None);
-            return None;
+            return Err(used.saturating_add(resume_charge).max(1));
         }
         // A sender whose op waits in a busy reactor host port's queue runs again once the op
         // is done (the port sent it, or closed).
         #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
         if let Some(slot) = &p.host_port_wait {
             if p.pending_exit.is_none() && crate::port::host_op_queued(slot) {
+                let used = account_reductions(p, budget);
                 park_process(pr, false, None);
-                return None;
+                return Err(used.saturating_add(resume_charge).max(1));
             }
             p.host_port_wait = None;
         }
         if p.hibernating {
             if p.mbox.is_empty() && p.pending_exit.is_none() {
+                let used = account_reductions(p, budget);
                 park_process(pr, false, None);
-                return None;
+                return Err(used.saturating_add(resume_charge).max(1));
             }
             p.hibernating = false;
         }
-        Some(pr)
+        Ok((pr, budget, resume_charge))
     }
 
     /// Gives `pr` one turn of at most `quantum` reductions in its scope, which the caller has
@@ -2509,24 +2530,30 @@ impl Scheduler {
         quantum: i64,
         #[cfg(not(target_arch = "wasm32"))] mfa_cache: *mut crate::exports::fast_mfa::Cache,
     ) -> u64 {
+        crate::account::preempt_at_limit(pr.ctx(), || self.turn_inner(
+            pr, quantum,
+            #[cfg(not(target_arch = "wasm32"))]
+            mfa_cache,
+        ))
+    }
+
+    fn turn_inner(
+        &self,
+        pr: ProcRef,
+        quantum: i64,
+        #[cfg(not(target_arch = "wasm32"))] mfa_cache: *mut crate::exports::fast_mfa::Cache,
+    ) -> u64 {
         if pr.sh.state.load(Ordering::Acquire) == ST_EXITED {
             let work = (quantum as u64 / EXIT_REDS_PER_WORK).clamp(1, EXIT_WORK_PER_SLICE as u64);
-            let used = finalize_slice(pr, work as usize) as u64;
-            return used.max(1) * EXIT_REDS_PER_WORK;
+            return finalize_slice(pr, work as usize);
         }
-        let Some(pr) = self.prepare_slice(pr) else {
-            return 1;
-        };
         #[cfg(target_arch = "wasm32")]
         let quantum = crate::wasm::schedule::slice_limit(quantum);
+        let (pr, budget, resume_charge) = match self.prepare_slice(pr, quantum) {
+            Ok(ready) => ready,
+            Err(used) => return used,
+        };
         let p = unsafe { pr.proc_mut() };
-        let budget = refill_reductions(p, quantum);
-        if budget <= 0 {
-            // A turn spent entirely on debt consumes scheduling credit, but
-            // the work itself was already counted on the preceding switch-out.
-            requeue(pr);
-            return quantum as u64;
-        }
         p.ctx.set_scheduler_ptr(self as *const Scheduler as *mut u8);
         p.yield_reason = Y_NONE;
         p.started = true;
@@ -2547,34 +2574,33 @@ impl Scheduler {
         if let Some(slice) = system_monitor {
             slice.complete(p);
         }
-        let used = reductions_used(p, budget).max(1);
         // An island has no NIFs (`NO_NIF_MODULES`) and may not ask for the dirty pools: a thread of
         // theirs would have the process while the runner ends the scope.
         #[cfg(not(target_arch = "wasm32"))]
         assert!(p.yield_reason != Y_DIRTY, "a process of an island for the dirty pools");
-        after_switch_out(pr, false, budget);
-        used
+        let used = after_switch_out(pr, false, budget);
+        turn_cost(used.saturating_add(resume_charge), budget, quantum)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     fn run(&self, pr: ProcRef, mfa_cache: *mut crate::exports::fast_mfa::Cache) {
         let _in = scope::enter(pr.scope());
+        crate::account::preempt_at_limit(pr.ctx(), || self.run_inner(pr, mfa_cache));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn run_inner(&self, pr: ProcRef, mfa_cache: *mut crate::exports::fast_mfa::Cache) {
         if pr.sh.state.load(Ordering::Acquire) == ST_EXITED {
             finalize_slice(pr, EXIT_WORK_PER_SLICE);
             return;
         }
-        let Some(pr) = self.prepare_slice(pr) else {
+        let Ok((pr, mut budget, _)) = self.prepare_slice(pr, abi::CONTEXT_REDS) else {
             return;
         };
         let cell: &ProcCell = &pr;
         let p = unsafe { cell.proc_mut() };
         let rt = runtime();
         let mut solo_continuations = 0u8;
-        let mut budget = refill_reductions(p, abi::CONTEXT_REDS);
-        if budget <= 0 {
-            requeue(pr);
-            return;
-        }
         loop {
             p.ctx.set_scheduler_ptr(self as *const Scheduler as *mut u8);
             p.yield_reason = Y_NONE;
@@ -2592,13 +2618,16 @@ impl Scheduler {
             }
             if p.yield_reason == Y_YIELD
                 && solo_continuations < SOLO_YIELD_CONTINUE_CAP
-                && p.ctx.reds_left > -abi::CONTEXT_REDS
+                && p.ctx.reds_left.get() > -abi::CONTEXT_REDS
                 && self.can_continue_solo_yield(rt, cell, p)
             {
                 debug_assert!(!p.hibernating);
                 check_stack_overflow(p);
                 account_reductions(p, budget);
                 budget = refill_reductions(p, abi::CONTEXT_REDS);
+                if budget <= 0 {
+                    break;
+                }
                 solo_continuations += 1;
                 continue;
             }
@@ -2642,6 +2671,7 @@ impl Scheduler {
             || p.literal_sweep_requested
             || !p.suspended_by.is_empty()
             || !p.system_tasks.is_empty()
+            || !p.heap.retired.is_empty()
             || !cell.sh.inbound.is_empty()
             || !p.late_downs.is_empty()
         {
@@ -2664,26 +2694,41 @@ fn check_stack_overflow(p: &Process) {
 }
 
 /// Discard unused credit and carry an overrun across scheduling turns.
-fn refill_reductions(p: &mut Process, quantum: i64) -> i64 {
-    p.ctx.reds_left = p.ctx.reds_left.min(0) + quantum;
-    // Includes solo continuations and Runner::step. Debt-only turns never run.
-    crate::gc::marks::on_resume(p);
-    p.ctx.reds_left
+pub(crate) fn refill_reductions(p: &mut Process, quantum: i64) -> i64 {
+    p.ctx.reds_left.set(p.ctx.reds_left.get().min(0) + quantum);
+    // Includes solo continuations and Runner::step. Debt-only turns must not settle returns.
+    if p.ctx.reds_left.get() > 0 {
+        crate::gc::marks::on_resume(p);
+    }
+    p.ctx.reds_left.get()
 }
 
 fn reductions_used(p: &Process, budget: i64) -> u64 {
-    if budget > p.ctx.reds_left {
-        budget.abs_diff(p.ctx.reds_left)
+    if budget > p.ctx.reds_left.get() {
+        budget.abs_diff(p.ctx.reds_left.get())
     } else {
         0
     }
 }
 
-fn account_reductions(p: &mut Process, budget: i64) {
-    p.reductions = p.reductions.saturating_add(reductions_used(p, budget));
+fn account_reductions(p: &mut Process, budget: i64) -> u64 {
+    let used = reductions_used(p, budget);
+    p.reductions = p.reductions.saturating_add(used);
+    used
+}
+
+/// Paying off debt occupies a turn without charging the process twice.
+#[inline]
+fn turn_cost(used: u64, budget: i64, quantum: i64) -> u64 {
+    if budget <= 0 {
+        used.max(quantum as u64)
+    } else {
+        used.max(1)
+    }
 }
 
 fn requeue(pr: ProcRef) {
+    account::leave_running();
     pr.sh.state.store(ST_RUNNABLE, Ordering::SeqCst);
     enqueue(pr);
 }
@@ -2704,23 +2749,31 @@ fn run_waiting_tasks(p: &mut Process) -> bool {
     if p.pending_exit.is_some() || trapped || p.dirty.is_some() || p.nif_call.is_some() {
         return false;
     }
-    for task in std::mem::take(&mut p.system_tasks) {
+    // Only the tasks present on entry. An answered collection may put
+    // itself back while the process still waits for another answer.
+    for _ in 0..p.system_tasks.len() {
+        let task = p.system_tasks.pop_front().expect("queued system task");
+        crate::bif::charge(p, 1);
         task.run(Some(p));
+        if p.ctx.reds_left.get() <= 0 || p.pending_exit.is_some() {
+            break;
+        }
     }
     true
 }
 
 /// Handles a process that just switched out (normal or dirty scheduler).
-fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
+fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) -> u64 {
     let p = unsafe { pr.proc_mut() };
     #[cfg(not(target_arch = "wasm32"))]
     check_stack_overflow(p);
-    account_reductions(p, budget);
     send_late_downs(p);
     match p.yield_reason {
         Y_EXIT => {
             let r = exit_reason_at_exit(p);
+            let used = account_reductions(p, budget);
             finalize(pr, r);
+            used
         }
         Y_WAIT => {
             if p.hibernating {
@@ -2743,7 +2796,9 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
                 if p.scope.island.is_some() {
                     // Its turns are the runner's, which no timer interrupts: now, then.
                     crate::gc::collect_idle_heap(p);
-                    return park_process(pr, false, timer);
+                    let used = account_reductions(p, budget);
+                    park_process(pr, false, timer);
+                    return used;
                 }
                 let deadline = runtime().now_ms() + IDLE_HEAP_DELAY_MS;
                 // Waiting again can extend an armed timer without adding a duplicate.
@@ -2761,18 +2816,25 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
             }
             #[cfg(target_arch = "wasm32")]
             let exiting = p.pending_exit.is_some();
+            let used = account_reductions(p, budget);
             park_process(pr, exiting, timer);
+            used
         }
         Y_HIBERNATE => {
             reset_hibernating_process(p);
             run_system_tasks(p);
             let runnable = !p.mbox.is_empty() || p.pending_exit.is_some();
+            let used = account_reductions(p, budget);
             park_process(pr, runnable, None);
+            used
         }
         #[cfg(not(target_arch = "wasm32"))]
         Y_DIRTY => {
             let io = p.dirty.as_ref().is_some_and(|call| call.io);
+            let used = account_reductions(p, budget);
+            account::leave_running();
             enqueue_dirty_process(pr, io);
+            used
         }
         _ => {
             // Y_YIELD, Y_DIRTY_DONE, Y_NONE: runnable again.
@@ -2789,17 +2851,25 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
                     crate::gc::collect_at_suspend(p, false);
                 }
             }
+            let used = account_reductions(p, budget);
             requeue(pr);
+            used
         }
     }
 }
 
+#[inline(always)]
 fn park_process(pr: ProcRef, runnable: bool, timer: Option<u64>) {
-    if runnable {
+    // Tasks taken from the signal queue need a wake when their budget ran out.
+    let p = unsafe { pr.proc_mut() };
+    let tasks = !p.system_tasks.is_empty() && p.ctx.reds_left.get() <= 0
+        && p.trap.is_none() && p.dirty.is_none() && p.nif_call.is_none();
+    if runnable || tasks || !p.heap.retired.is_empty() {
         requeue(pr);
         return;
     }
     let shared = &pr.sh;
+    account::leave_running();
     // From here until the exchange below a process that a timer or a signal has woken already is
     // `ST_WAITING`: `user_state` tells it by the same two conditions.
     shared.state.store(ST_WAITING, Ordering::SeqCst);
@@ -3130,9 +3200,11 @@ fn spawn_dirty_thread(io: bool, i: usize) {
                 p.ctx.set_scheduler_ptr(core::ptr::null_mut());
                 p.yield_reason = Y_NONE;
                 // The dirty worker inherits the remainder of the departing slice.
-                let budget = p.ctx.reds_left;
-                unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
-                after_switch_out(pr, true, budget);
+                let budget = p.ctx.reds_left.get();
+                crate::account::preempt_at_limit(p.ctx_ptr(), || {
+                    unsafe { beamrt_ctx_switch_in(pr.ctx()) };
+                    after_switch_out(pr, true, budget);
+                });
                 drop(_in_flight);
                 pool.wall_time[i].end();
             }
@@ -4200,22 +4272,30 @@ pub(crate) fn install_monitor_alias(
 /// Moves pending signals into the process (messages to the queue; exits/links/monitors
 /// applied). Must run in the process's own context.
 pub fn fetch_signals(p: &mut Process) {
+    // Requests behind a fatal signal wait for the exit continuation to
+    // answer them. Taking and requeueing them each turn could consume
+    // the entire refill without ever letting a Rust body unwind.
+    if p.pending_exit.is_some() {
+        return;
+    }
     let sh = p.shared();
     // A consumer can drain a priority signal before its producer publishes the
     // hint. Clear that late hint even if the queue looks empty, then recheck the
     // queue so a signal published before the clear is still processed.
-    let had_hint = sh.prio_hint.load(Ordering::SeqCst) != 0;
-    if !sh.inbound.is_empty() || had_hint {
-        if had_hint {
-            sh.prio_hint.store(0, Ordering::SeqCst);
-        }
-        // SAFETY: `ProcCell.sh` is disjoint from `ProcCell.p` and lives for the
-        // duration of this running process; `drain_all` detaches the chain before
-        // invoking `handle_signal`, so any re-entrant `inbound.push` is lock-free.
-        let inbound: *const crate::mailbox::SignalQueue = &sh.inbound;
-        if unsafe { (*inbound).drain_all(|s| handle_signal(p, s)) } != 0 {
-            crate::trace::system::message_queue_changed(p);
-        }
+    if sh.prio_hint.load(Ordering::SeqCst) != 0 {
+        sh.prio_hint.store(0, Ordering::SeqCst);
+    }
+    // detach does the ordered empty check after any hint clear.
+    // SAFETY: `ProcCell.sh` is disjoint from `ProcCell.p` and lives for the
+    // duration of this running process; `drain_all` detaches the chain before
+    // invoking `handle_signal`, so any re-entrant `inbound.push` is lock-free.
+    let inbound: *const crate::mailbox::SignalQueue = &sh.inbound;
+    let mut extra = 0;
+    let count = unsafe { (*inbound).drain_all(|s| handle_signal(p, s, &mut extra)) };
+    if count != 0 {
+        // One charge per snapshot, directly against the receiver.
+        crate::bif::charge(p, (count + extra).div_ceil(crate::work::SIGNALS) as i64);
+        crate::trace::system::message_queue_changed(p);
     }
 }
 
@@ -4225,7 +4305,7 @@ fn kill_with(p: &mut Process, reason: OwnedTerm) {
     }
 }
 
-fn handle_signal(p: &mut Process, s: Signal) {
+fn handle_signal(p: &mut Process, s: Signal, extra: &mut usize) {
     match s {
         Signal::ProcessRequest(request) => {
             if p.pending_exit.is_some() {
@@ -4234,7 +4314,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
                 request.run(Some(p));
             }
         }
-        Signal::SystemTask(task) => p.system_tasks.push(task),
+        Signal::SystemTask(task) => p.system_tasks.push_back(task),
         Signal::LiteralSweep => p.literal_sweep_requested = true,
         Signal::RequestComplete => {}
         // The process has ended for whoever sent a signal after the one that ends it, though it may still
@@ -4270,6 +4350,8 @@ fn handle_signal(p: &mut Process, s: Signal) {
             p.enqueue_msg(owned, false);
         }
         Signal::MsgBatch { mut frag, mut terms } => {
+            // The enclosing drain already counts this node once.
+            *extra += terms.len().saturating_sub(1);
             if p.mbox.data() == crate::mailbox::MessageQueueData::OnHeap {
                 if p.max_heap.size() != 0 || !frag.try_relocate_batch_into_young(&mut terms, p) {
                     p.attach_frag(frag);
@@ -5176,32 +5258,49 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     }));
     // Keep the registry entry pinned for literal-slab reclamation until the
     // last notification, while live process lookups already exclude it.
+    account::leave_running();
     enqueue(pr);
 }
 
-fn finalize_slice(pr: ProcRef, mut budget: usize) -> usize {
+fn finalize_slice(pr: ProcRef, mut budget: usize) -> u64 {
     let initial = budget;
     let p = unsafe { pr.proc_mut() };
+    // A notification can itself copy an arbitrarily large reason. Its
+    // variable cost comes out of the same allowance as the fixed steps.
+    p.ctx.reds_left.set((initial as u64 * EXIT_REDS_PER_WORK) as i64);
     let mut state = p
         .exit_state
         .take()
         .expect("exiting process has a continuation");
-    if state.step(&pr.sh, p, &mut budget) {
-        finish_exit(pr, state.reason);
+    let done = state.step(&pr.sh, p, &mut budget);
+    let fixed = (initial - budget).max(1) as u64 * EXIT_REDS_PER_WORK;
+    if done {
+        // The registry may lose its last reference during finish_exit.
+        // Keep our reference until the last charge and TLS clear.
+        finish_exit(&pr, state.reason);
     } else {
         p.exit_state = Some(state);
+    }
+    let p = unsafe { pr.proc_mut() };
+    let used = fixed.saturating_add(reductions_used(p, (initial as u64 * EXIT_REDS_PER_WORK) as i64));
+    account::leave_running();
+    if !done {
         enqueue(pr);
     }
-    initial - budget
+    used
 }
 
 impl ExitState {
     fn step(&mut self, shared: &Shared, p: &mut Process, budget: &mut usize) -> bool {
+        let start = *budget;
+        let room = |p: &Process, left: usize| {
+            left != 0 && p.ctx.reds_left.get() > ((start - left) as u64 * EXIT_REDS_PER_WORK) as i64
+        };
         let me = p.pid();
         let reason = self.reason.term;
         // Cancel pending driver operations before watchers can receive DOWN.
         #[cfg(not(target_os = "wasi"))]
-        while *budget != 0 && self.cancel_monitor < p.monitors.len() {
+        while room(p, *budget) && self.cancel_monitor < p.monitors.len() {
             if let MonEntry::In {
                 ref_id, watcher, ..
             } = p.monitors[self.cancel_monitor]
@@ -5216,7 +5315,7 @@ impl ExitState {
             *budget -= 1;
         }
         // Publish ETS deletion or ownership transfer before links and monitors.
-        while *budget != 0 && !self.ets_done {
+        while room(p, *budget) && !self.ets_done {
             if let Some(table) = &mut self.table {
                 if !table.step(budget) {
                     return false;
@@ -5235,12 +5334,12 @@ impl ExitState {
                 None => self.ets_done = true,
             }
         }
-        while *budget != 0 && self.link < p.links.len() {
+        while room(p, *budget) && self.link < p.links.len() {
             send_exit(me, p.links[self.link].peer, reason, true);
             self.link += 1;
             *budget -= 1;
         }
-        while *budget != 0 && self.monitor < p.monitors.len() {
+        while room(p, *budget) && self.monitor < p.monitors.len() {
             match p.monitors[self.monitor] {
                 MonEntry::In {
                     ref_id,
@@ -5268,10 +5367,10 @@ impl ExitState {
             self.monitor += 1;
             *budget -= 1;
         }
-        while *budget != 0 {
+        while room(p, *budget) {
             if let Some((target, _)) = p.suspensions.pop() {
                 crate::process_request::release_suspension(me, target);
-            } else if let Some(task) = p.system_tasks.pop() {
+            } else if let Some(task) = p.system_tasks.pop_front() {
                 task.run(None);
             } else if let Some(signals) = &mut self.signals {
                 if signals.step(|signal| answer_dead_signal(p.id, signal, Some(reason))) {
@@ -5310,7 +5409,9 @@ impl ExitState {
             }
             return false;
         }
-        let frag = if !p.heap.frags.is_empty() {
+        let frag = if !p.heap.retired.is_empty() {
+            Some(core::mem::take(&mut p.heap.retired))
+        } else if !p.heap.frags.is_empty() {
             Some(core::mem::take(&mut p.heap.frags))
         } else if let Some(survivor) = p.heap.survivors.pop() {
             Some(survivor)
@@ -5320,7 +5421,11 @@ impl ExitState {
             p.mbox.take_exit_fragment()
         };
         if let Some(frag) = frag {
-            self.fragment = Some(heap::FragmentCleanup::new(frag));
+            // A consumed mailbox slot still costs one step to pop. Only
+            // live fragments have work to resume on the next step.
+            if !frag.is_empty() {
+                self.fragment = Some(heap::FragmentCleanup::new(frag));
+            }
             return false;
         }
         #[cfg(target_arch = "wasm32")]
@@ -5331,7 +5436,7 @@ impl ExitState {
     }
 }
 
-fn finish_exit(pr: ProcRef, reason: OwnedTerm) {
+fn finish_exit(pr: &ProcRef, reason: OwnedTerm) {
     let p = unsafe { pr.proc_mut() };
     let (me, r) = (p.pid(), reason.term);
     p.scope
@@ -5753,6 +5858,84 @@ mod tests {
     }
 
     #[test]
+    fn reduction_debt_does_not_defer_kill() {
+        let test = "scheduler::tests::reduction_debt_does_not_defer_kill";
+        let (code, _) = alone(test, Duration::ZERO, || {
+            start(Config { schedulers: 1, ..Config::default() });
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            spawn_rust(move |_| {
+                // On the only scheduler, the queued exit cannot be run
+                // by a second worker between prepare_slice and the check.
+                let (pr, _) = make_process(Entry::Rust(None), &SpawnOpts::default(), None);
+                unsafe { pr.proc_mut() }.ctx.reds_left.set(-1_000_000);
+                pr.sh.inbound.push(Signal::Exit {
+                    from: Eterm::from_pid(1),
+                    reason: OwnedTerm::immediate(Eterm::KILL),
+                    kind: ExitKind::Direct { kill_self_on_normal: false },
+                });
+                runtime().schedulers[0].turn(pr.clone(), abi::CONTEXT_REDS, std::ptr::null_mut());
+                tx.send(pr.sh.state.load(Ordering::SeqCst)).unwrap();
+            }, SpawnOpts::default(), None);
+            assert_eq!(rx.recv().unwrap(), ST_EXITED);
+        });
+        assert_eq!(code, Some(ALONE_DONE));
+    }
+
+    #[test]
+    fn root_exit_under_arbitrary_debt_completes_in_bounded_turns() {
+        let test = "scheduler::tests::root_exit_under_arbitrary_debt_completes_in_bounded_turns";
+        let (code, _) = alone(test, Duration::ZERO, || {
+            const SIGNALS: usize = 2_500;
+            // SignalCleanup takes two steps per signal (reverse, then visit) at 4000/16 = 250 steps/turn.
+            const MAX_TURNS: usize =
+                1 + (2 * SIGNALS + 16).div_ceil((abi::CONTEXT_REDS as u64 / EXIT_REDS_PER_WORK) as usize) + 4;
+            start(Config { schedulers: 1, ..Config::default() });
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            spawn_rust(move |_| {
+                let sched = &runtime().schedulers[0];
+                let (pr, _) = make_process(
+                    Entry::Rust(Some(Box::new(|h| loop {
+                        h.yield_now();
+                    }))),
+                    &SpawnOpts::default(),
+                    None,
+                );
+                // Suspend on its Rust stack, then load arbitrary debt and requests behind kill.
+                sched.turn(pr.clone(), abi::CONTEXT_REDS, std::ptr::null_mut());
+                unsafe { pr.proc_mut() }.ctx.reds_left.set(-10_000_000);
+                pr.sh.inbound.push(Signal::Exit {
+                    from: Eterm::from_pid(1),
+                    reason: OwnedTerm::immediate(Eterm::KILL),
+                    kind: ExitKind::Direct { kill_self_on_normal: false },
+                });
+                for _ in 0..SIGNALS {
+                    pr.sh.inbound.push(Signal::ProcessRequest(
+                        crate::process_request::Request::noop(),
+                    ));
+                }
+                let mut turns = 0;
+                while turns <= MAX_TURNS {
+                    turns += 1;
+                    sched.turn(pr.clone(), abi::CONTEXT_REDS, std::ptr::null_mut());
+                    let done = pr.sh.state.load(Ordering::SeqCst) == ST_EXITED
+                        && unsafe { pr.proc_mut() }.exit_state.is_none();
+                    if done {
+                        break;
+                    }
+                }
+                assert!(lookup(pr.sh.id).is_none(), "exited process stays registered");
+                tx.send(turns).unwrap();
+                // Keep the sole scheduler here until the isolated child process exits.
+                let (_keep, hold) = std::sync::mpsc::channel::<()>();
+                let _ = hold.recv();
+            }, SpawnOpts::default(), None);
+            let turns = rx.recv().unwrap();
+            assert!(turns <= MAX_TURNS, "root exit took {turns} turns (limit {MAX_TURNS})");
+        });
+        assert_eq!(code, Some(ALONE_DONE));
+    }
+
+    #[test]
     fn reduction_debt_consumes_turns_without_double_charging() {
         let mut p = Process::new(
             1,
@@ -5762,7 +5945,7 @@ mod tests {
         );
         let quantum = abi::CONTEXT_REDS;
         assert_eq!(refill_reductions(&mut p, quantum), quantum);
-        p.ctx.reds_left = -2 * quantum - 1;
+        p.ctx.reds_left.set(-2 * quantum - 1);
         account_reductions(&mut p, quantum);
         let spent = 3 * quantum as u64 + 1;
         assert_eq!(p.reductions, spent);
@@ -5770,7 +5953,7 @@ mod tests {
         assert_eq!(refill_reductions(&mut p, quantum), -1);
         assert_eq!(p.reductions, spent);
         assert_eq!(refill_reductions(&mut p, quantum), quantum - 1);
-        p.ctx.reds_left = i64::MIN;
+        p.ctx.reds_left.set(i64::MIN);
         p.reductions = u64::MAX - 1;
         account_reductions(&mut p, quantum - 1);
         assert_eq!(p.reductions, u64::MAX);
@@ -7785,11 +7968,19 @@ mod tests {
         assert_eq!(deadlines, vec![d1, d2]);
     }
 
+    mod scale {
+        include!("work/scale_tests.rs");
+    }
+
     fn local_message_test_cell() -> ProcCell {
+        test_cell_with_heap(crate::process::MIN_HEAP_SIZE)
+    }
+
+    fn test_cell_with_heap(words: usize) -> ProcCell {
         let proc = Process::new(
             990_001,
             crate::process::Entry::Rust(None),
-            crate::process::MIN_HEAP_SIZE,
+            words,
             crate::asm_ctx::alloc_stack(64 * 1024),
         );
         ProcCell {
@@ -7812,6 +8003,45 @@ mod tests {
                 trace: Default::default(),
             },
         }
+    }
+
+    #[test]
+    fn signal_charges_scale_with_both_nodes_and_batch_contents() {
+        for n in [1, 2, 3, 256, 4096] {
+            for batched in [false, true] {
+                let cell = local_message_test_cell();
+                let p = unsafe { cell.proc_mut() };
+                if batched {
+                    cell.sh.inbound.push(Signal::MsgBatch {
+                        frag: HeapFrag::new(),
+                        terms: vec![Eterm::OK; n],
+                    });
+                } else {
+                    for _ in 0..n {
+                        cell.sh.inbound.push(Signal::Msg(OwnedTerm::immediate(Eterm::OK)));
+                    }
+                }
+                p.ctx.reds_left.set(1);
+                fetch_signals(p);
+                assert_eq!(p.mbox.len(), n);
+                let used = 1 - p.ctx.reds_left.get();
+                assert_eq!(used, n.div_ceil(crate::work::SIGNALS) as i64, "{n}, batch={batched}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "pending: suspend signal reversal and delivery at the Wasm step budget"]
+    fn signal_backlog_stops_at_the_step_budget() {
+        let cell = local_message_test_cell();
+        let p = unsafe { cell.proc_mut() };
+        for _ in 0..16_384 {
+            cell.sh.inbound.push(Signal::Msg(OwnedTerm::immediate(Eterm::OK)));
+        }
+        p.ctx.reds_left.set(abi::CONTEXT_REDS);
+        fetch_signals(p);
+        assert!(p.ctx.reds_left.get() >= 0);
+        assert!(!cell.sh.inbound.is_empty());
     }
 
     #[test]
@@ -7842,6 +8072,7 @@ mod tests {
             handle_signal(
                 p,
                 Signal::InlineMsg(InlineMessage::from_term(message).unwrap()),
+                &mut 0,
             );
             let received = p.mbox.peek().expect("queued message");
             let [tag, binary] = received.tuple_elems() else {
@@ -8083,7 +8314,7 @@ mod tests {
         }
         let queued = fetch_local_state(p);
         assert!(queued.inbound > 0 && queued.mailbox == 0);
-        let reds = p.ctx.reds_left;
+        let reds = p.ctx.reds_left.get();
         let undrained = crate::bif::call(p, idx, args);
         let after_call = fetch_local_state(p);
         if after_call != queued {
@@ -8103,7 +8334,7 @@ mod tests {
         assert_ne!(drained_state.links, queued.links);
         assert_ne!(drained_state.monitors, queued.monitors);
         assert_eq!(drained_state.pending_exit, !trap_exit);
-        p.ctx.reds_left = reds;
+        p.ctx.reds_left.set(reds);
         let drained = crate::bif::call(p, idx, args);
         if !same(&undrained, &drained) {
             return Err(format!("answers differ: {undrained:?} before the drain, {drained:?} after"));
@@ -8946,7 +9177,7 @@ mod tests {
         assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
 
         // 9. System task queued.
-        p.system_tasks.push(crate::process_request::Request::noop());
+        p.system_tasks.push_back(crate::process_request::Request::noop());
         assert!(!sched.can_continue_solo_yield_inner(rt, cell, p, false, false));
         p.system_tasks.clear();
         assert!(sched.can_continue_solo_yield_inner(rt, cell, p, false, false));

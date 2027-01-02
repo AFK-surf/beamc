@@ -105,7 +105,7 @@ fn account(p: &mut Process, sp: usize) {
         // Attribute work since the previous mark here, exactly once.
         let charge = marks.settle(sp);
         p.reductions = p.reductions.saturating_add(charge as u64);
-        p.ctx.reds_left -= charge;
+        p.ctx.reds_left.set(p.ctx.reds_left.get().saturating_sub(charge));
     }
 }
 
@@ -147,7 +147,7 @@ pub(crate) fn on_resume(p: &mut Process) {
 fn resume_deep(p: &mut Process, sp: usize) {
     // Certified RET does not admit a suspension, and RtWritable compares
     // physical stack words. The descriptor fixes this before any process runs.
-    if p.ctx.reds_left <= 0 || crate::certified::enabled() {
+    if p.ctx.reds_left.get() <= 0 || crate::certified::enabled() {
         return;
     }
     account(p, sp);
@@ -229,14 +229,14 @@ pub(crate) unsafe extern "C" fn hit(ctx: *mut ProcessCtx) -> bool {
 fn settle_return<const LIMIT: usize, const STEPS: usize>(p: &mut Process) -> bool {
     let marks = p.return_marks.as_mut().unwrap();
     let mark = marks.stack.pop().expect("return mark");
-    p.ctx.reds_left -= marks.settle(mark.cfa);
+    p.ctx.reds_left.set(p.ctx.reds_left.get().saturating_sub(marks.settle(mark.cfa)));
     assert_eq!(mark.cfa, p.ctx.saved_sp());
     p.ctx.set_saved_pc(mark.pc);
     let lookups = advance::<LIMIT, STEPS>(p, mark, boundary(p));
-    p.ctx.reds_left -= reds_for_ns(lookups as u64 * LOOKUP_NS);
+    p.ctx.reds_left.set(p.ctx.reds_left.get().saturating_sub(reds_for_ns(lookups as u64 * LOOKUP_NS)));
     #[cfg(test)]
     check(p);
-    if p.ctx.reds_left > 0 {
+    if p.ctx.reds_left.get() > 0 {
         return false;
     }
     // The caller's map describes a call, not the unconsumed ABI results.
@@ -344,7 +344,7 @@ pub(crate) mod tests {
         assert!(top >= p.stack_lo());
         crate::exports::lower_stack_limit(p, top);
         p.ctx.set_saved_pc(PC);
-        p.ctx.reds_left = 7;
+        p.ctx.reds_left.set(7);
         for sp in (top..p.stack_hi()).step_by(16) {
             unsafe { *((sp + 8) as *mut usize) = PC };
         }
@@ -352,7 +352,7 @@ pub(crate) mod tests {
             p.ctx.set_saved_sp(sp);
             on_resume(p);
             assert!(p.return_marks.is_none());
-            assert_eq!(p.ctx.reds_left, 7);
+            assert_eq!(p.ctx.reds_left.get(), 7);
             assert_eq!(unsafe { *((sp + 8) as *const usize) }, PC);
         }
         p.ctx.set_saved_sp(0);
@@ -366,7 +366,7 @@ pub(crate) mod tests {
         p.trap_exit = true;
         p.started = true;
         // Direct beamrt_yield preserves the pinned reduction register.
-        p.ctx.reds_left = 0;
+        p.ctx.reds_left.set(0);
         let result = heap::make_tuple(p, &[Eterm::small(1)]);
         p.ctx.x_regs[0] = result.0;
         let reason = heap::make_tuple(p, &[Eterm::small(42)]);
@@ -394,13 +394,13 @@ pub(crate) mod tests {
         assert_eq!(p.ctx.saved_pc(), pc);
         assert_eq!(p.ctx.saved_sp(), sp + 16);
         assert_ne!(p.resume_fn(), 0);
-        assert!(p.ctx.reds_left < 0);
+        assert!(p.ctx.reds_left.get() < 0);
         send_exit(peer.pid(), caller.pid(), Eterm::BADARG, false);
         assert!(!collect_at_suspend(p, true));
         assert!(p.gc_wanted());
         fetch_signals(p);
         assert_eq!(p.mbox.peek().unwrap().tuple_elems(), &[crate::atom!("EXIT"), peer.pid(), Eterm::BADARG]);
-        p.ctx.reds_left = 1;
+        p.ctx.reds_left.set(1);
         mark_top(p, sp + 16, 1);
         MISSED.with(|n| assert_eq!(n.get(), 0));
         unsafe { beamrt_ctx_switch_in(&mut p.ctx) };
@@ -491,18 +491,26 @@ pub(crate) mod tests {
             unsafe { *(slot as *mut usize) = if slot == p.stack_hi() - 8 { 0 } else { PC } };
         }
         p.ctx.set_saved_sp(sp);
-        p.ctx.reds_left = 1;
+        // A refill to zero still owes a turn. Neither settlement nor a
+        // new mark may occur until the first positive refill.
+        let quantum = beamc_core::abi::CONTEXT_REDS;
+        p.ctx.reds_left.set(-2 * quantum);
+        for left in [-quantum, 0] {
+            assert_eq!(crate::scheduler::refill_reductions(p, quantum), left);
+            assert!(p.return_marks.is_none());
+        }
+        p.ctx.reds_left.set(1);
         on_resume(p);
         sp += 16;
         p.ctx.set_saved_sp(sp);
         assert!(settle_return::<{ 256 * 1024 }, 128>(p));
-        p.ctx.reds_left = 32;
+        p.ctx.reds_left.set(32);
         on_resume(p);
-        assert_eq!(p.ctx.reds_left, 32);
+        assert_eq!(p.ctx.reds_left.get(), 32);
         sp += 16;
         p.ctx.set_saved_sp(sp);
         assert!(!settle_return::<{ 256 * 1024 }, 128>(p));
-        assert_eq!(p.ctx.reds_left, 31);
+        assert_eq!(p.ctx.reds_left.get(), 31);
         assert!(p.return_marks.as_ref().unwrap().stack.is_empty());
     }
 }
