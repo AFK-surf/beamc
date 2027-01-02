@@ -109,4 +109,33 @@ theorem termsInEnv_apply_src_projs {X : CutCtx World} {pi : Std.Usize}
     rw [hwv] at this; cases this
     exact .inl ⟨hw0, rfl⟩
 
+/-- A `WalkRun` preserves `TermsInEnv` whenever each `iter` and `event` step only introduces
+`.Val` nodes into `st.terms` that are already bound in `envOf psS`. -/
+theorem termsInEnv_walkRun {X : CutCtx World} {pi : Std.Usize}
+    {s : opt_verify.seg.Segment} {choices : Aeneas.Std.Slice Std.U32}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
+    {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
+    {psS : certcheck_mach.path_check.P}
+    (hw : WalkRun s choices x0 ps0 n y psT)
+    (h0 : TermsInEnv X pi x0.1 x0.2.1 psS)
+    (hiter : ∀ y1 y2, BeamcProofs.RouteB.Checker.Walk.Iter s choices y1 y2 →
+      ∀ (w : Std.U32) (v : BeamcCore.Opt.ssa.ValId),
+        w ∈ y2.2.1.terms.val → y2.1.nodes.val[w.val]? = some (.Val v) →
+        (w ∈ y1.2.1.terms.val ∧ y1.1.nodes.val[w.val]? = some (.Val v)) ∨
+          ((BeamcProofs.SsaSym.Ext.envOf psS)[v.val]? = some w.val ∧ w.val ≠ BeamcProofs.SsaSym.NONE))
+    (hevent : ∀ ar st cur ev ps ar2 st2 ps1 cur2,
+      certcheck_mach.path_check.tgt_event ar s st ps cur ev =
+        ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2) →
+      ∀ (w : Std.U32) (v : BeamcCore.Opt.ssa.ValId),
+        w ∈ st2.terms.val → ar2.nodes.val[w.val]? = some (.Val v) →
+        (w ∈ st.terms.val ∧ ar.nodes.val[w.val]? = some (.Val v)) ∨
+          ((BeamcProofs.SsaSym.Ext.envOf psS)[v.val]? = some w.val ∧ w.val ≠ BeamcProofs.SsaSym.NONE)) :
+    TermsInEnv X pi y.1 y.2.1 psS := by
+  induction hw with
+  | refl => exact h0
+  | iter _ hi ih =>
+    exact termsInEnv_step ih (fun w v hw hwv => hiter _ _ hi w v hw hwv) (fun _ _ h => h)
+  | event _ he ih =>
+    exact termsInEnv_step ih (fun w v hw hwv => hevent _ _ _ _ _ _ _ _ _ he w v hw hwv) (fun _ _ h => h)
+
 end BeamcProofs.CertCheck.CutWalk
