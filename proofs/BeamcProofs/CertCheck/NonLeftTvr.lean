@@ -5141,9 +5141,9 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           have hlt1 := (List.getElem?_eq_some_iff.mp hu1).1
           have hge0 := (List.getElem?_eq_some_iff.mp hu0).2
           have hge1 := (List.getElem?_eq_some_iff.mp hu1).2
-          have hfin := (List.nodup_iff_injective_getElem.mp hnd_fb) (i := ⟨bi0, hlt0⟩) (j := ⟨bi, hlt1⟩) (by
+          have hfin := (List.nodup_iff_injective_getElem.mp hnd_fb) (a₁ := ⟨bi0, hlt0⟩) (a₂ := ⟨bi, hlt1⟩) (by
             apply UScalar.eq_of_val_eq
-            change pc.f_blocks.val[bi0].val = pc.f_blocks.val[bi].val
+            dsimp only
             rw [hge0, hge1, hv0, hv1])
           have : bi0 = bi := congrArg Fin.val hfin
           omega
@@ -5203,9 +5203,9 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           have hlt1 := (List.getElem?_eq_some_iff.mp hu1).1
           have hge0 := (List.getElem?_eq_some_iff.mp hu0).2
           have hge1 := (List.getElem?_eq_some_iff.mp hu1).2
-          have hfin := (List.nodup_iff_injective_getElem.mp hnd_fb) (i := ⟨bi0, hlt0⟩) (j := ⟨bi, hlt1⟩) (by
+          have hfin := (List.nodup_iff_injective_getElem.mp hnd_fb) (a₁ := ⟨bi0, hlt0⟩) (a₂ := ⟨bi, hlt1⟩) (by
             apply UScalar.eq_of_val_eq
-            change pc.f_blocks.val[bi0].val = pc.f_blocks.val[bi].val
+            dsimp only
             rw [hge0, hge1, hv0, hv1])
           have : bi0 = bi := congrArg Fin.val hfin
           omega
@@ -5408,7 +5408,7 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             (hres_lt_all arM psM) hdefs_sub
             (hpb_bar arM ar1 psM psR b kM true wM w1 (.Left t' a') hrow)
             hrn_taken_no_val hbo_taken_no_val hcleared_frame hexc_frame hbraM
-          exact hbind_step (kM.val + 1) ar1 { psR with step := stR } har_eq.symm
+          exact hbind_step (kM.val + 1) ar1 { psR with step := stR } (congrArg (fun a => a.nodes.val) har_eq.symm)
             (by rw [hps_eq]) (by rw [hps_eq]) (by rw [hps_eq])
             (fun j bar hj hbar x v hxm hval => hbraR j bar hj hbar x v hxm hval)
   · have hnone_1 : ar1.nodes.val.length < BeamcProofs.SsaSym.NONE :=
@@ -5555,7 +5555,7 @@ theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
     have hmore : more = true := by
       cases more
       · rcases Relation.ReflTransGen.cases_head rest with e | ⟨c, h2, -⟩
-        · subst e; exact Bool.false_ne_true hgoing
+        · subst e; exact False.elim (Bool.false_ne_true hgoing)
         · exact absurd (walk_cont h2).1 (by decide)
       · rfl
     have hnone_1 := hnone_a _ (Relation.ReflTransGen.single hstep)
