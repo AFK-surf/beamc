@@ -711,14 +711,7 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
 
 /// The process dictionary as `[{Key, Value}]`, built in `out`.
 fn dictionary_list<A: heap::TermAlloc + ?Sized>(process: &Process, out: &mut A) -> Eterm {
-    let mut list = Eterm::NIL;
-    for (key, value) in process.dict.entries().rev() {
-        let key = heap::copy_term(key, out);
-        let value = heap::copy_term(value, out);
-        let item = heap::make_tuple(out, &[key, value]);
-        list = heap::make_cons(out, item, list);
-    }
-    list
+    heap::make_pair_list(out, process.dict.entries(), true)
 }
 
 /// The group leader, built in `out`.
@@ -1142,7 +1135,7 @@ impl Task {
 fn collect_now_or_after_the_answer(target: &mut Process, major: bool) {
     let waits = target.trap.as_ref().is_some_and(waits_for_answer);
     if !crate::gc::collect_at_suspend(target, major) && waits && target.system_tasks.is_empty() {
-        target.system_tasks.push(Request::new(|target| {
+        target.system_tasks.push_back(Request::new(|target| {
             if let Some(target) = target {
                 collect_now_or_after_the_answer(target, false);
             }

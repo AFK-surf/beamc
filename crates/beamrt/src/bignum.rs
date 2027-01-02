@@ -75,6 +75,7 @@ impl Int {
             return Some(Self::from_i64(v));
         }
         if t.is_bignum() && (t.arity() <= crate::scope::WIDE || crate::scope::has_room_for::<u64>(t.arity())) {
+            crate::work::copy(t.arity());
             return Some(Int {
                 neg: t.subtag() == abi::HDR_BIGNUM_NEG,
                 mag: t.payload().to_vec(),
@@ -1115,9 +1116,11 @@ fn with_scratch<R>(f: impl FnOnce(&mut Scratch) -> R) -> R {
 /// `system_limit` past `BIG_ARITY_MAX` limbs.
 pub fn add_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, sub: bool) -> BifResult {
     let (xr, mut yr) = (int_ref(x)?, int_ref(y)?);
-    if !may_use(xr.mag().len().max(yr.mag().len())) {
+    let words = xr.mag().len().max(yr.mag().len());
+    if !may_use(words) {
         return Err(Exc::system_limit());
     }
+    crate::work::after_pass(words, crate::work::ELEMENTS, words > crate::scope::WIDE);
     yr.neg ^= sub;
     #[cfg(target_arch = "wasm32")]
     {
@@ -1223,6 +1226,7 @@ pub fn bitop_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, op: u8)
     if !may_use(n) {
         return Err(Exc::system_limit());
     }
+    crate::work::after_pass(n, crate::work::ELEMENTS, n > crate::scope::WIDE);
     let of = |x, y| match op {
         b'&' => x & y,
         b'|' => x | y,
@@ -2267,7 +2271,7 @@ mod tests {
             crate::asm_ctx::alloc_stack(64 * 1024),
         );
         let run = |p: &mut Process, mut step: Box<dyn FnMut(&mut Process) -> BifResult>| loop {
-            p.ctx.reds_left = abi::CONTEXT_REDS;
+            p.ctx.reds_left.set(abi::CONTEXT_REDS);
             match step(p) {
                 Err(e) if e.is_trap() => continue,
                 r => return r.map(|t| Int::from_term(t).unwrap().mag.len()),

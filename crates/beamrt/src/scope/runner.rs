@@ -14,7 +14,7 @@ use crate::process::*;
 use crate::scheduler::{self, current_scheduler, runtime, SpawnOpts};
 use crate::sys::clock::{thread_cpu_ns, Instant};
 use crate::term::Eterm;
-use crate::{account, asm_ctx};
+use crate::asm_ctx;
 use beamc_core::abi;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -208,17 +208,21 @@ impl Runner {
         let _in = enter(scope);
         crate::ets::pterm::reap(scope);
         let worked = thread_cpu_ns();
+        let mut first = true;
         loop {
             if self.ending.is_none() {
                 let outcome = if p.pending_exit.is_some() { Some(Outcome::Stopped) } else { self.outcome() };
                 self.ending = outcome.map(|outcome| Ending { outcome, shard: 0, timers: Default::default() });
             }
-            if p.ctx.reds_left <= 0 {
+            // Debt delays ordinary work. Once ending, advance at least
+            // one shard, child exit or timer on every turn, even in debt.
+            if p.ctx.reds_left.get() <= 0 && !(first && self.ending.is_some()) {
                 return Some(Y_YIELD);
             }
+            first = false;
             if let Some(ending) = &mut self.ending {
                 if ending.shard < REG_SHARDS {
-                    p.ctx.reds_left -= VISIT_REDS * (1 + mark_dead(scope, ending.shard));
+                    crate::bif::charge(p, VISIT_REDS * (1 + mark_dead(scope, ending.shard)));
                     ending.shard += 1;
                     continue;
                 }
@@ -230,7 +234,8 @@ impl Runner {
                 next
             };
             if let Some((_, pr)) = next {
-                p.ctx.reds_left -= self.turn(p, pr, worked);
+                let cost = self.turn(p, pr, worked);
+                crate::bif::charge(p, cost);
             } else if self.ending.is_none() {
                 // What the processes let go of in this turn: nothing brings the scope back for it.
                 crate::ets::pterm::reap(scope);
@@ -242,7 +247,7 @@ impl Runner {
             } else if !self.cancel_timer(p) {
                 self.entry = None;
                 if !scope.close() {
-                    p.ctx.reds_left = 0;
+                    p.ctx.reds_left.set(0);
                     return Some(Y_YIELD);
                 }
                 scope.dissolve();
@@ -321,12 +326,12 @@ impl Runner {
         // sets timed_out, not recv_timer. Only the process consumes it.
         let armed = || unsafe { pr.proc_mut().recv_timer.is_some() };
         let had_timer = armed();
-        let used = account::preempt_at_limit(pr.ctx(), || sched.turn(
+        let used = sched.turn(
             pr.clone(),
             QUANTUM,
             #[cfg(not(target_arch = "wasm32"))]
             &raw mut *self.mfa_cache,
-        ));
+        );
         let has_timer = armed();
         if had_timer != has_timer {
             let bytes = size_of::<scheduler::TimerNode>() as i64;
@@ -342,7 +347,7 @@ impl Runner {
             // earlier turns of `worked` are less than one of the runner's together.
             took = took.min((thread_cpu_ns() - worked) / NS_PER_RED);
         }
-        used.max(took) as i64
+        used.max(took).min(i64::MAX as u64) as i64
     }
 
     /// The outcome of a scope that is ended from outside: by its owner, or for its memory.
@@ -386,7 +391,7 @@ impl Runner {
     /// Cancels one of the scope's timers, if there is one.
     fn cancel_timer(&mut self, p: &mut Process) -> bool {
         let timers = &mut self.ending.as_mut().expect("the scope is ending").timers;
-        p.ctx.reds_left -= VISIT_REDS;
+        crate::bif::charge(p, VISIT_REDS);
         if timers.len() == 0 {
             // All at once: to look for the first one left each time takes longer the more are gone.
             *timers = std::mem::take(&mut *self.scope.timer_refs.lock().unwrap_or_else(|e| e.into_inner())).into_iter();
@@ -455,6 +460,7 @@ fn mark_dead(scope: ScopeRef, shard: usize) -> i64 {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod tests {
     use super::*;
+    use crate::account;
     use crate::scheduler::spawn_and_wait;
     use std::sync::mpsc::channel;
     use std::time::Duration;
@@ -585,7 +591,7 @@ pub(crate) mod tests {
                     // (The scope's queue has its first block from the first time on.)
                     let (bytes, blocks) = *before.get_or_insert_with(live);
                     // (This function reads it itself, as one does into which the allocator is inlined.)
-                    let own = account::allocations::with_active(|account| account.is_some_and(|own| std::ptr::eq(own, scope.account())));
+                    let own = crate::account::allocations::with_active(|account| account.is_some_and(|own| std::ptr::eq(own, scope.account())));
                     assert!(own, "another scope's thread");
                     assert_eq!(live(), (bytes, blocks), "with what it held");
                     held.reserve_exact(black_box(2 * SIZE - held.len()));
@@ -1035,6 +1041,161 @@ pub(crate) mod tests {
             let (s, scope) = started(h, 512 * MB, entry, Eterm::NIL);
             assert_eq!(outcome(h, &s, &scope), "{returned,normal}");
             assert_eq!(scope.account().used(), 0);
+        });
+    }
+
+    fn run_isolated(test: &str, f: fn()) {
+        if std::env::var_os("BEAMRT_RUNNER_ISOLATED").is_some() {
+            f();
+            std::process::exit(0);
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture", "--test-threads=1"])
+            .env("BEAMRT_RUNNER_ISOLATED", "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{test} failed with {status}");
+    }
+
+    #[test]
+    fn confined_exit_under_arbitrary_debt_completes_in_bounded_turns() {
+        run_isolated("scope::runner::tests::confined_exit_under_arbitrary_debt_completes_in_bounded_turns", || {
+            use crate::mailbox::{ExitKind, Signal};
+            use crate::process_request::Request;
+            const SIGNALS: usize = 2_500;
+            // 64 shards + child exit (2 steps/signal at 1000/16 = 62/turn) + runner exit (2 steps/signal at 4000/16 = 250/turn).
+            const MAX_TURNS: usize =
+                REG_SHARDS + (2 * SIGNALS).div_ceil(62) + (2 * SIGNALS).div_ceil(250) + 32;
+
+            scheduler::start(scheduler::Config { schedulers: 1, ..Default::default() });
+            let (tx, rx) = channel();
+            scheduler::spawn_rust(move |h| {
+                let sched = &runtime().schedulers[0];
+                // Case 1: runner and entry child both carry huge debt and queued requests behind kill.
+                let s1 = open_plain(h.process(), 64 * MB, body(|h| loop { h.yield_now(); }), Eterm::NIL);
+                let scope1 = s1.scope.clone();
+                let runner1 = scheduler::lookup(s1.runner.pid_id()).unwrap();
+                sched.turn(runner1.clone(), abi::CONTEXT_REDS, std::ptr::null_mut());
+                unsafe { runner1.proc_mut() }.ctx.reds_left.set(-10_000_000);
+                runner1.sh.inbound.push(Signal::Exit {
+                    from: h.pid(),
+                    reason: OwnedTerm::immediate(Eterm::KILL),
+                    kind: ExitKind::Direct { kill_self_on_normal: false },
+                });
+                for _ in 0..SIGNALS {
+                    runner1.sh.inbound.push(Signal::ProcessRequest(Request::noop()));
+                }
+                {
+                    let _in = enter(ScopeRef::new(&scope1));
+                    let entry1 = scheduler::lookup(s1.entry.pid_id()).unwrap();
+                    unsafe { entry1.proc_mut() }.ctx.reds_left.set(-10_000_000);
+                    for _ in 0..SIGNALS {
+                        entry1.sh.inbound.push(Signal::ProcessRequest(Request::noop()));
+                    }
+                }
+                let mut turns1 = 0;
+                while turns1 <= MAX_TURNS {
+                    turns1 += 1;
+                    sched.turn(runner1.clone(), abi::CONTEXT_REDS, std::ptr::null_mut());
+                    if runner1.sh.state.load(Ordering::SeqCst) == ST_EXITED
+                        && unsafe { runner1.proc_mut() }.exit_state.is_none()
+                    {
+                        break;
+                    }
+                }
+                assert_eq!(scope1.process_count(), 0);
+                assert_eq!(scope1.account().used(), 0);
+
+                // Case 2: runner enters idle, receives debt, then an external overrun wakes and ends it.
+                let s2 = open_plain(h.process(), 4 * MB, body(|h| _ = h.receive_any(None)), Eterm::NIL);
+                let scope2 = s2.scope.clone();
+                let runner2 = scheduler::lookup(s2.runner.pid_id()).unwrap();
+                while !scope2.island().queue.lock().unwrap().idle {
+                    sched.turn(runner2.clone(), abi::CONTEXT_REDS, std::ptr::null_mut());
+                }
+                assert_eq!(runner2.sh.state.load(Ordering::SeqCst), ST_WAITING);
+                unsafe { runner2.proc_mut() }.ctx.reds_left.set(-10_000_000);
+                {
+                    let _in = enter(ScopeRef::new(&scope2));
+                    crate::account::other(5 * MB as i64);
+                    crate::account::other(-5 * MB as i64);
+                }
+                assert_eq!(runner2.sh.state.load(Ordering::SeqCst), ST_RUNNABLE);
+                let mut turns2 = 0;
+                while turns2 <= MAX_TURNS {
+                    turns2 += 1;
+                    sched.turn(runner2.clone(), abi::CONTEXT_REDS, std::ptr::null_mut());
+                    if runner2.sh.state.load(Ordering::SeqCst) == ST_EXITED
+                        && unsafe { runner2.proc_mut() }.exit_state.is_none()
+                    {
+                        break;
+                    }
+                }
+                assert_eq!(scope2.process_count(), 0);
+                assert_eq!(scope2.account().used(), 0);
+                tx.send((turns1, turns2)).unwrap();
+                let (_keep, hold) = channel::<()>();
+                let _ = hold.recv();
+            }, SpawnOpts::default(), None);
+            let (turns1, turns2) = rx.recv().unwrap();
+            assert!(turns1 <= MAX_TURNS, "killed confined scope took {turns1} turns (limit {MAX_TURNS})");
+            assert!(turns2 <= MAX_TURNS, "over-limit idle confined scope took {turns2} turns (limit {MAX_TURNS})");
+        });
+    }
+
+    #[test]
+    fn debt_only_scope_turn_charges_full_quantum() {
+        run_isolated("scope::runner::tests::debt_only_scope_turn_charges_full_quantum", || {
+            use std::sync::atomic::AtomicUsize;
+            scheduler::start(scheduler::Config { schedulers: 1, ..Default::default() });
+            let (tx, rx) = channel();
+            let steps = Arc::new(AtomicUsize::new(0));
+            let steps_child = Arc::clone(&steps);
+            scheduler::spawn_rust(move |h| {
+                let sched = &runtime().schedulers[0];
+                let s = open_plain(h.process(), 64 * MB, body(move |h| loop {
+                    steps_child.fetch_add(1, Ordering::Relaxed);
+                    h.yield_now();
+                }), Eterm::NIL);
+                let runner = scheduler::lookup(s.runner.pid_id()).unwrap();
+                // Start the child once so the runner is live and not ending.
+                sched.turn(runner.clone(), QUANTUM, std::ptr::null_mut());
+                let ran_before = steps.load(Ordering::Relaxed);
+                assert!(ran_before >= 1);
+
+                // Put the runner 3 quanta in debt. Each debt-only turn must report a full
+                // quantum to its caller (outer scope or Wasm step) without double-charging
+                // `p.reductions` or running the child early.
+                let reds_before = unsafe {
+                    let p = runner.proc_mut();
+                    p.ctx.reds_left.set(-3 * QUANTUM);
+                    p.reductions
+                };
+                let mut spent = 0u64;
+                let mut turns = 0usize;
+                while spent < (3 * QUANTUM) as u64 {
+                    let used = sched.turn(runner.clone(), QUANTUM, std::ptr::null_mut());
+                    assert_eq!(used, QUANTUM as u64, "debt-only turn {turns} reported {used}");
+                    spent += used;
+                    turns += 1;
+                }
+                assert_eq!(turns, 3);
+                assert_eq!(steps.load(Ordering::Relaxed), ran_before);
+                let (left_after_debt, reds_after_debt) = unsafe {
+                    let p = runner.proc_mut();
+                    (p.ctx.reds_left.get(), p.reductions)
+                };
+                assert_eq!(left_after_debt, 0);
+                assert_eq!(reds_after_debt, reds_before);
+
+                // The next turn has positive budget and advances the child.
+                sched.turn(runner.clone(), QUANTUM, std::ptr::null_mut());
+                assert!(steps.load(Ordering::Relaxed) > ran_before);
+                tx.send(()).unwrap();
+                let (_keep, hold) = channel::<()>();
+                let _ = hold.recv();
+            }, SpawnOpts::default(), None);
+            rx.recv().unwrap();
         });
     }
 }

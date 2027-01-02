@@ -8,7 +8,7 @@ use crate::program;
 pub(crate) fn on_resume(p: &mut Process) {
     let Some(stack) = &p.stack else { return };
     let depth = stack.live_bytes(p.ctx.saved_sp());
-    if depth < M || p.ctx.reds_left <= 0 {
+    if depth < M || p.ctx.reds_left.get() <= 0 {
         return;
     }
     let pos = usize::MAX - depth;
@@ -64,12 +64,12 @@ unsafe extern "C" fn hit(ctx: *mut ProcessCtx, sp: u32) -> *mut u64 {
     header.continuation = mark.pc as u32;
     p.ctx.set_saved_sp(sp as usize);
     p.ctx.set_saved_pc(beamc_wasm_abi::site_id(header.site) as usize);
-    p.ctx.reds_left -= marks.settle(mark.cfa);
+    p.ctx.reds_left.set(p.ctx.reds_left.get().saturating_sub(marks.settle(mark.cfa)));
     if boundary(p) - mark.cfa > D {
         let walked = place(p, mark.cfa, K, D + 1);
-        p.ctx.reds_left -= reds_for_ns(walked as u64 * LOOKUP_NS);
+        p.ctx.reds_left.set(p.ctx.reds_left.get().saturating_sub(reds_for_ns(walked as u64 * LOOKUP_NS)));
     }
-    if p.ctx.reds_left > 0 {
+    if p.ctx.reds_left.get() > 0 {
         return core::ptr::null_mut();
     }
     let marks = p.return_marks.as_mut().unwrap();

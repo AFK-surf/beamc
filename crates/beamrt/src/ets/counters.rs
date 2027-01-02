@@ -20,6 +20,7 @@ impl Atomics {
         if !arity.checked_mul(size_of::<AtomicI64>()).is_some_and(crate::scope::has_room) {
             return Err(Badarg);
         }
+        crate::work::count(arity, crate::work::HEAP_WORDS);
         Ok(Atomics {
             cells: (0..arity).map(|_| AtomicI64::new(0)).collect(),
             signed,
@@ -165,6 +166,7 @@ impl Counters {
         if !size.checked_mul(stripes * size_of::<Stripe>()).is_some_and(crate::scope::has_room) {
             return Err(Badarg);
         }
+        crate::work::count(size * stripes * size_of::<Stripe>() / 8, crate::work::HEAP_WORDS);
         Ok(Counters {
             cells: (0..size * stripes)
                 .map(|_| Stripe(AtomicI64::new(0)))

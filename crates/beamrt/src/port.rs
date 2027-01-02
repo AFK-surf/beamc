@@ -1315,7 +1315,7 @@ mod host_queue {
             // `!`: the send has returned. Its sender is suspended at its next reduction check
             // (`scheduler::prepare_slice`), so it adds at most the sends of the straight-line
             // code before that check.
-            p.ctx.reds_left = p.ctx.reds_left.min(0);
+            p.ctx.reds_left.set(p.ctx.reds_left.get().min(0));
             return Ok(true);
         }
         Err(wait(p, HostWait(Some(slot))))

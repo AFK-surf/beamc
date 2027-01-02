@@ -55,8 +55,13 @@ impl KeyOrder for Exact {
     }
 }
 impl KeyOrder for Equal {
+    #[inline]
     fn cmp(a: Term, b: Term) -> Ordering {
-        heap::compare(a, b)
+        let (a, b) = (Eterm(a), Eterm(b));
+        if a.is_small() && b.is_small() {
+            return a.small_value().cmp(&b.small_value());
+        }
+        crate::term::work_cmp(a, b, false)
     }
 }
 
@@ -994,26 +999,34 @@ impl Table {
     /// Approximate memory in words (`ets:info(T, memory)`).
     pub fn memory_words(&self) -> usize {
         let mut w = 0;
-        crate::scope::pass_wide(self.size());
-        self.fold(|o| w += o.heap_words() + 4);
+        let size = self.size();
+        if !crate::scope::pass_wide(size) {
+            return 0;
+        }
+        self.fold(size > scope::WIDE, |o| w += o.heap_words() + 4);
         w
     }
 
-    fn fold(&self, mut f: impl FnMut(&OwnedTerm)) {
+    fn fold(&self, guarded: bool, mut f: impl FnMut(&OwnedTerm)) {
+        let mut scanned = 0;
         match &self.store {
             Store::Hashed { shards, .. } => {
                 for s in shards.iter() {
-                    for objs in s.read().unwrap_or_else(|e| e.into_inner()).values() {
+                    let shard = s.read().unwrap_or_else(|e| e.into_inner());
+                    scanned += shard.slot_count();
+                    for objs in shard.values() {
+                        scanned += objs.len() - 1;
                         objs.as_slice().iter().for_each(&mut f);
                     }
                 }
             }
-            Store::Ordered(m) => m
-                .read()
-                .unwrap_or_else(|e| e.into_inner())
-                .iter()
-                .for_each(|e| f(e.obj())),
+            Store::Ordered(m) => {
+                let tree = m.read().unwrap_or_else(|e| e.into_inner());
+                scanned = tree.len();
+                tree.iter().for_each(|e| f(e.obj()));
+            }
         }
+        crate::work::after_pass(scanned, crate::work::ELEMENTS, guarded);
     }
 
     // ----- writes -----------------------------------------------------------
@@ -1105,6 +1118,7 @@ impl Table {
                     let mut set = m.write().unwrap_or_else(|e| e.into_inner());
                     // `replace` swaps both the stored key (e.g. `{3.0, _}` replacing `{3, _}`)
                     // and the object in a single B-tree traversal.
+                    crate::work::ordered_search(set.len());
                     if set.replace(entry).is_none() {
                         self.size.add(1);
                     }
@@ -1112,12 +1126,14 @@ impl Table {
                     let mut set = m.write().unwrap_or_else(|e| e.into_inner());
                     if only_new {
                         for &k in keys {
+                            crate::work::ordered_search(set.len());
                             if set.contains(KeyRef::<Equal>::new(&k)) {
                                 return Ok(false);
                             }
                         }
                     }
                     for &o in while_there_is_room(objs.iter()) {
+                        crate::work::ordered_search(set.len());
                         if set.replace(OrderedEntry::new(o, keypos)).is_none() {
                             self.size.add(1);
                         }
@@ -1217,11 +1233,11 @@ impl Table {
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(h, key)
             }
-            Store::Ordered(m) => m
-                .write()
-                .unwrap_or_else(|e| e.into_inner())
-                .take(KeyRef::<Equal>::new(&key))
-                .map(|e| Objs::One(e.into_obj())),
+            Store::Ordered(m) => {
+                let mut tree = m.write().unwrap_or_else(|e| e.into_inner());
+                crate::work::ordered_search(tree.len());
+                tree.take(KeyRef::<Equal>::new(&key)).map(|e| Objs::One(e.into_obj()))
+            }
         };
         if let Some(objects) = &removed {
             self.size.add(-(objects.len() as isize));
@@ -1548,11 +1564,15 @@ impl Table {
                     .read()
                     .unwrap_or_else(|e| e.into_inner());
                 let objs = shard.get(h, key).map_or(&[][..], Objs::as_slice);
-                crate::scope::pass_wide(objs.len());
+                if !crate::scope::pass_wide(objs.len()) {
+                    return Err(Refused.into());
+                }
+                crate::work::after_pass(objs.len(), crate::work::BAG_OBJECTS, objs.len() > scope::WIDE);
                 Ok(read(objs))
             }
             Store::Ordered(m) => {
                 let tree = m.read().unwrap_or_else(|e| e.into_inner());
+                crate::work::ordered_search(tree.len());
                 Ok(read(
                     tree.get(KeyRef::<Equal>::new(&key))
                         .map_or(&[], |e| core::slice::from_ref(e.obj())),
@@ -1628,10 +1648,11 @@ impl Table {
                     .unwrap_or_else(|e| e.into_inner())
                     .contains(h, key)
             }
-            Store::Ordered(m) => m
-                .read()
-                .unwrap_or_else(|e| e.into_inner())
-                .contains(KeyRef::<Equal>::new(&key)),
+            Store::Ordered(m) => {
+                let tree = m.read().unwrap_or_else(|e| e.into_inner());
+                crate::work::ordered_search(tree.len());
+                tree.contains(KeyRef::<Equal>::new(&key))
+            }
         })
     }
 
@@ -1639,7 +1660,7 @@ impl Table {
     pub fn tab2list(&self, caller: Term, out: &mut Heap) -> Result<Vec<Term>, EtsError> {
         self.check(caller, false)?;
         let mut v = Vec::with_capacity(self.size());
-        self.fold(|o| v.push(heap::copy_term(o.term(), out)));
+        self.fold(false, |o| v.push(heap::copy_term(o.term(), out)));
         Ok(v)
     }
 
@@ -1852,7 +1873,7 @@ impl Table {
             }
             return;
         }
-        self.fold(f);
+        self.fold(false, f);
     }
 
     /// `ets:select/2`.

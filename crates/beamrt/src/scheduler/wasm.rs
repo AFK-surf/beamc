@@ -57,7 +57,9 @@ pub(crate) fn step(now_ms: u64, mut budget: u64) -> StepResult {
         let share = timer_share(budget, sched.len.load(Ordering::Relaxed) != 0);
         let fired = sched.run_timers(runtime, timer_limit(share, timers_fired));
         timers_fired |= fired != 0;
-        budget -= (fired as u64 * TIMER_FIRE_REDS).min(share);
+        let timers = fired as u64 * TIMER_FIRE_REDS;
+        crate::wasm::STEP_REDS.set(crate::wasm::STEP_REDS.get().saturating_add(timers));
+        budget -= timers.min(share);
         if budget == 0 && (sched.len.load(Ordering::Relaxed) != 0 || sched.timers_due(runtime)) {
             return StepResult::more_work();
         }
@@ -85,7 +87,9 @@ pub(crate) fn step(now_ms: u64, mut budget: u64) -> StepResult {
         };
         let _in = scope::enter(pr.scope());
         sched.wall_time.begin();
-        budget = budget.saturating_sub(sched.turn(pr, budget.min(slice_limit as u64) as i64));
+        let spent = sched.turn(pr, budget.min(slice_limit as u64) as i64);
+        crate::wasm::STEP_REDS.set(crate::wasm::STEP_REDS.get().saturating_add(spent));
+        budget = budget.saturating_sub(spent);
         sched.wall_time.end();
     }
 }

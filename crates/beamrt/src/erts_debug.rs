@@ -228,6 +228,7 @@ pub(crate) fn map_info(p: &mut Process, args: &[Eterm]) -> BifResult {
         *bucket += 1;
         stack.extend(children.iter().map(|&child| (Eterm(child), next_level)));
     }
+    crate::work::count(leaves.iter().sum::<u64>() as usize, crate::work::ELEMENTS);
     let buckets = bitmaps
         .iter()
         .rposition(|n| *n != 0)
@@ -299,7 +300,7 @@ pub(crate) fn get_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
     }
     match atom_name(args[0]) {
         "available_internal_state" => return Ok(Eterm::TRUE),
-        "reds_left" => return Ok(Eterm::small(p.ctx.reds_left.max(0))),
+        "reds_left" => return Ok(Eterm::small(p.ctx.reds_left.get().max(0))),
         // Timers the schedulers' wheels hold, and `receive ... after` timers found dead in
         // them (beamrt-specific).
         "timer_wheel_len" => {
@@ -385,7 +386,7 @@ pub(crate) fn set_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
                 .and_then(|n| n.to_i64())
                 .ok_or_else(Exc::badarg)?;
             if (0..=abi::CONTEXT_REDS).contains(&n) {
-                p.ctx.reds_left = n;
+                p.ctx.reds_left.set(n);
             }
             Ok(Eterm::TRUE)
         }

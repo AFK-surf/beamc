@@ -14,6 +14,20 @@ const bytes = readFileSync(reactorPath);
 assert(WebAssembly.validate(bytes));
 const module = new WebAssembly.Module(bytes);
 const budget = 4000n;
+// Indivisible operations bill one expanded tree or one live heap, at
+// eight words per reduction. Allow the final 64 KiB copy chunk at
+// 1 KiB per reduction. Wall times below are diagnostic.
+const fixedWork = 64;
+const singleTraversal = {
+  shared: Math.ceil((2 ** 15 - 1) * 3 / 8),
+  miss: 0,
+  signals: 0,
+  gc: 32768 * 2 / 8,
+};
+let largestChargeMs = 0;
+let slowestMs = 0;
+let largestCharge = 0n;
+let totalCharge = 0n;
 const maxStepMs = 50;
 const maxTickerGap = 3;
 let clock = 0n;
@@ -109,6 +123,19 @@ while (exitCode === undefined) {
   const before = performance.now();
   const result = wasm.beamrt_wasm_step(clock, budget);
   const wall = performance.now() - before;
+  if (mode === "meter") {
+    const spent = wasm.beamrt_wasm_last_step_reds();
+    const limit = budget + BigInt(singleTraversal[only[0]] + fixedWork);
+    // Pending: a receiver still takes its whole signal snapshot. Keep
+    // measuring it here and enforce its separate scale test in scheduler.rs.
+    if (only[0] !== "signals") assert(spent <= limit, `${only[0]} step ${stepNumber}: ${spent} > ${limit}`);
+    if (spent > largestCharge) {
+      largestCharge = spent;
+      largestChargeMs = wall;
+    }
+    slowestMs = Math.max(slowestMs, wall);
+    totalCharge += spent;
+  }
   // In bulk mode a step's cost is its wall time unless the process ran for less than that
   // (a busy machine preempts a 2 ms step for 100 ms); CPU time also counts Node's
   // background threads, so the smaller of the two is the step's own work. Time the step
@@ -189,6 +216,13 @@ if (mode === "bulk" || mode === "oom") {
   };
   const levels = ["live_1000", "live_10000", "live_100000"].map(mean);
   console.log(JSON.stringify({ mode, stepMs: levels.map(ms => Number(ms.toFixed(4))), initialBytes, peak }));
+} else if (mode === "meter") {
+  assert(results.includes("meter_done"));
+  assert(totalCharge > budget, `unmetered case ${only[0]}: ${totalCharge}`);
+  console.log(JSON.stringify({
+    mode, only, bound: only[0] === "signals" ? "pending" : "checked", largest: Number(largestCharge), total: Number(totalCharge),
+    largestChargeMs, slowestMs, steps: stepNumber,
+  }));
 } else if (mode === "frozen") {
   assert(more > 0);
   assert.equal(frozenWaits, 4);
