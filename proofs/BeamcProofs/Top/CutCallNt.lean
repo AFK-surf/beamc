@@ -485,6 +485,7 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     obtain ⟨pos, hpos, hsh⟩ := htr_pos
     obtain ⟨f', n', _, l_rerr, l_chk, target, hf', h0, -, h2_rerr, h3, h4, ⟨op5, h5, hcmp⟩, h6, hnp⟩ := trampShapeAt_inv hsh
     rw [deref_val] at h0 h2_rerr h3 h4 h5 h6
+    have hg := (List.getElem?_eq_some_iff.mp hmf).1
     have hrerr_not_prop : mach_verify.segprod.prop_block (W g).p0 (W g).mf l_rerr ≠ ok true := by
       intro hpb
       have hsh_rerr := trampShapeAt_rerr hsh (by rwa [deref_val]) (by rwa [deref_val])
@@ -495,9 +496,9 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       have X := A.calls g hg
       have heq_lab := BeamcProofs.RouteB.Checker.LabelTables.labelPos_of_scan (em.symm ▸ hlab) X.scan
       have hlp_eq : lp = atPos := Option.some.inj (hlp.symm.trans (heq_lab l_rerr atPos hatPos))
-      subst hlp_eq
+      rw [hlp_eq] at hblk
       have hmov7_not_label : ∀ x, op7 ≠ .Label x := by
-        intro x hx; subst hx; cases hmov7
+        intro x hx; subst hx; simp [mach_verify.segprod.is_mov_value] at hmov7
       have hcmp5_not_label : ∀ x, op5 ≠ .Label x := by
         intro x hx; subst hx; simp [mach_verify.segprod.is_cmp_value] at hcmp
       have hcmp5_not_ret : op5 ≠ .Ret := by
@@ -512,7 +513,7 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
         have hlt : atPos.val + 1 < i0 := by omega
         obtain ⟨x, hx, -⟩ := hncl0 _ hlt (by omega)
         rw [hop7] at hx; exact hmov7_not_label x (Option.some.inj hx)
-      subst hi0_eq
+      rw [hi0_eq] at hcases
       have ncl_no_jmp : ∀ {a b}, BeamcProofs.CertCheck.SegprodSound.NCL (W g).p0 mf a b →
           a < atPos.val + 2 → atPos.val + 2 < b → False := by
         intro a b hn ha hb
@@ -527,7 +528,7 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
           tgt ≠ mach_verify.segprod.NOPOS → tgt.val = pos.val + 4 := by
         intro tgt htgt hnp
         obtain ⟨below, uniq⟩ := labels_of (progStruct_of_cut h) hmf
-        have hlp_ok := BeamcProofs.CertCheck.SegprodLabelPos.labelPosOK_of_lp
+        have hlp_ok := BeamcProofs.CertCheck.SegprodTrace.labelPosOK_of_lp
           (lp_of (A.acc g hg) (A.calls g hg)) below l_chk
         have h1 : BeamcProofs.CertCheck.SegprodTrace.LabelAt mf.ops.val l_chk tgt.val := by
           have := hlp_ok (by
