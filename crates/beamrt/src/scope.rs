@@ -46,7 +46,7 @@ use std::collections::HashMap;
 use std::ops::{Deref, Range};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, Weak};
 
 pub(crate) const REG_SHARDS: usize = 64;
 const _: () = assert!(REG_SHARDS.is_power_of_two());
@@ -464,17 +464,22 @@ pub(crate) fn make_ready(pr: ProcRef) {
     let prio = pr.sh.priority.load(Ordering::Relaxed) as usize % PRIORITIES;
     let mut queue = island.queue.lock().unwrap_or_else(|e| e.into_inner());
     queue.ready.push(prio, pr);
-    let idle = std::mem::take(&mut queue.idle);
-    drop(queue);
-    if idle {
-        island.wake_runner();
-    }
+    island.wake_waiting(queue);
 }
 
 impl Island {
     /// Leaves `request` to the runner, which sees to it after the turn of the process that asks.
     fn request(&self, request: border::Request) {
         self.requests.lock().unwrap_or_else(|e| e.into_inner()).push(request);
+    }
+
+    /// Has the runner look at the scope if it waits. If it does not, it looks once more before it does.
+    fn wake_waiting(&self, mut queue: MutexGuard<Queue>) {
+        let idle = std::mem::take(&mut queue.idle);
+        drop(queue);
+        if idle {
+            self.wake_runner();
+        }
     }
 
     /// Has the runner look at the scope.
@@ -671,8 +676,14 @@ fn leave(outside: Outside) {
     drop(crate::ets::swap_recent_tables(outside.tables));
     crate::atom::put_name_cache(outside.names);
     settle_signals();
-    CURRENT.with(|c| c.set(outside.scope));
+    let left = CURRENT.with(|c| c.replace(outside.scope));
     drop(outside.line);
+    // The limit may have been passed by what is no process's turn, such as a timer's message. The runner
+    // does not hear of it otherwise.
+    if let Some(scope) = left.filter(|scope| scope.account.as_ref().is_some_and(|account| account.is_over())) {
+        let island = scope.island();
+        island.wake_waiting(island.queue.lock().unwrap_or_else(|e| e.into_inner()));
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
