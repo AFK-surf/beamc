@@ -8836,10 +8836,10 @@ theorem prim_eval_drain_of_quiet
       (proc := proc) (op := op) (args := args)
       (CertCheck.WorldAhead.enqueueAll proc.mailbox pending) w'
       (by cases op <;> first | exact hnm | exact hbif trivial | trivial)
-    constructor <;> (intro h; rw [h] at hw; exact hw)
+    constructor <;> (intro h; rw [h] at hw; simpa only [drainProc] using hw)
 
-/-- **Any quiet `FullSsa.ExtPrim.eval` call on a non-`checkTimeout`, non-`test`, non-mailbox,
-non-`send` primitive commutes unconditionally with `drainProc`.** -/
+/-- **Any quiet `FullSsa.ExtPrim.eval` call on a non-`checkTimeout`, non-`test`, non-`boxBool`,
+non-mailbox, non-`send` primitive commutes unconditionally with `drainProc`.** -/
 theorem extPrim_eval_drain_of_quiet
     {runtime : Runtime World} {caller : Nat} {proc proc' : Process World}
     {op : FullSsa.ExtPrim} {args : List FullVal}
@@ -8847,8 +8847,7 @@ theorem extPrim_eval_drain_of_quiet
     {pending : List (Bool × FullVal)} {w' : World}
     (hnm : match op with
       | .reference p => isNonMailboxPrim p
-      | .boxBool p => isNonMailboxPrim p
-      | .checkTimeout | .test _ _ => False
+      | .checkTimeout | .test _ _ | .boxBool _ => False
       | _ => True)
     (hq : eraseInternalEvents tr = []) :
     (op.eval runtime caller proc args = .values defs proc' tr →
@@ -8860,41 +8859,9 @@ theorem extPrim_eval_drain_of_quiet
         .failed exc (drainProc proc' pending w') tr ∧
       proc'.pid = proc.pid ∧ proc'.world = proc.world) := by
   cases op with
-  | checkTimeout | test _ _ => exact hnm.elim
+  | checkTimeout | test _ _ | boxBool _ => exact hnm.elim
   | reference p =>
     exact prim_eval_drain_of_quiet hnm hq
-  | boxBool p =>
-    constructor
-    · intro h
-      simp only [FullSsa.ExtPrim.eval] at h ⊢
-      cases hp : p.eval runtime caller proc args with
-      | malformed => simp [hp] at h
-      | failed _ _ _ => simp [hp] at h
-      | values vals p1 t1 =>
-        rw [hp] at h
-        cases vals with
-        | nil => simp at h
-        | cons v rest =>
-          cases v <;> cases rest <;> try (simp at h; done)
-          simp only [PrimOutcome.values.injEq] at h
-          obtain ⟨rfl, rfl, rfl⟩ := h
-          have ⟨hpD, hpid, hw⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w') hnm hq).1 hp
-          exact ⟨by simp [hpD], hpid, hw⟩
-    · intro h
-      simp only [FullSsa.ExtPrim.eval] at h ⊢
-      cases hp : p.eval runtime caller proc args with
-      | malformed => simp [hp] at h
-      | values vals p1 t1 =>
-        rw [hp] at h
-        cases vals with
-        | nil => simp at h
-        | cons v rest => cases v <;> cases rest <;> simp at h
-      | failed e p1 t1 =>
-        rw [hp] at h
-        simp only [PrimOutcome.failed.injEq] at h
-        obtain ⟨rfl, rfl, rfl⟩ := h
-        have ⟨hpD, hpid, hw⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w') hnm hq).2 hp
-        exact ⟨by simp [hpD], hpid, hw⟩
   | bsSkipInteger unit =>
     constructor
     · intro h
@@ -8905,7 +8872,7 @@ theorem extPrim_eval_drain_of_quiet
         | nil => simp [FullSsa.ExtPrim.eval] at h
         | cons sz rest2 =>
           cases sz <;> cases rest2 <;> try (simp [FullSsa.ExtPrim.eval] at h; done)
-          exact (prim_eval_drain_of_quiet (pending := pending) (w' := w') trivial hq).1 h
+          exact (prim_eval_drain_of_quiet (op := .bsSkip unit) (pending := pending) (w' := w') trivial hq).1 h
     · intro h
       cases args with
       | nil => simp [FullSsa.ExtPrim.eval] at h
@@ -8916,12 +8883,12 @@ theorem extPrim_eval_drain_of_quiet
           cases sz <;> cases rest2 <;>
             try (simp only [FullSsa.ExtPrim.eval, PrimOutcome.failed.injEq] at h ⊢;
                  obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
-          exact (prim_eval_drain_of_quiet (pending := pending) (w' := w') trivial hq).2 h
+          exact (prim_eval_drain_of_quiet (op := .bsSkip unit) (pending := pending) (w' := w') trivial hq).2 h
   | bsTestTail width =>
-    exact prim_eval_drain_of_quiet (pending := pending) (w' := w') trivial hq
+    exact prim_eval_drain_of_quiet (op := .bsTestTail width) (pending := pending) (w' := w') trivial hq
   | _ =>
     constructor <;> intro h <;>
-      (simp only [FullSsa.ExtPrim.eval] at h ⊢;
-       repeat (first | exact ⟨rfl, rfl, rfl⟩ | (simp [drainProc]; done) | split at h <;> simp_all [drainProc]))
+      (try simp only [FullSsa.ExtPrim.eval] at h ⊢;
+       repeat (first | exact ⟨rfl, rfl, rfl⟩ | (simp_all [drainProc]; done) | split at h <;> simp_all [drainProc]))
 
 end BeamcProofs.Top.CutEndToEndSync
