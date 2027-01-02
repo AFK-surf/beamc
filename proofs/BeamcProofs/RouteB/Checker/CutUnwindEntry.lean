@@ -121,7 +121,7 @@ theorem unwW_entry_raise {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.Abi
     (h0 : pcs[0]? = some (σt.m.pc + 1)) (hj0 : ∀ l, ops[σt.m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ a imm, ops[σt.m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue)
     (hpend : σt.proc.pendingExit = none)
-    (hfr : ∀ fr ∈ σt.frames, LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
+    (hfr : ∀ fr ∈ σt.frames, CutUnwind.LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
       ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     (hsem : row.sem = .raise) (hres : row.resumes = .next) (hcol : row.collects = false)
     (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
@@ -168,7 +168,7 @@ theorem unwW_entry_bif {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRo
     (h0 : pcs[0]? = some (σt.m.pc + 1)) (hj0 : ∀ l, ops[σt.m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ a imm, ops[σt.m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue)
     (hpend : σt.proc.pendingExit = none)
-    (hfr : ∀ fr ∈ σt.frames, LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
+    (hfr : ∀ fr ∈ σt.frames, CutUnwind.LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
       ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     (hsem : row.sem = .bifDirect) (hres : row.resumes = .next)
     (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
@@ -257,7 +257,7 @@ theorem unwW_entry_applyMfa {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.
     (hc0 : ∀ a imm, ops[σt.m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = 0)
     (hload : Loads ops pcs 0)
     (hpend : σt.proc.pendingExit = none)
-    (hfr : ∀ fr ∈ σt.frames, LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
+    (hfr : ∀ fr ∈ σt.frames, CutUnwind.LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
       ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     (hres : row.resumes = .next)
     (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
@@ -325,7 +325,7 @@ theorem unwW_entry_throws {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.Ab
     (h0 : pcs[0]? = some (σt.m.pc + 1)) (hj0 : ∀ l, ops[σt.m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ r v, Carries ops pcs 0 r v → r = P.arch.retReg ∧ v = MachEv.theNonValue)
     (hpend : σt.proc.pendingExit = none)
-    (hfr : ∀ fr ∈ σt.frames, LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
+    (hfr : ∀ fr ∈ σt.frames, CutUnwind.LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
       ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     (hres : row.resumes = .next)
     (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)

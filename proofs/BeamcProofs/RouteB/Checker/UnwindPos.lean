@@ -135,7 +135,7 @@ theorem code_running (hu : unwW P mabi L j σs σt) : σt.outcome = .running := 
 
 /-- The frames below return to propagation codes. -/
 theorem code_frames (hu : unwW P mabi L j σs σt) :
-    ∀ fr ∈ σt.frames, LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
+    ∀ fr ∈ σt.frames, CutUnwind.LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
       ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp := by
   obtain ⟨_, _, _, _, -, -, -, -, -, -, -, -, -, -, -, h⟩ := hu
   exact h
