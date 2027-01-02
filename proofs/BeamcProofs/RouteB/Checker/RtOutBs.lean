@@ -173,13 +173,8 @@ theorem bs_call_nc_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) v i = ok x →
       v.val[i.val]? = some x := by
     intro v i x hi
-    rw [alloc.vec.Vec.index_slice_index] at hi
-    unfold alloc.vec.Vec.index_usize at hi
-    split at hi
-    · cases hi
-    · rename_i y hy
-      cases Result.ok_injective hi
-      simpa using hy
+    obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok v i x hi
+    exact List.getElem?_eq_getElem hlt
   exact ⟨rfl, rfl, rfl, r1, r2, nMs, nBin, ar1, ar2, hv_idx hr1, hv_idx hr2, hreg1, hreg2, hval2, hcc⟩
 
 /-! ## `atomTrue` / `atomFalse` facts -/
