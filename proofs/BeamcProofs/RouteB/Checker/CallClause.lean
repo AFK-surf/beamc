@@ -458,6 +458,16 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
               (pendFree_stop R0 hi' coh.1 pf) (cret := cret) (fun stp h => onlyR stp (by rwa [hst'] at h)) (by rw [hcr]; rfl) hbar' (by
                 refine BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 gcG hr'.2.2.1 hr'.2.1 ht' hpc' hs' (CS.fwd _ hs')
                   hi' hte' fa2' ?_
+                  (hnoBs := by
+                    intro hopBs
+                    have hlt_stp := I'.lt hc'
+                    have ha : (P.X g).segs.val[ci'.val].steps.val[y'.2.2.1.step.val]? =
+                        some ((P.X g).segs.val[ci'.val].steps.val[y'.2.2.1.step.val]'hlt_stp) :=
+                      List.getElem?_eq_getElem hlt_stp
+                    obtain ⟨imm', args', ro', hk'⟩ := BeamcProofs.RouteB.Checker.CallResume.call_op_ne_prim I' (T.noErr ci' hs') hc' hf H.direct ha
+                    have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi' (by rwa [hst']) hk'
+                    rw [← eop] at hopBs
+                    exact absurd hopBs (by unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_BS_START; decide))
                 intro ⟨hopB, _⟩
                 have hlt_stp := I'.lt hc'
                 have ha : (P.X g).segs.val[ci'.val].steps.val[y'.2.2.1.step.val]? =
@@ -534,6 +544,16 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
               (by rw [hcr]; rfl) hbar' (by
                 refine BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 gcG hr'.2.2.1 hr'.2.1 ht' hpc'' hs' (CS.fwd _ hs')
                   hi' hte' fa2' ?_
+                  (hnoBs := by
+                    intro hopBs
+                    have hlt_stp := I'.lt hc'
+                    have ha : (P.X g).segs.val[ci'.val].steps.val[y'.2.2.1.step.val]? =
+                        some ((P.X g).segs.val[ci'.val].steps.val[y'.2.2.1.step.val]'hlt_stp) :=
+                      List.getElem?_eq_getElem hlt_stp
+                    obtain ⟨imm', args', ro', hk'⟩ := BeamcProofs.RouteB.Checker.CallResume.call_op_ne_prim I' (T.noErr ci' hs') hc' hf H.direct ha
+                    have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi' (by rwa [hst']) hk'
+                    rw [← eop] at hopBs
+                    exact absurd hopBs (by unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_BS_START; decide))
                 intro ⟨hopB, _⟩
                 have hlt_stp := I'.lt hc'
                 have ha : (P.X g).segs.val[ci'.val].steps.val[y'.2.2.1.step.val]? =
