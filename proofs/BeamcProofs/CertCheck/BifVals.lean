@@ -2652,7 +2652,7 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
               (fun u hu => S.raw.row sb (List.mem_of_getElem? hsb) _ (List.mem_of_getElem? hins)
                 (by intros; nofun) u hu)
               (fun j u v hu hv => key2 j u v hu hv)
-          have hvs_eq : vs' = vs_c := BeamcProofs.CertCheck.SameRequest.argsRepr_functional hrepr' hrepr_c
+          have hvs_eq : vs' = vs_c := BeamcProofs.CertCheck.WorldAhead.argsRepr_functional hrepr' hrepr_c
           rwa [← hvs_eq]
         have hmf_repr_c :
             FullRepr (heapView X.arch X.prog σt) (argWord 0) (.atom m_at.val) ∧
@@ -2757,13 +2757,13 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
             have hmw : mg0 = mw0 := UScalar.eq_of_val_eq (by simpa [bne] using hmg0)
             have lt0' : 0 < args.val.length := by simpa using lt0
             rw [List.getElem?_eq_getElem lt0']
-            exact eq0.trans (congrArg some hmw)
+            exact congrArg some (eq0.trans hmw)
           have harg1_eq : args.val[1]? = some fw0 := by
             obtain ⟨lt1, eq1⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hfg_get
             have hfw : fg0 = fw0 := UScalar.eq_of_val_eq (by simpa [bne] using hfg0)
             have lt1' : 1 < args.val.length := by simpa using lt1
             rw [List.getElem?_eq_getElem lt1']
-            exact eq1.trans (congrArg some hfw)
+            exact congrArg some (eq1.trans hfw)
           have enc_val : ∀ {id : U32} {t : U64}, BeamcCore.CertCheck.abi.encode_atom id = ok t →
               t.val = id.val * 64 + 11 := by
             intro id t h
@@ -3884,12 +3884,12 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
             args.val[0]? = some mw ∧ args.val[1]? = some fw ∧
             ssa_sym.sym.Arena.imm a1 i4 = ok (mw, ar1) ∧
             ssa_sym.sym.Arena.imm ar1 i5 = ok (fw, ar2) ∧
-            certcheck_mach.path_check.call_bif_apply_row_loop ar2
+            certcheck_mach.path_check.call_bif_apply_row_loop ar2 X.f z.2.1.env z.2.1.readable z.2.1.lits
               z.2.1.lit_at z.2.1.lits_ep z.2.1.bars z.2.1.next_bar z.2.1.next_pair z.2.1.next_dec
               z.2.1.step z.2.1.epoch z.2.1.bifs z.2.1.mem z.2.1.heap z.2.1.heap0 z.2.1.room z.2.1.bar_res
               z.2.1.decided z.2.1.term_res z.2.1.gc_epochs z.2.1.stack_lo z.2.1.stack_hi z.2.1.alive
               z.2.1.moved z.2.1.past z.2.1.seed z.2.1.lit_tuples z.2.1.src_projs z.2.1.src_proj_words
-              bargs0.deref wz st.epoch true 0#usize = ok (ar3, w1, true) ∧
+              bargs0.deref z.2.2.1 st.epoch true 0#usize = ok (ar3, w1, true) ∧
             certcheck_mach.path_check.instr_sym ar3 X.f (.CallBif dst0 m0 f0 bargs0 exc0) argsv.deref = ok (s3, ar4) ∧
             Fr ar4 ar2' := by
           unfold certcheck_mach.path_check.call_bif_apply_row at hcb0'
@@ -3979,8 +3979,8 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
           have hmw : mg = mw := UScalar.eq_of_val_eq (by simpa [bne] using hmg0)
           have hfw : fg = fw := UScalar.eq_of_val_eq (by simpa [bne] using hfg0)
           refine ⟨i4, i5, mw, fw, ar1, ar2, ar3, w1, s3, ar4, hi4, hi5,
-            by rw [List.getElem?_eq_getElem (by simpa using lt0)]; exact eq0.trans (congrArg some hmw),
-            by rw [List.getElem?_eq_getElem (by simpa using lt1)]; exact eq1.trans (congrArg some hfw),
+            by rw [List.getElem?_eq_getElem (by simpa using lt0)]; exact congrArg some (eq0.trans hmw),
+            by rw [List.getElem?_eq_getElem (by simpa using lt1)]; exact congrArg some (eq1.trans hfw),
             hm, hf, hl, hs3, hfr4m⟩
         obtain ⟨i4, i5, mw, fw, ar1, ar2, ar3, w1, s3, ar4, hi4, hi5, harg0, harg1, hm, hf, hl, hs3, hfr4m⟩ := heq_imm
         have enc_val : ∀ {id : U32} {t : U64}, BeamcCore.CertCheck.abi.encode_atom id = ok t →
