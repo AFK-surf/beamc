@@ -205,7 +205,8 @@ theorem runFactsRel_followed_cut (R0 : Reads)
     guarded dead
 
 /-- On an infinite run, from any boundary `D.At k K ...` there is a strictly later boundary `k'`
-connected by a nonempty `RelSeg srcEdge σ m y σ'` (`0 < m`) with preserved trace accounting. -/
+connected by a nonempty `RelSeg srcEdge σ m y σ'` (`0 < m`) with preserved trace accounting
+and immediate prefix flushing whenever `eraseInternalEvents o ≠ []`. -/
 theorem at_moves_seg {S World : Type} {edge : S → Trace → S → Prop}
     {ends : S → Trace → Final → Prop}
     {srcEdge : FullMachine.State World → Trace → FullMachine.State World → Prop}
@@ -215,15 +216,21 @@ theorem at_moves_seg {S World : Type} {edge : S → Trace → S → Prop}
     (M : MacroStepsCut D) (inf : τ.len = none) :
     ∀ (w : D.W) {k K trace σ o}, D.At k K trace σ o w →
       ∃ k' m y σ' o' w', k < k' ∧ 0 < m ∧ RelSeg srcEdge σ m y σ' ∧
-        D.At k' (K + m) (trace ++ y) σ' o' w' := by
+        D.At k' (K + m) (trace ++ y) σ' o' w' ∧
+        (BeamcProofs.Opt.FullPassSound.eraseInternalEvents o ≠ [] →
+          BeamcProofs.Opt.FullPassSound.eraseInternalEvents o <+:
+            BeamcProofs.Opt.FullPassSound.eraseInternalEvents y) := by
   intro w
   refine D.wf.induction (C := fun w => ∀ {k K trace σ o}, D.At k K trace σ o w →
       ∃ k' m y σ' o' w', k < k' ∧ 0 < m ∧ RelSeg srcEdge σ m y σ' ∧
-        D.At k' (K + m) (trace ++ y) σ' o' w') w ?_
+        D.At k' (K + m) (trace ++ y) σ' o' w' ∧
+        (BeamcProofs.Opt.FullPassSound.eraseInternalEvents o ≠ [] →
+          BeamcProofs.Opt.FullPassSound.eraseInternalEvents o <+:
+            BeamcProofs.Opt.FullPassSound.eraseInternalEvents y)) w ?_
   intro w ih k K trace σ o ⟨p, r, e⟩
   obtain ⟨k', hk, hB', hno⟩ := M.later inf k
   have hin' : InLen τ.len k' := fun m e => by rw [inf] at e; cases e
-  obtain ⟨n, y, σ', o', w', q, r', e', hw, -⟩ := D.next r hk hB' hno hin'
+  obtain ⟨n, y, σ', o', w', q, r', e', hw, hfl⟩ := D.next r hk hB' hno hin'
   have hat' : D.At k' (K + n) (trace ++ y) σ' o' w' := by
     refine ⟨p.append q, r', ?_⟩
     have hsplit : runEvents τ.ev k' =
@@ -238,12 +245,20 @@ theorem at_moves_seg {S World : Type} {edge : S → Trace → S → Prop}
   by_cases hn : n = 0
   · subst hn
     have hdec := hw rfl
-    obtain ⟨k'', m, y', σ'', o'', w'', hk'', hm, q', hat''⟩ := ih w' hdec hat'
+    obtain ⟨k'', m, y', σ'', o'', w'', hk'', hm, q', hat'', hfl'⟩ := ih w' hdec hat'
     have hq_nil : σ = σ' ∧ y = [] := by cases q with | nil _ => exact ⟨rfl, rfl⟩
     obtain ⟨rfl, rfl⟩ := hq_nil
-    refine ⟨k'', m, y', σ'', o'', w'', Nat.lt_trans hk hk'', hm, q', ?_⟩
-    simpa only [Nat.add_zero, List.append_nil] using hat''
-  · exact ⟨k', n, y, σ', o', w', hk, Nat.pos_of_ne_zero hn, q, hat'⟩
+    refine ⟨k'', m, y', σ'', o'', w'', Nat.lt_trans hk hk'', hm, q', ?_, fun hne => ?_⟩
+    · simpa only [Nat.add_zero, List.append_nil] using hat''
+    · have hpref : BeamcProofs.Opt.FullPassSound.eraseInternalEvents o <+:
+          BeamcProofs.Opt.FullPassSound.eraseInternalEvents o' := by
+        have := congrArg (List.take (BeamcProofs.Opt.FullPassSound.eraseInternalEvents o).length) e'
+        rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, List.nil_append] at e'
+        exact ⟨_, (by rw [← e', BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append])⟩
+      have hne' : BeamcProofs.Opt.FullPassSound.eraseInternalEvents o' ≠ [] := by
+        intro hz; rw [hz] at hpref; exact hne (List.eq_nil_of_prefix_nil hpref)
+      exact hpref.trans (hfl' hne')
+  · exact ⟨k', n, y, σ', o', w', hk, Nat.pos_of_ne_zero hn, q, hat', fun hne => hfl hne (Nat.pos_of_ne_zero hn)⟩
 
 /-- Construct an infinite chain of nonempty `RelSeg` steps from an infinite `BoundariesCut`
 trajectory (`τ.len = none`), starting at `σ0` (`k 0 = 0`, `trace 0 = []`). -/
@@ -262,7 +277,9 @@ theorem chain_of_boundariesCut {S World : Type} {edge : S → Trace → S → Pr
       (∀ i, 0 < m i) ∧
       (∀ i, RelSeg srcEdge (σ i) (m i) (y i) (σ (i + 1))) ∧
       (∀ i, trAcc (i + 1) = trAcc i ++ y i) ∧
-      (∀ i, D.At (k i) (K i) (trAcc i) (σ i) (o i) (w i)) := by
+      (∀ i, D.At (k i) (K i) (trAcc i) (σ i) (o i) (w i)) ∧
+      (∀ i, BeamcProofs.Opt.FullPassSound.eraseInternalEvents (o i) <+:
+        BeamcProofs.Opt.FullPassSound.eraseInternalEvents (y i)) := by
   classical
   have hstart : ∃ K0 tr0 σ' o0 w0, D.At 0 K0 tr0 σ' o0 w0 ∧ σ' = σ0 ∧ tr0 = [] := by
     obtain ⟨w0, r0⟩ := D.start
@@ -272,7 +289,9 @@ theorem chain_of_boundariesCut {S World : Type} {edge : S → Trace → S → Pr
     PLift (D.At k K tr s o w)
   let step : ∀ (st : St), Σ (m : Nat) (y : Trace) (st' : St),
       PLift (st.1 < st'.1 ∧ 0 < m ∧ RelSeg srcEdge st.2.2.2.1 m y st'.2.2.2.1 ∧
-        st'.2.2.1 = st.2.2.1 ++ y) := by
+        st'.2.2.1 = st.2.2.1 ++ y ∧
+        BeamcProofs.Opt.FullPassSound.eraseInternalEvents st.2.2.2.2.1 <+:
+          BeamcProofs.Opt.FullPassSound.eraseInternalEvents y) := by
     intro ⟨k, K, tr, s, o, w, ⟨hat⟩⟩
     have hex := at_moves_seg M inf w hat
     let k' := Classical.choose hex
@@ -287,8 +306,11 @@ theorem chain_of_boundariesCut {S World : Type} {edge : S → Trace → S → Pr
     have h5 := Classical.choose_spec h4
     let w' := Classical.choose h5
     have hspec := Classical.choose_spec h5
-    exact ⟨m, y, ⟨k', K + m, tr ++ y, σ', o', w', ⟨hspec.2.2.2⟩⟩,
-      ⟨hspec.1, hspec.2.1, hspec.2.2.1, rfl⟩⟩
+    refine ⟨m, y, ⟨k', K + m, tr ++ y, σ', o', w', ⟨hspec.2.2.2.1⟩⟩,
+      ⟨hspec.1, hspec.2.1, hspec.2.2.1, rfl, ?_⟩⟩
+    by_cases hne : BeamcProofs.Opt.FullPassSound.eraseInternalEvents o = []
+    · rw [hne]; exact ⟨_, rfl⟩
+    · exact hspec.2.2.2.2 hne
   let seq : Nat → St := Nat.rec ⟨0, K0, tr0, σ0', o0, w0, ⟨hat0⟩⟩ (fun _ cur => (step cur).2.2.1)
   refine ⟨fun i => (seq i).1, fun i => (seq i).2.1, fun i => (seq i).2.2.1,
     fun i => (seq i).2.2.2.1, fun i => (seq i).2.2.2.2.1, fun i => (seq i).2.2.2.2.2.1,
@@ -297,7 +319,8 @@ theorem chain_of_boundariesCut {S World : Type} {edge : S → Trace → S → Pr
     fun i => (step (seq i)).2.2.2.down.1,
     fun i => (step (seq i)).2.2.2.down.2.1,
     fun i => (step (seq i)).2.2.2.down.2.2.1,
-    fun i => (step (seq i)).2.2.2.down.2.2.2,
-    fun i => (seq i).2.2.2.2.2.2.down⟩
+    fun i => (step (seq i)).2.2.2.down.2.2.2.1,
+    fun i => (seq i).2.2.2.2.2.2.down,
+    fun i => (step (seq i)).2.2.2.down.2.2.2.2⟩
 
 end BeamcProofs.Top.CutSelHopSync
