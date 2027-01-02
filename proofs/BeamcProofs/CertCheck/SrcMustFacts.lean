@@ -1678,7 +1678,9 @@ theorem smf_step_instr_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   unfold certcheck_mach.path_check.smf_step_instr at h
   rw [bind_eq_ok] at h; obtain ⟨st1, htag, h⟩ := h
   rw [bind_eq_ok] at h; obtain ⟨⟨r1, smf1⟩, -, h⟩ := h
-  dsimp only at h
+  change (if (r1 != 3#u8) = true then ok (r1, ar, st1, smf1) else do
+    let (r2, ar1, smf2) ← certcheck_mach.path_check.smf_step_pure ar f smf1 ins
+    ok (r2, ar1, st1, smf2)) = ok (r, ar', st', smf') at h
   split at h
   · have hr := Result.ok_injective h
     obtain ⟨-, -, rfl, -⟩ := Prod.mk.inj hr
@@ -1936,7 +1938,9 @@ theorem smf_step_instr_terms {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   unfold certcheck_mach.path_check.smf_step_instr at h
   rw [bind_eq_ok] at h; obtain ⟨st1, htag, h⟩ := h
   rw [bind_eq_ok] at h; obtain ⟨⟨r1, smf1⟩, -, h⟩ := h
-  dsimp only at h
+  change (if (r1 != 3#u8) = true then ok (r1, ar, st1, smf1) else do
+    let (r2, ar1, smf2) ← certcheck_mach.path_check.smf_step_pure ar f smf1 ins
+    ok (r2, ar1, st1, smf2)) = ok (r, ar', st', smf') at h
   split at h
   · have hr := Result.ok_injective h
     obtain ⟨-, -, rfl, -⟩ := Prod.mk.inj hr
