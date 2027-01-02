@@ -9066,23 +9066,11 @@ theorem fullSsa_execPrim_drain_of_quiet
           rw [huD']
           simp only [TracedStep.prepend, htr]
         refine ⟨?_, hpid.trans hpid0, hworld.trans hworld0⟩
-        have hdev' : Prim.eval runtime
-            { frame := s.frame, stack := s.stack, process := drainProc s.process pending w' }.currentModule
+        have hstep : Prim.eval runtime
+            (FullMachine.State.currentModule { frame := s.frame, stack := s.stack, process := drainProc s.process pending w' })
             (drainProc s.process pending w') block.op args =
             .failed exc { pid := proc.pid, reds := proc.reds, heap := proc.heap, mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending, world := w' } tr := hdev
-        change (match Prim.eval runtime
-            { frame := s.frame, stack := s.stack, process := drainProc s.process pending w' }.currentModule
-            (drainProc s.process pending w') block.op args with
-          | .malformed => .stuck
-          | .values defs process tr =>
-            match FullSsa.bindResults s.frame.regs block.replacements defs with
-            | some regs => .next tr { (drainState s pending w').withRegs regs |>.advance with process := process }
-            | none => .stuck
-          | .failed exc process tr =>
-            match block.failBlock with
-            | some target => TracedStep.prepend tr (FullMachine.jump runtime { drainState s pending w' with process := process } target)
-            | none => TracedStep.prepend tr (FullMachine.unwind process exc s.frame s.stack)) = _
-        rw [hdev']
+        rw [hstep]
         dsimp only
         rw [hf]
         exact hfinal
