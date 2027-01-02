@@ -1100,14 +1100,14 @@ private theorem atBarrier_of_pairsAt {X : CutCtx World} {pi ci : Std.Usize}
     (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs0 : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
-    {x' : BeamcProofs.RouteB.Cut.Word.WSt} {b' : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
-    {bu : Std.Usize} {fr : Std.U32} {z : BeamcProofs.RouteB.Cut.Word.BState}
+    {x' : WSt} {b' : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
+    {bu : Std.Usize} {fr : Std.U32} {z : BState}
     {Es : Env} {σ1 : State World} {op : Std.U32} {imm : alloc.vec.Vec Std.U64}
-    {bar : certcheck_mach.path_check.BarRec}
+    {bar : certcheck_mach.path_check.Bar}
     (h1 : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
       X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
-    (h2 : BeamcProofs.RouteB.Cut.Word.RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
-    (h5 : BeamcProofs.RouteB.Cut.Word.PairsAt X.f X.cert.paths.val[pi.val] sb bu fr z)
+    (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
+    (h5 : PairsAt X.f X.cert.paths.val[pi.val] sb bu fr z)
     (at1 : BeamcProofs.RouteB.Cut.Word.SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b'
       z.2.2.2.1.val z.1 z.2.1 σ1)
     (hbar : z.2.1.bars.val[z.2.1.next_bar.val]? = some bar)
@@ -1317,7 +1317,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               ⟨-, -, -, -, -, -, psS1, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
             · refine ⟨sb, σp1, Es1, by rw [eb0, hbw]; exact h2.hsb, envT1, hlit1, hnames1, hmod1, ?_, safe1, ?_⟩
               · rw [hpc1, eb0, hbw, ek0]; congr 1
-              · intro hnd {_ _ _ _} hasp w v x hwm hw4 hvn hq
+              · intro hnd {arB stB psMid psAsp} hasp w v x hwm hw4 hvn hq
                 obtain ⟨hpreB, -, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
                 have hpre_S0_S1 : arS0.nodes.val <+: arS1.nodes.val :=
                   (src_sync_facts_of hA hs0 sy1 hnb0 (fun _ he => absurd he hne_fb)).2.1
