@@ -61,4 +61,27 @@ theorem termsInEnv_start {X : CutCtx World} {pi : Std.Usize} {c : Nat}
   rw [hcontent, List.map_replicate, List.getElem?_replicate, ite_eq_left hlt_v]
   simp [BeamcProofs.SsaSym.NONE, ssa_sym.sym.NONE]; decide
 
+/-- `TermsInEnv` is preserved across any arena prefix and target state update whose `.Val` nodes in
+`st'.terms` either came from `st.terms` or are bound in `envOf psS'`. -/
+theorem termsInEnv_step {X : CutCtx World} {pi : Std.Usize}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st' : certcheck_mach.MState}
+    {psS psS' : certcheck_mach.path_check.P}
+    (htie : TermsInEnv X pi ar st psS)
+    (hmem : ∀ w v, w ∈ st'.terms.val → ar'.nodes.val[w.val]? = some (.Val v) →
+      (w ∈ st.terms.val ∧ ar.nodes.val[w.val]? = some (.Val v)) ∨
+        ((BeamcProofs.SsaSym.Ext.envOf psS')[v.val]? = some w.val ∧ w.val ≠ BeamcProofs.SsaSym.NONE))
+    (hkeep : ∀ v w,
+      (((BeamcProofs.SsaSym.Ext.envOf psS)[v.val]? = some w.val ∧ w.val ≠ BeamcProofs.SsaSym.NONE) ∨
+        ((BeamcProofs.SsaSym.Ext.envOf psS)[v.val]? = some BeamcProofs.SsaSym.NONE ∧
+          psS.readable.val[v.val]? = some true)) →
+      (((BeamcProofs.SsaSym.Ext.envOf psS')[v.val]? = some w.val ∧ w.val ≠ BeamcProofs.SsaSym.NONE) ∨
+        ((BeamcProofs.SsaSym.Ext.envOf psS')[v.val]? = some BeamcProofs.SsaSym.NONE ∧
+          psS'.readable.val[v.val]? = some true))) :
+    TermsInEnv X pi ar' st' psS' := by
+  intro hpc hnd w v hw hwv
+  rcases hmem w v hw hwv with ⟨hw0, hwv0⟩ | hbound
+  · exact hkeep v w (htie hpc hnd w v hw0 hwv0)
+  · exact .inl hbound
+
 end BeamcProofs.CertCheck.CutWalk
