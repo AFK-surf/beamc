@@ -3232,8 +3232,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     (epo : EpochOpens R) (pwo : RetsOpen R) (PO : PrimOk P) {f0 : Nat}
     (init : MachEv.Init P.arch abiReal P.prog f0 (R.T.st 0))
     (callers : ∀ m pc cal, InLen R.T.len m → P.tbl.calleeAt P.prog (R.T.st m).func pc = some cal →
-      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, ∃ L' ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L' fr ∧
-        CutUnwind.RetSite P fr.func fr.retOp)
+      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, CutUnwind.LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
+        ∃ L' ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L' fr ∧ CutUnwind.RetSite P fr.func fr.retOp)
     (here : ∀ m, InLen R.T.len m → (R.T.st m).outcome = .running → RunHere P dep (R.T.st m))
     {c k0 i : Nat} {k k' : Nat × Nat} {ev : List (semM P abiReal).Ev} (hop : R.T.hop R.B R.E k ev k')
     (trav : R.Trav g c k0 i k) {π : Nat → Nat} (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k) {eC : Nat → BitVec 64}
@@ -3341,7 +3341,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         refine ⟨ops, pcs, ⟨h2, ?_, ?_, h4, stack.1.2, ?_⟩, h5, h6⟩
         · show P.prog.funcs[(R.T.st k.1).func]? = some ops; rw [fk]; exact h1
         · show CutUnwind.PropCode P.arch P.prog (R.T.st k.1).func ops pcs; rw [fk]; exact h3
-        · exact fun fr hfr => .inr (callers k.1 cl.pos.val (.rt .Prim) hin (by rw [fk]; exact hcal) (fun h => h) fr hfr)
+        · exact callers k.1 cl.pos.val (.rt .Prim) hin (by rw [fk]; exact hcal) (fun h => h)
       · show CutUnwind.RetSite P (R.T.st k.1).func (cl.pos.val + 1)
         rw [fk]
         exact BeamcProofs.RouteB.Checker.RetSiteOf.retSite_of F.table hg nx K cl.atOp

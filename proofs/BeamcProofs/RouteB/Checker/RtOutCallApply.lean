@@ -369,8 +369,8 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     {f0 : Nat} (init : MachEv.Init P.arch abiReal P.prog f0 (R.T.st 0))
     (here : ∀ m, InLen R.T.len m → (R.T.st m).outcome = .running → RunHere P dep (R.T.st m))
     (callers : ∀ m pc cal, InLen R.T.len m → P.tbl.calleeAt P.prog (R.T.st m).func pc = some cal →
-      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧
-        RetSite P fr.func fr.retOp)
+      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, CutUnwind.LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
+        ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     {c k0 i : Nat} {k k' : Nat × Nat} {ev : List (semM P abiReal).Ev} (hop : R.T.hop R.B R.E k ev k')
     (trav : R.Trav g c k0 i k) {π : Nat → Nat} (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k)
     {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
@@ -469,7 +469,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         ⟨_, cRow.hk, rfl, by nofun, by nofun⟩,
         fun atR nh hn hcalS sat hz => apply_raised_site S hg BL K AL A.call hcop
           (s := movePc (R.T.st k.1) cl.pos.val) (hpid k.1 hin) ft rfl stack.1.2
-          (fun fr hfr => .inr (callers k.1 cl.pos.val (.rt .ApplyMfa) hin (by rw [fk]; exact hcal) (fun h => h) fr hfr))
+          (callers k.1 cl.pos.val (.rt .ApplyMfa) hin (by rw [fk]; exact hcal) (fun h => h))
           atR nh X (callApplyRow_step cRow X.md) hn hcalS sat hz⟩
     · have free : σ1.frame.caught = none := by
         obtain ⟨rq, qq, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.row_at bRow.code bRow.hb bRow.hk
@@ -494,7 +494,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
       · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := AL.code g hg _ _ cl A.call n hcop (fun hrH =>
           nh ⟨⟨_, hcalS, by simp [ResolverCallee]⟩, cl.pos, rfl, by rw [ft]; exact hrH⟩)
         exact ⟨ops, pcs, ⟨h1, by rw [ft]; exact h2, by rw [ft]; exact h3, by rw [show (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val from rfl]; exact h4,
-          stack.1.2, fun fr hfr => .inr (callers k.1 cl.pos.val (.rt .ApplyMfa) hin (by rw [fk]; exact hcal) (fun h => h) fr hfr)⟩, h5,
+          stack.1.2, callers k.1 cl.pos.val (.rt .ApplyMfa) hin (by rw [fk]; exact hcal) (fun h => h)⟩, h5,
           by rw [show (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val from rfl]; exact h6⟩
       obtain rfl : cal = .rt .ApplyMfa := Option.some.inj (h.symm.trans hcalS)
       have zero := fun (m₀ f₀ : Nat) (ea : vm = .atom m₀) (ef : vf = .atom f₀) =>

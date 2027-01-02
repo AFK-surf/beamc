@@ -588,8 +588,8 @@ theorem out_arith_mul (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     (epo : EpochOpens R) (pwo : RetsOpen R)
     (here : ∀ m, InLen R.T.len m → (R.T.st m).outcome = .running → RunHere P dep (R.T.st m))
     (callers : ∀ m pc cal, InLen R.T.len m → P.tbl.calleeAt P.prog (R.T.st m).func pc = some cal →
-      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧
-        RetSite P fr.func fr.retOp)
+      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, CutUnwind.LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
+        ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     {c k0 i : Nat} {k k' : Nat × Nat} {ev : List (semM P abiReal).Ev} (hop : R.T.hop R.B R.E k ev k')
     (trav : R.Trav g c k0 i k) {π : Nat → Nat} (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k) {eC : Nat → BitVec 64}
     {pin : EntryPin} {σs : State World}
@@ -928,7 +928,7 @@ theorem out_arith_mul (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
           by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact F.table.code,
           by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact hrcP, hpcs0, hnj, hcar⟩,
         stack.1.2,
-        fun fr hfr => .inr (callers k.1 cl.pos.val (.rt .BifMul) hin (by rw [fk]; exact hcal) (fun h => h) fr hfr),
+        callers k.1 cl.pos.val (.rt .BifMul) hin (by rw [fk]; exact hcal) (fun h => h),
         by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact not_localCheck_of_arithWindow hw hprop'⟩
       exact rowThrows_arith sem hva hvb hval ⟨σ1, hlast⟩
     · have hup : dep (R.T.st k'.1).func (R.T.st k'.1).m.pc = true ∨
