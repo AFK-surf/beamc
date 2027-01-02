@@ -683,7 +683,7 @@ theorem trampShapeAt_rerr {ops : Slice beamc_core.mach.MachOp} {labels : Slice S
     have := he2
     rw [show pos.val + 2 = i2.val from (add_val' hi2).symm, sget hmo2, e2] at this
     exact (beamc_core.mach.MachOp.Jcc.inj (Option.some.inj this)).2
-  subst hlr_eq
+  rw [hlr_eq] at h hne_r
   obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -702,7 +702,7 @@ theorem trampShapeAt_rerr {ops : Slice beamc_core.mach.MachOp} {labels : Slice S
     have := he4
     rw [show pos.val + 4 = i4.val from (add_val' hi4).symm, sget hmo4, e4] at this
     exact beamc_core.mach.MachOp.Label.inj (Option.some.inj this)
-  subst hlc_eq
+  rw [hlc_eq] at h hne_c
   obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo5, hmo5, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -743,7 +743,6 @@ theorem trampShapeAt_rerr {ops : Slice beamc_core.mach.MachOp} {labels : Slice S
   obtain ⟨mo8, hmo8, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i14, hi14, h⟩ := (bind_eq_ok _ _ _).mp h
   have hi14_eq : i14 = l_chk := by simpa using Result.ok_injective h
-  subst hi14_eq
   have hi9v : i9.val = l_rerr.val := by
     have e := Result.ok_injective hi9; subst e
     exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
@@ -751,8 +750,13 @@ theorem trampShapeAt_rerr {ops : Slice beamc_core.mach.MachOp} {labels : Slice S
     have : ¬ i11.val ≥ ops.val.length := hge11
     omega
   have hjmp : mo8 = .Jmp l_chk := by
-    cases mo8 <;> simp [mach_verify.segprod.jmp_target] at hi14 <;> try exact (hne_c hi14.symm).elim
-    exact congrArg beamc_core.mach.MachOp.Jmp hi14
+    cases mo8 with
+    | Jmp l =>
+      have e : l = i14 := Result.ok_injective (by simpa [mach_verify.segprod.jmp_target] using hi14)
+      exact congrArg beamc_core.mach.MachOp.Jmp (e.trans hi14_eq)
+    | _ =>
+      have e : opt_verify.seg.NONE = i14 := Result.ok_injective (by simpa [mach_verify.segprod.jmp_target] using hi14)
+      exact (hne_c (e.trans hi14_eq).symm).elim
   refine ⟨atPos, by rw [← hi9v, sget hatPos], by rw [← add_val' hi11]; exact hlt11,
     ⟨mo7, by rw [show atPos.val + 1 = i13.val from (add_val' hi13).symm, sget hmo7], hb5⟩,
     by rw [show atPos.val + 2 = i11.val from (add_val' hi11).symm, sget hmo8, hjmp]⟩
