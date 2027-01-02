@@ -874,8 +874,7 @@ theorem handler_land (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat}
     have h7 : (τ.st (i + 7)).m.regs r = (τ.st (i + 6)).m.regs r := by rw [e7]; rfl
     have h6 : (τ.st (i + 6)).m.regs r = (τ.st (i + 5)).m.regs r := by rw [e6]; rfl
     have h5 : (τ.st (i + 5)).m.regs r = (τ.st (i + 4)).m.regs r := by
-      rw [e5]; simp only [MState.adv, MState.set]
-      exact if_neg (fun h => hr (by rw [h, hrets0 d_nv hd_nv]))
+      rw [e5]; simp only [MState.adv, MState.set, hrets0 d_nv hd_nv]; simp [hr]
     have h4 : (τ.st (i + 4)).m.regs r = (τ.st (i + 3)).m.regs r := by rw [e4]; rfl
     have h3 : (τ.st (i + 3)).m.regs r = (τ.st (i + 2)).m.regs r := by rw [e3]; rfl
     have h2 : (τ.st (i + 2)).m.regs r = (τ.st (i + 1)).m.regs r := by rw [e2]; rfl
