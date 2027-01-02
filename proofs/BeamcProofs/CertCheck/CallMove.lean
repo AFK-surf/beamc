@@ -1724,10 +1724,22 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                   dsimp only at hbq
                   rw [hbq, curR', hnpR', hbarS]) rfl rfl na nm nf
               obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run st1R stop hat1R
+              have hsb0 : X.f.blocks.val[b0.val]? = some sb := by rw [eb0, hbw]; exact h2.hsb
+              have hpc_eqR : BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b0.val + k0.val =
+                  BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base bR + zR.2.2.2.1.val := by
+                rw [eb0, hbw, ek0]
+                exact at1'.pc.symm.trans at1R.pc
+              have hzR_le : zR.2.2.2.1.val ≤ sbR.instrs.val.length := by
+                rcases hrcR with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, fn, xs, t, hcd, -⟩ | ⟨ds, pa, t, hprR⟩
+                · exact Nat.le_of_lt (List.getElem?_eq_some_iff.mp hcb).1
+                · exact Nat.le_of_lt (List.getElem?_eq_some_iff.mp hcd).1
+                · exact Nat.le_of_lt (List.getElem?_eq_some_iff.mp hprR).1
+              obtain ⟨hb_eqR, hk_eqR⟩ := BeamcProofs.CertCheck.CutWalk.pos_uniq hsb0 h2R.hsb
+                (Nat.le_of_lt (by rw [ek0]; exact hklt)) hzR_le hpc_eqR
               rcases hrcR with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, fn, xs, t, hcd, -⟩ | ⟨ds, pa, t, hprR⟩
-              · exact hnoEdge sbR (.CallBif d m fn xs t) t h2R.hsb hcb rfl
-              · exact hnoEdge sbR (.CallDirect ds fn xs (some t)) t h2R.hsb hcd rfl
-              · exact hnoEdge sbR (.Prim ds .MapGetElements pa (some t)) t h2R.hsb hprR rfl)
+              · exact hnoEdge sb (.CallBif d m fn xs t) t hsb0 (by rwa [hb_eqR, hk_eqR]) rfl
+              · exact hnoEdge sb (.CallDirect ds fn xs (some t)) t hsb0 (by rwa [hb_eqR, hk_eqR]) rfl
+              · exact hnoEdge sb (.Prim ds .MapGetElements pa (some t)) t hsb0 (by rwa [hb_eqR, hk_eqR]) rfl)
     · -- `LeftTerm`: `src_row_at = ok none`
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, sp0, _, _, _, _, -, -, -, -, -, -, hsp_src, hasp0, hw0⟩ := id ht_copy
       obtain ⟨-, -, -, ⟨_, hps0⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp0
