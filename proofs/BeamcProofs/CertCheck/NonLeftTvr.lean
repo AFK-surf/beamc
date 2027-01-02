@@ -919,13 +919,13 @@ theorem walkRun_terms_val_origin (R : BeamcProofs.SsaSym.W.Reads)
       P w v ∨ ∃ bar ∈ psT.bars.val, w ∈ bar.results.val := by
   induction hw with
   | refl => exact h0
-  | iter _ hi ih =>
-    obtain ⟨hnb, hMv, bm, hno2, hpre, hin⟩ := hstep _ _ hi
+  | @iter _ y1 y2 _ _ hi ih =>
+    obtain ⟨hnb, hMv, bm, hno2, hpre, hin⟩ := hstep y1 y2 hi
     intro w v hw' hval'
-    have hw1 : w ∈ _ := iter_terms_val R hi hnb hMv bm hno2 hw' hval'
+    have hw1 := iter_terms_val R hi hnb hMv bm hno2 hw' hval'
     have hlt1 := hin w hw1
-    have hval1 : _ := by
-      cases hg : _[w.val]? with
+    have hval1 : y1.1.nodes.val[w.val]? = some (.Val v) := by
+      cases hg : y1.1.nodes.val[w.val]? with
       | none => rw [List.getElem?_eq_none_iff] at hg; omega
       | some n1 =>
         have := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre hg
