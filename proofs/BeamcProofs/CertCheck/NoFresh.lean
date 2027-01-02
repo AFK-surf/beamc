@@ -285,6 +285,31 @@ theorem paired_results_allVal_or_map {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   · ok_inj h; obtain ⟨ho, rfl⟩ := h; obtain rfl := Option.some.inj ho; exact inv
   · ok_inj h; simp at h
 
+private theorem bsStart_barrier_key_op {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : Std.U32}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (hkey : certcheck_mach.path_check.barrier_key (.Prim ds .BsStartMatch pa (some t)) = ok (some key)) :
+    key.1 = certcheck_mach.path_check.B_BS_START := by
+  unfold certcheck_mach.path_check.barrier_key at hkey
+  simp only [bind_ok, ↓reduceIte, core.option.Option.is_some, core.option.Option.is_none] at hkey
+  split at hkey
+  · split at hkey
+    · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+      have e := Option.some.inj (Result.ok_injective hkey); rw [← e]
+    · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+      obtain ⟨b, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+      split at hkey
+      · obtain ⟨o1, ho1, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+        have : o1 = none := by unfold certcheck_mach.path_check.prim_query_key at ho1; simp at ho1; exact ho1.symm
+        subst this; simp at hkey
+      · simp at hkey
+  · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+    obtain ⟨b, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+    split at hkey
+    · obtain ⟨o1, ho1, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+      have : o1 = none := by unfold certcheck_mach.path_check.prim_query_key at ho1; simp at ho1; exact ho1.symm
+      subst this; simp at hkey
+    · simp at hkey
+
 /-- **A `MapGetElements` row's barrier key** has `op = B_PRIM` and `imm[0]? = some 11#u64`. -/
 theorem mapGetElements_key {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : Std.U32}
     {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
@@ -507,30 +532,7 @@ private theorem pair_barrier_check_map {f : BeamcCore.Opt.ssa.SsaFunction}
       obtain ⟨hkop, hkimm⟩ := mapGetElements_key hkey
       exact .inl ⟨rfl, hop'.trans hkop, by rw [himm']; exact hkimm⟩
     · subst hpo
-      right
-      refine ⟨rfl, hop'.trans ?_⟩
-      unfold certcheck_mach.path_check.barrier_key at hkey
-      simp only [bind_ok, ↓reduceIte, core.option.Option.is_some, core.option.Option.is_none] at hkey
-      split at hkey
-      · split at hkey
-        · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-          have e := Option.some.inj (Result.ok_injective hkey); rw [← e]
-        · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-          simp only [Bool.false_eq_true, ↓reduceIte] at hkey
-          obtain ⟨b, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-          split at hkey
-          · obtain ⟨o1, ho1, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-            have : o1 = none := by unfold certcheck_mach.path_check.prim_query_key at ho1; simp at ho1; exact ho1.symm
-            subst this; simp at hkey
-          · simp at hkey
-      · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-        simp only [Bool.false_eq_true, ↓reduceIte] at hkey
-        obtain ⟨b, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-        split at hkey
-        · obtain ⟨o1, ho1, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-          have : o1 = none := by unfold certcheck_mach.path_check.prim_query_key at ho1; simp at ho1; exact ho1.symm
-          subst this; simp at hkey
-        · simp at hkey
+      exact .inr ⟨rfl, hop'.trans (bsStart_barrier_key_op hkey)⟩
   · exact hp.2 i (by omega)
 
 /-- A `Next` row keeps `PairedKey`. -/
@@ -589,30 +591,7 @@ theorem row_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.op
         obtain ⟨hkop, hkimm⟩ := mapGetElements_key hkey
         exact .inl ⟨rfl, hop'.trans hkop, by rw [himm']; exact hkimm⟩
       · subst hpo
-        right
-        refine ⟨rfl, hop'.trans ?_⟩
-        unfold certcheck_mach.path_check.barrier_key at hkey
-        simp only [bind_ok, ↓reduceIte, core.option.Option.is_some, core.option.Option.is_none] at hkey
-        split at hkey
-        · split at hkey
-          · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-            have e := Option.some.inj (Result.ok_injective hkey); rw [← e]
-          · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-            simp only [Bool.false_eq_true, ↓reduceIte] at hkey
-            obtain ⟨b, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-            split at hkey
-            · obtain ⟨o1, ho1, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-              have : o1 = none := by unfold certcheck_mach.path_check.prim_query_key at ho1; simp at ho1; exact ho1.symm
-              subst this; simp at hkey
-            · simp at hkey
-        · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-          simp only [Bool.false_eq_true, ↓reduceIte] at hkey
-          obtain ⟨b, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-          split at hkey
-          · obtain ⟨o1, ho1, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-            have : o1 = none := by unfold certcheck_mach.path_check.prim_query_key at ho1; simp at ho1; exact ho1.symm
-            subst this; simp at hkey
-          · simp at hkey
+        exact .inr ⟨rfl, hop'.trans (bsStart_barrier_key_op hkey)⟩
     · exact hp.2 idx (by omega)
   · obtain ⟨ts, ss, bar, hq, hb1, hts, hss_eq, -, -⟩ :=
       BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_meta hcall
@@ -708,12 +687,13 @@ theorem taken_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.
                   · exact absurd (Result.ok_injective hbo) (by simp)
               · exact absurd (Result.ok_injective hbo) (by simp)
       · unfold certcheck_mach.path_check.bs_start_bo_row at hbo
-        obtain ⟨i2, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+        dsimp only at hbo
         split at hbo
         · exact absurd (Result.ok_injective hbo) (by simp)
-        · obtain ⟨⟨atom_true, ar1⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+        · obtain ⟨i1, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+          obtain ⟨i2, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+          obtain ⟨⟨atom_true, ar1⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
           obtain ⟨i3, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
-          obtain ⟨i4, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
           obtain ⟨⟨failed, ar2⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
           change (if ar2.overflow = true then _ else _) = _ at hbo
           split at hbo
@@ -978,7 +958,7 @@ theorem noFresh_of_accepted_notMapFail {World : Type} (R0 : BeamcProofs.SsaSym.W
           b'.val = b ∧ k'.val = k ∧
           certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] ss = ok (some (b', k', false))) →
         False)
-    (hnoBs : op ≠ certcheck_mach.path_check.B_BS_START) :
+    (hnoBs : op ≠ certcheck_mach.path_check.B_BS_START := by decide) :
     ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j) := by
   intro e he hes t ht_in j hfresh
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
@@ -1116,10 +1096,11 @@ theorem noFresh_of_accepted_notMap {World : Type} (R0 : BeamcProofs.SsaSym.W.Rea
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (fa2 : BeamcProofs.CertCheck.Walk.Facts ar2)
-    (notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)) :
+    (notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64))
+    (hnoBs : op ≠ certcheck_mach.path_check.B_BS_START := by decide) :
     ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j) :=
-  noFresh_of_accepted_notMapFail R0 gcG ct hA ht hpc hsg sf hi hte fa2 fun h1 h2 _ _ _ _ _ _ _ _ _ =>
-    notMap ⟨h1, h2⟩
+  noFresh_of_accepted_notMapFail R0 gcG ct hA ht hpc hsg sf hi hte fa2
+    (fun h1 h2 _ _ _ _ _ _ _ _ _ => notMap ⟨h1, h2⟩) hnoBs
 
 /-- `pair_results_loop` only appends elements to `vs` and grows `ar`. -/
 theorem pair_results_loop_prefix {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
