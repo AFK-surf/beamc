@@ -728,8 +728,8 @@ theorem SrcOff.mono_pin {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.
     (h : SrcOff X pi ci ar0 w0 psT ep npin) (le : ∀ x w, npin x = some w → npin' x = some w) :
     SrcOff X pi ci ar0 w0 psT ep npin' := by
   intro arS0 psS0 wS0 hs
-  obtain ⟨A, B, stp, c, r, nv, e, i, tk, sent, w, arF, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h arS0 psS0 wS0 hs
-  exact ⟨A, B, stp, c, r, nv, e, i, tk, sent, w, arF, h1, h2, h3, h4, h5, h6, h7, le _ _ h8, h9⟩
+  obtain ⟨A, B, stp, c, r, nv, e, i, tk, sent, w, arF, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h arS0 psS0 wS0 hs
+  exact ⟨A, B, stp, c, r, nv, e, i, tk, sent, w, arF, h1, h2, h3, h4, h5, h6, le _ _ h7, h8⟩
 
 /-- `SrcPart` for a weaker reading of the left result's word. -/
 theorem SrcPart.mono_rv {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : Std.Usize}

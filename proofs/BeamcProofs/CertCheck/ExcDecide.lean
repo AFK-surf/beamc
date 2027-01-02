@@ -442,7 +442,7 @@ theorem bs_start_bo_row_lit {ar ar' : Arena} {ps ps' : certcheck_mach.path_check
     ∃ (nv lit ep stp : Std.U32) (i : Std.U8) (A B : List (Std.U32 × Std.U32 × Bool × Std.U32)) (n : Nat) (bar : _),
       ssa_sym.sym.cond_code beamc_core.mach.Cond.Ne = ok i ∧
       ar'.nodes.val[lit.val]? = some (.SetCC i flag nv) ∧
-      ar'.nodes.val[nv.val]? = some (.Imm (UScalar.ofNat 64 75)) ∧
+      ar'.nodes.val[nv.val]? = some (.Imm 75#u64) ∧
       ps.next_bar.val = n + 1 ∧ ps.bars.val[n]? = some bar ∧ ep = core.num.U32.saturating_add bar.epoch 1#u32 ∧
       ps.lit_at.val = A ++ (stp, lit, takes, ep) :: B ∧ ∀ x ∈ A, x.2.2.2 ≠ ep := by
   have bad : ∀ {c : Std.U8} {b : Arena} {p : certcheck_mach.path_check.P} {d : Std.U64},
@@ -453,10 +453,12 @@ theorem bs_start_bo_row_lit {ar ar' : Arena} {ps ps' : certcheck_mach.path_check
     obtain ⟨rfl, -⟩ := e
     rcases hv with h | h <;> cases h
   unfold certcheck_mach.path_check.bs_start_bo_row at h
-  peel_bind h as i2 with hi2
-  split at h
-  · exact absurd h bad
+  dsimp only at h
+  by_cases hlen : (res.len != 1#usize) = true
+  · rw [if_pos hlen] at h; exact absurd h bad
+  rw [if_neg hlen] at h
   peel_bind h as i1 with hi1
+  peel_bind h as i2 with hi2
   peel_bind h as ⟨nv, ar1⟩ with hnv
   peel_bind h as i with hi
   peel_bind h as i4 with hi4
@@ -505,15 +507,25 @@ theorem bs_start_bo_row_lit {ar ar' : Arena} {ps ps' : certcheck_mach.path_check
       exact e.2.1
   subst har
   obtain ⟨node, pre, -⟩ := BeamcProofs.CertCheck.AddSound.intern_node hint (List.prefix_refl _) c2
-  have nodeV : ar2.nodes.val[nv.val]? = some (.Imm (UScalar.ofNat 64 75)) := by
+  have nodeV : ar2.nodes.val[nv.val]? = some (.Imm 75#u64) := by
     have ov1 : ar1.overflow = false :=
       (BeamcProofs.CertCheck.AddSound.intern_node hint (List.prefix_refl _) c2).2.2
-    have hi1' : i1 = UScalar.ofNat 64 75 := by
-      have := Result.ok_injective hi1
-      apply UScalar.eq_of_val_eq
+    have h1 : i1 = 64#u64 := by
+      have hs : (1#u64 <<< 6#i32 : Result Std.U64) = ok 64#u64 := by
+        show UScalar.shiftLeft_IScalar 1#u64 6#i32 = ok 64#u64
+        unfold UScalar.shiftLeft_IScalar UScalar.shiftLeft
+        have ha : 0 ≤ (6#i32 : Std.I32).val := by decide
+        have hb : (6#i32 : Std.I32).toNat < UScalarTy.U64.numBits := by decide
+        simp only [ha, hb, ite_true]
+        rfl
+      exact Result.ok_injective (hi1.symm.trans hs)
+    subst h1
+    have h2 : i2 = 75#u64 := by
+      unfold lift at hi2
+      have := Result.ok_injective hi2
       rw [← this]
       decide
-    subst hi1'
+    subst h2
     unfold ssa_sym.sym.Arena.imm at hnv
     exact (BeamcProofs.CertCheck.AddSound.intern_node hnv pre ov1).1
   obtain ⟨step, rule, first, cnt, lit, pol, ep, rfl, hle, hne, hce, hfl⟩ := checks_last_word hb

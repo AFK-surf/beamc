@@ -265,7 +265,7 @@ theorem srcOff_of_bs_start_branch (R : Reads) {X : CutCtx World} {pi ci : Std.Us
         rw [← hx] at this
         simp only at this
         omega
-  refine ⟨A', B, stp, lit, flag, nv, ep, ic, tk, UScalar.ofNat 64 75, wr, arF, by rw [hl, hl'],
+  refine ⟨A', B, stp, lit, flag, nv, ep, ic, tk, 75#u64, wr, arF, by rw [hl, hl'],
     fun x hx hh => ?_, epv, pre, hc, hnv, hw, .inr ⟨hic, by simpa using hne⟩⟩
   exact hAn x (by rw [hA']; exact List.mem_append_right _ hx) (UScalar.eq_of_val_eq (hh.trans epv.symm))
 
