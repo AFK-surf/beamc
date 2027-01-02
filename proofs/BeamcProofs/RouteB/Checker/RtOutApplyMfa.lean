@@ -615,8 +615,6 @@ theorem terms_holds {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportO
   rw [K.terms] at h
   exact ⟨w₁, h⟩
 
-/-- **A dynamic apply that raised** (`RtcallClause.ResolverSite`): the resolver at `s` answered `0`, and the source's
-step, whatever it does with an answer (`mode`), ends its run with the same exception. -/
 /-- A `CallRt` instruction is never a packed resolver's cold trampoline (`CallFunc`). -/
 theorem not_tramp_of_not_callFunc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {pos : Usize} {op : beamc_core.mach.MachOp} (ho : mf.ops.val[pos.val]? = some op)
@@ -710,6 +708,8 @@ theorem not_tramp_of_frameExit {p : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
     intro b1 b2; cases b1 <;> cases b2 <;> intro h <;> cases Result.ok_injective h
   exact ite_ne _ _ htr
 
+/-- **A dynamic apply that raised** (`RtcallClause.ResolverSite`): the resolver at `s` answered `0`, and the source's
+step, whatever it does with an answer (`mode`), ends its run with the same exception. -/
 theorem apply_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < P.nfun) {names : List String}
     {pid : EntityId} (BL : BifLink P names pid) {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (K : Keys P unpack exportOf) (AL : ApplyLink P exportOf)
