@@ -655,7 +655,7 @@ theorem not_tramp_of_not_callFunc {p : mach_verify.segprod.Prod} {mf : BeamcCore
   have emo : mo0 = op := Option.some.inj (h0.symm.trans ho)
   subst mo0
   subst hp
-  cases op <;> try (dsimp only at hpk; cases Result.ok_injective hpk)
+  cases op <;> try (simp at hpk)
   exact hnc _ _ rfl
 
 /-- A packed resolver whose `pos + 3` is a `FrameExit` is not a cold trampoline. -/
@@ -706,7 +706,6 @@ theorem not_tramp_of_frameExit {p : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
   have emo : mo3 = .FrameExit n := Option.some.inj (h3.symm.trans ho3)
   subst mo3
   subst hcl
-  dsimp only at hcok
   cases Result.ok_injective hcok
 
 /-- **A dynamic apply that raised** (`RtcallClause.ResolverSite`): the resolver at `s` answered `0`, and the source's
