@@ -118,7 +118,7 @@ theorem terms_val_of_finish_barrier {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   obtain ⟨hil, estp⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hstp
   have hstps : s.steps.val[step.val]? = some stp := by
     have hiv : i.val = step.val := by
-      have : i = UScalar.cast .Usize step := Result.ok_injective hi
+      have : i = UScalar.cast .Usize step := Result.ok_injective hi.symm
       subst this; simp
     rw [← hiv]
     exact List.getElem?_eq_some_iff.mpr ⟨hil, estp.symm⟩
@@ -165,9 +165,9 @@ theorem terms_val_of_finish_barrier {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
                 obtain ⟨ss1, hss1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
                 obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
                 cases Result.ok_injective step
-                unfold certcheck_mach.reg_set certcheck_mach.ctx_slot_set at hss1
+                unfold certcheck_mach.reg_set at hss1
                 try rw [← htm]
-                all_goals (split at hss1 <;> simp_all [BeamcProofs.Ssa.bind_eq_ok])
+                all_goals (try split at hss1 <;> simp_all [BeamcProofs.Ssa.bind_eq_ok])
               · cases Result.ok_injective step
             · cases Result.ok_injective step
           · rintro ⟨a, ss, j⟩ y' htm step
@@ -187,9 +187,9 @@ theorem terms_val_of_finish_barrier {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         rcases List.mem_append.mp (hv'_eq ▸ hwv') with hst2_mem | hterm_mem
         · rcases BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2 with ⟨_, _, _, _, est2⟩
           have hw2a : w ∈ st2a.terms.val := by rwa [est2] at hst2_mem
-          have hpre1 : ar1.nodes.val <+: ar2.nodes.val := hgc_pre stp c ar1 st1 ws hstps hg
+          have hpre1 : ar1.nodes.val <+: ar2.nodes.val := hgc_pre stp c ar1 st1 (alloc.vec.Vec.deref ws) hstps hg
           have hval1 : ar1.nodes.val[w.val]? = some (.Val v) := by
-            have hlt1 : w.val < ar1.nodes.val.length := hlt_w stp c ar1 st1 ws hstps hg
+            have hlt1 : w.val < ar1.nodes.val.length := hlt_w stp c ar1 st1 (alloc.vec.Vec.deref ws) hstps hg
             cases hg1 : ar1.nodes.val[w.val]? with
             | none => rw [List.getElem?_eq_none_iff] at hg1; omega
             | some n1 =>
@@ -199,7 +199,7 @@ theorem terms_val_of_finish_barrier {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             split at hnk
             · exact name_known_terms_val hnk hw2a hval1
             · rw [(Result.ok_injective hnk).symm] at hw2a; exact hw2a
-          exact .inl (hgc_val stp c ar1 st1 ws hstps hg w v hw1 hval1)
+          exact .inl (hgc_val stp c ar1 st1 (alloc.vec.Vec.deref ws) hstps hg w v hw1 hval1)
         · exact .inr hterm_mem
     · simp at h
   · simp at h
