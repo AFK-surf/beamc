@@ -969,6 +969,7 @@ theorem src_projs_obj_not_raw {f : BeamcCore.Opt.ssa.SsaFunction}
   all_goals
     obtain ⟨hobj, -⟩ := hpm
     rw [hobj]
-    exact rf.row sb hmem_sb _ hmem_ins (by rintro _ _ _ ⟨⟩) _ (by simp [BeamcProofs.SsaSym.Ext.symOperands])
+    exact rf.row sb hmem_sb _ hmem_ins (by rintro _ _ _ h; cases h) _
+      (by simp [BeamcProofs.SsaSym.Ext.symOperands, BeamcProofs.SsaSym.Ext.instrOperands])
 
 end BeamcProofs.CertCheck.CutWalk
