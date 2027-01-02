@@ -71,6 +71,54 @@ variable {World : Type}
 
 /-! ## The code after the call -/
 
+private theorem not_tramp_callRt {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {pos : Usize} {rt : beamc_core.mach.MachOp}
+    (ho : mf.ops.val[pos.val]? = some rt) (hnot : ∀ f k, rt ≠ .CallFunc f k) :
+    mach_verify.segprod.resolver_tramp_at p mf pos ≠ ok true := by
+  intro htr
+  unfold mach_verify.segprod.resolver_tramp_at at htr
+  obtain ⟨i6, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+  dsimp only at htr
+  by_cases hge6 : i6 ≥ alloc.vec.Vec.len mf.ops
+  · rw [ite_eq_left hge6] at htr; exact absurd (Result.ok_injective htr) Bool.false_ne_true
+  · rw [ite_eq_right hge6] at htr
+    obtain ⟨r0, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    have e0 := BeamcProofs.RouteB.Checker.ResolverTgt.index_of (v := mf.ops) (i := pos) ho
+    rw [e0, bind_ok] at htr
+    have hbind : ∀ (r : Result Bool) (k : Bool → Result Bool),
+        r = ok false → (do let x ← r; k x) = ok true → k false = ok true := by
+      rintro _ _ rfl h
+      rw [bind_ok] at h
+      exact h
+    have htr := hbind _ _ (by cases rt with | CallFunc f k => exact absurd rfl (hnot f k) | _ => rfl) htr
+    obtain ⟨i2, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo1, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨cmp_ok, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨i3, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo2, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    cases mo2 with
+    | Jcc c label =>
+      cases c with
+      | Eq =>
+        dsimp only at htr
+        obtain ⟨i4, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+        obtain ⟨mo3, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+        obtain ⟨call_ok, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+        obtain ⟨i5, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+        obtain ⟨mo4, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+        cases mo4 with
+        | Label l =>
+          dsimp only at htr
+          obtain ⟨i6', -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+          obtain ⟨mo5, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+          obtain ⟨chk_cmp_ok, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+          obtain ⟨mo6, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+          obtain ⟨chk_jcc_ok, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+          exact absurd (Result.ok_injective htr) Bool.false_ne_true
+        | _ => exact absurd (Result.ok_injective htr) Bool.false_ne_true
+      | _ => exact absurd (Result.ok_injective htr) Bool.false_ne_true
+    | _ => exact absurd (Result.ok_injective htr) Bool.false_ne_true
+
 /-- **After a dynamic apply's call**: the check against `0`, then the block that loads the non-value. -/
 theorem apply_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach.PhysMachProgram}
     {certs : Slice certfmt.Cert} {sigs : Slice (U32 × U32)} {E : CutEnv World} {p : ssa.SsaProgram}
@@ -95,7 +143,10 @@ theorem apply_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
     · obtain ⟨l, _, o1, o2, -, -⟩ := tail_ops (tailRes_mfa hT)
       exact ⟨l, o1, o2, tail_prop (tailRes_mfa hT) o2⟩
     · obtain ⟨l, _, o1, o2, -⟩ := resolver_ops h
-      exact ⟨l, o1, o2, resolver_prop h o2⟩
+      refine ⟨l, o1, o2, ?_⟩
+      rcases resolver_prop h o2 with hb | htr
+      · exact hb
+      · exact absurd htr (not_tramp_callRt (hop ▸ c.atOp) (by nofun))
   have R := ((X.inv ci hci).lp j c hC).2
   rw [prop_block_congr R] at hb
   rw [R.ri] at o1
@@ -150,7 +201,10 @@ theorem applyFun_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcC
     · obtain ⟨l, _, o1, o2, -, -⟩ := tail_ops (tailRes_mfa hT)
       exact ⟨l, o1, o2, tail_prop (tailRes_mfa hT) o2⟩
     · obtain ⟨l, _, o1, o2, -⟩ := resolver_ops h
-      exact ⟨l, o1, o2, resolver_prop h o2⟩
+      refine ⟨l, o1, o2, ?_⟩
+      rcases resolver_prop h o2 with hb | htr
+      · exact hb
+      · exact absurd htr (not_tramp_callRt (hop ▸ c.atOp) (by nofun))
   have R := ((X.inv ci hci).lp j c hC).2
   rw [prop_block_congr R] at hb
   rw [R.ri] at o1
@@ -602,7 +656,7 @@ theorem packed_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCor
     {f n : U32} (hop : c.op = .CallFunc f n) (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f)
     {op : U32} {imm : alloc.vec.Vec U64} {xs : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
     {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step (.Barrier op imm xs roots) ws))
-    (hexp : op = mach_verify.segprod.B_CALL_APPLY) :
+    (hexp : op = mach_verify.segprod.B_CALL_APPLY) (noTramp : imm.val = []) :
     ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ≤ 3 * ops.length + 3 ∧
       (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
       PropCode (wprog E p t mach'.functions.val.length D W rd).arch
@@ -614,15 +668,27 @@ theorem packed_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCor
   have X := A.calls g hg
   have e := c.eq
   rw [hr, hop] at e
-  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, hres, -⟩ :=
+  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, hres, -, ⟨tramp, htr, himm⟩, -⟩ :=
     BeamcProofs.RouteB.E2.one_op_applyMfaPacked_export_barrier hf e hexp
   have R := ((X.inv ci hci).lp j c hC).2
+  have htr_false : tramp = false := by
+    cases tramp
+    · rfl
+    · simp [noTramp] at himm
+  subst htr_false
   have hres' : mach_verify.segprod.resolver_call_at c.pB (W g).mf c.pos = ok true := by
     rw [BeamcProofs.RouteB.Checker.AbsorbedOf.resolver_call_at_congr
       (BeamcProofs.CertCheck.SegprodTrace.one_op_ext c.eq).rest]
     exact hres
+  have hnt : mach_verify.segprod.resolver_tramp_at c.pB (W g).mf c.pos = ok false := by
+    rw [← BeamcProofs.RouteB.Checker.AbsorbedOf.resolver_tramp_at_congr
+      (BeamcProofs.CertCheck.SegprodTrace.one_op_ext c.eq).rest]
+    exact htr
   obtain ⟨l, _, o1, o2, -⟩ := resolver_ops hres'
-  have hb : mach_verify.segprod.prop_block c.pB (W g).mf l = ok true := resolver_prop hres' o2
+  have hb : mach_verify.segprod.prop_block c.pB (W g).mf l = ok true := by
+    rcases resolver_prop hres' o2 with hb | ht
+    · exact hb
+    · rw [hnt] at ht; exact absurd (Result.ok_injective ht) Bool.false_ne_true
   rw [prop_block_congr R] at hb
   rw [R.ri] at o1
   obtain ⟨a, bpcs, hl, hblen, hpc, hb0, hld, -⟩ := block_of F (F.jump _ l (.inr ⟨_, o2⟩)) hb
@@ -772,7 +838,7 @@ theorem applyLink_inst [CertMode mode] (cs : CompileSpec mode raw .LinuxX86_64 w
       apply_rows (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop nT,
     fun g hg ci j cl hC n hop => ?_, fun g hg ci j cl hC n hop nT =>
       applyFun_rows (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop nT,
-    fun g hg ci j cl hC f n hop hf op imm xs roots ws hr hexp => ?_,
+    fun g hg ci j cl hC f n hop hf op imm xs roots ws hr hexp noTramp => ?_,
     fun g hg ci j cl hC f n hop hf op imm xs roots ws hr hexp =>
       packed_rows (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop hf hr hexp⟩
   · obtain ⟨-, g, lt, at_, hm, hx, len, terms⟩ := found hv
@@ -789,7 +855,7 @@ theorem applyLink_inst [CertMode mode] (cs : CompileSpec mode raw .LinuxX86_64 w
       applyFun_code (rd := rd) (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop
     exact ⟨ops, pcs, U g ops _ h2 h3.1 (by omega), h2, h3, h4, h5, h6⟩
   · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ :=
-      packed_code (rd := rd) (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop hf hr hexp
+      packed_code (rd := rd) (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop hf hr hexp noTramp
     exact ⟨ops, pcs, U g ops _ h2 h3.1 (by omega), h2, h3, h4, h5, h6⟩
 
 end

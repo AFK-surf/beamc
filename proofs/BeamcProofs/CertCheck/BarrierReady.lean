@@ -468,9 +468,16 @@ theorem sil_readableSub {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
     · exact hps
   | taken bu kk n _ h np bind _ _ ih =>
     obtain ⟨_, -, -, hbp, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec bind
-    obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, _, _, -, -, htk, -⟩ :=
+    obtain ⟨_, _, _, _, _, -, -, -, -, -, -, htk'⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_taken h
     refine ih.trans ((ReadableSub.of_eq hbp).trans (ReadableSub.of_eq ?_))
+    rcases htk' with ⟨-, _, _, _, _, htk⟩ | ⟨_, _, _, _, _, _, _, -, -, -, -, hcb⟩
+    swap
+    · exact absurd np (fun heq => by
+        obtain ⟨-, -, -, -, _, _, -, -, -, -, -, -, -, -, hnp1, -⟩ :=
+          BeamcProofs.SsaSym.Ext.call_bif_apply_row_left_meta hcb
+        have hnpv := congrArg UScalar.val heq
+        omega)
     rcases htk with ht | he | hp
     · obtain ⟨-, _, _, _, _, -, hnd, -, -, -, _, -, hps⟩ := ht
       obtain ⟨_, hnd_eq⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd

@@ -515,7 +515,13 @@ private theorem packed_export_call_p {p p' : mach_verify.segprod.Prod} {mf : Bea
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.1.symm
+    obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    by_cases hb3 : b3 = true
+    · rw [if_pos hb3] at h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.1.symm
+    · rw [if_neg hb3] at h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.1.symm
   | Break residual =>
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.2.1.symm
@@ -568,6 +574,7 @@ theorem one_op_len_CallFunc {f n}
               simpa using this
             exact (congrArg mach_verify.segprod.Prod.steps e.2.1.symm).trans hst
           · rw [ite_eq_left rfl] at h
+            obtain ⟨own, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨⟨xr, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
             simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
@@ -582,8 +589,6 @@ theorem one_op_len_CallFunc {f n}
               obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; ss_leaf
       · rw [ite_eq_left rfl] at h
         obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h

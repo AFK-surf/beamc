@@ -559,7 +559,7 @@ theorem applyLink_f0 (names : runtime.atomNames = stF0.mach.atom_table.val)
       rw [hcode]
       exact hop ▸ cl.atOp
     exact absurd (S.rt g cl.pos.val .ApplyFun n hopP) (by simp)
-  codePacked := fun g hg ci j cl hC f n hop hf op imm xs roots ws hr hopE => by
+  codePacked := fun g hg ci j cl hC f n hop hf op imm xs roots ws hr hopE _ => by
     have e := cl.eq
     rw [hr, hop] at e
     obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, hres, -⟩ :=

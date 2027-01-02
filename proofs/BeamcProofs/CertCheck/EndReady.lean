@@ -711,10 +711,16 @@ theorem raise_row {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {u y : BState}
     cases takes with
     | false => exact absurd hrow src_row_not_left
     | true =>
-      obtain ⟨blk, ins, uses, args, ara, hb, hins, -, -, -, -, -, s3, arb, hq, -, tk, -⟩ :=
+      obtain ⟨blk, ins, uses, args, ara, hb, hins, -, -, -, -, htk'⟩ :=
         BeamcProofs.SsaSym.Ext.src_row_taken hrow
       obtain rfl : sb = blk := Option.some.inj (hsb.symm.trans hb)
       rw [(htk.mp rfl).2] at hi
+      rcases htk' with ⟨-, s3, arb, hq, -, tk⟩ | ⟨dst, m, fn, bargs, exc, b2, rfl, hb2, hb2op, -, -, hcb⟩
+      swap
+      · obtain ⟨-, -, -, -, _, _, -, hbar, -, -, -, -, -, -, hnp', -⟩ :=
+          BeamcProofs.SsaSym.Ext.call_bif_apply_row_left_meta hcb
+        have hlt := (List.getElem?_eq_some_iff.mp hbar).1
+        exact ⟨hnp', fun h => by simp [h] at hlt⟩
       rcases tk with ⟨hk, -⟩ | tk | tk
       · rcases hi with ⟨d, m, fn, xs, hi⟩ | ⟨ds, fn, xs, hi⟩ | ⟨ds, pa, hi⟩
         · obtain rfl := Option.some.inj (hins.symm.trans hi)

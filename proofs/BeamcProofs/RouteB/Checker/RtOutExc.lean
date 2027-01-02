@@ -1714,12 +1714,49 @@ private theorem noFail_hasMapFields {P : WProg World} {g : Nat} {q0 : Usize} {s 
     (desc : mach_verify.segprod.prim_desc_before (P.W g).mf q0 r1 = ok (some (8#u32, key))) :
     ¬ AtFail P s := by
   subst hf
-  rintro ⟨-, q, l, im, K, hpc, -, -⟩
-  obtain ⟨im', k, -, -, exc⟩ := K.cmp
-  have hq : q = q0 := UScalar.eq_of_val_eq (by omega)
-  subst hq
-  exact hasMapFields_noExc o3 h1 desc
-    (exc (P.W s.func).p0 rfl fun r n h => by rw [o3] at h; cases h)
+  rintro ⟨-, q, l, im, K | ⟨-, -, htr⟩, hpc, -, -⟩
+  · obtain ⟨im', k, -, -, exc⟩ := K.cmp
+    have hq : q = q0 := UScalar.eq_of_val_eq (by omega)
+    subst hq
+    exact hasMapFields_noExc o3 h1 desc
+      (exc (P.W s.func).p0 rfl fun r n h => by rw [o3] at h; cases h)
+  · unfold mach_verify.segprod.resolver_tramp_at at htr
+    obtain ⟨i6, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    dsimp only at htr
+    by_cases hge6 : i6 ≥ (P.W s.func).mf.ops.len
+    · rw [ite_eq_left hge6] at htr; cases Result.ok_injective htr
+    rw [ite_eq_right hge6] at htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo, hmo, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    have hmo_eq : mo = .CallRt .Prim n0 := by
+      have hat' : (P.W s.func).mf.ops.val[q.val]? = some (.CallRt .Prim n0) := by rw [show q.val = q0.val by omega]; exact o3
+      simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, alloc.vec.Vec.getElem?_Nat_eq, hat'] at hmo
+      exact (Result.ok_injective hmo).symm
+    subst hmo_eq
+    obtain ⟨packed, hpk, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    have hpk' : packed = false := (Result.ok_injective hpk).symm
+    subst hpk'
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo2, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    cases mo2 <;> try (dsimp only at htr; cases Result.ok_injective htr)
+    rename_i c _
+    cases c <;> try (dsimp only at htr; cases Result.ok_injective htr)
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo4, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    cases mo4 <;> try (dsimp only at htr; cases Result.ok_injective htr)
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    rw [ite_eq_right Bool.false_ne_true] at htr
+    cases Result.ok_injective htr
 
 /-- A branch-only `MapGetElements` call (`PRIM_BRANCH_ONLY` bit set) signals no exception. -/
 private theorem mapGet_branchOnly_noExc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -1805,12 +1842,49 @@ private theorem noFail_mapGet_branchOnly {P : WProg World} {g : Nat} {q0 : Usize
     (hbo : (raw.val / 2 ^ 32) % 2 = 1) :
     ¬ AtFail P s := by
   subst hf
-  rintro ⟨-, q, l, im, K, hpc, -, -⟩
-  obtain ⟨im', k, -, -, exc⟩ := K.cmp
-  have hq : q = q0 := UScalar.eq_of_val_eq (by omega)
-  subst hq
-  exact mapGet_branchOnly_noExc o3 h1 h2 desc hcnt hbo
-    (exc (P.W s.func).p0 rfl fun r n h => by rw [o3] at h; cases h)
+  rintro ⟨-, q, l, im, K | ⟨-, -, htr⟩, hpc, -, -⟩
+  · obtain ⟨im', k, -, -, exc⟩ := K.cmp
+    have hq : q = q0 := UScalar.eq_of_val_eq (by omega)
+    subst hq
+    exact mapGet_branchOnly_noExc o3 h1 h2 desc hcnt hbo
+      (exc (P.W s.func).p0 rfl fun r n h => by rw [o3] at h; cases h)
+  · unfold mach_verify.segprod.resolver_tramp_at at htr
+    obtain ⟨i6, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    dsimp only at htr
+    by_cases hge6 : i6 ≥ (P.W s.func).mf.ops.len
+    · rw [ite_eq_left hge6] at htr; cases Result.ok_injective htr
+    rw [ite_eq_right hge6] at htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo, hmo, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    have hmo_eq : mo = .CallRt .Prim n0 := by
+      have hat' : (P.W s.func).mf.ops.val[q.val]? = some (.CallRt .Prim n0) := by rw [show q.val = q0.val by omega]; exact o3
+      simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, alloc.vec.Vec.getElem?_Nat_eq, hat'] at hmo
+      exact (Result.ok_injective hmo).symm
+    subst hmo_eq
+    obtain ⟨packed, hpk, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    have hpk' : packed = false := (Result.ok_injective hpk).symm
+    subst hpk'
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo2, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    cases mo2 <;> try (dsimp only at htr; cases Result.ok_injective htr)
+    rename_i c _
+    cases c <;> try (dsimp only at htr; cases Result.ok_injective htr)
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo4, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    cases mo4 <;> try (dsimp only at htr; cases Result.ok_injective htr)
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    rw [ite_eq_right Bool.false_ne_true] at htr
+    cases Result.ok_injective htr
 
 /-- `xArgsRepr` is functional in its decoded argument list. -/
 theorem xArgsRepr_eq {arch : MachEv.Arch} {mabi : MachEv.Abi} {prog : MachEv.Prog}

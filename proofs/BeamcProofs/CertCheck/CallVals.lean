@@ -606,14 +606,26 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     have hre := raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais
     rcases hre with ⟨_, _, _, _, _, hbif⟩ | ⟨ds0, fn0, xs0, t0, hcd, hd1⟩ | ⟨_, _, _, hmp⟩
     · exfalso
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais
-      rcases tk with ⟨-, -, key, _, _, _, _, _, hkey, hp, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hp, -⟩ <;>
+      obtain ⟨_, _, _, _, _, _, _, _, _, -, -, hins, -, -, -, -, htk, -⟩ := raisedAt_exc h2 hrais
+      rcases htk with ⟨_, _, _, _, _, ⟨-, -, key, _, _, _, _, _, hkey, hp, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hp, -⟩⟩ |
+          ⟨_, _, _, _, _, _, _, hb2', hb2op', -⟩
       · obtain ⟨bar, hb1, h, -⟩ := pair_barrier_op hp
         rw [hbz] at hb1; cases hb1
         obtain ⟨_, _, _, _, _, rfl, -, -, -, -⟩ := key_callDirect hkey (h.symm.trans hopE)
         rw [hbif] at hins; cases hins
-    · obtain ⟨t2, a2', ar2', ps2', w2', ins, uses, argsv, a1, a2, s3, ⟨z', hstep, rfl⟩, -, hins, huses, hsy,
-        -, -, -, hsym, nov2, tk, hnil⟩ := raisedAt_exc h2 hrais
+      · obtain ⟨bar, hb1, h, -⟩ := pair_barrier_op hp
+        rw [hbz] at hb1; cases hb1
+        obtain ⟨_, _, _, _, _, rfl, -, -, -, -⟩ := key_callDirect hkey (h.symm.trans hopE)
+        rw [hbif] at hins; cases hins
+      · rw [hbz] at hb2'; cases hb2'
+        rw [hopE] at hb2op'
+        exact absurd (show mach_verify.segprod.B_CALL_DIRECT = certcheck_mach.path_check.B_CALL_APPLY from hb2op') (by
+          unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_APPLY; decide)
+    · obtain ⟨t2, a2', ar2', ps2', w2', ins, uses, argsv, a1, ⟨z', hstep, rfl⟩, -, hins, huses, hsy,
+        -, -, htk, hnil⟩ := raisedAt_exc h2 hrais
+      obtain ⟨hedge, a2, s3, hsym, nov2, tk⟩ := htk.resolve_right (by
+        rintro ⟨_, _, _, _, _, _, hins_eq, -⟩
+        rw [hcd] at hins; cases hins; cases hins_eq)
       have tkE := tk.resolve_right fun ⟨_, _, key, _, _, _, _, hkey', hp', _, his', _⟩ => by
         obtain ⟨bar, hb1, h, -⟩ := pair_barrier_op hp'
         rw [hbz] at hb1; cases hb1
@@ -784,12 +796,18 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
           rwa [regs j h2 hr] at k2
         · rwa [xregs j h2 (by omega) (by omega), hAt.1] at k2
     · exfalso
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais
-      rcases tk with ⟨-, -, key, _, _, _, _, _, hkey, hp, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hp, -⟩ <;>
+      obtain ⟨_, _, _, _, _, _, _, _, _, -, -, hins, -, -, -, -, htk, -⟩ := raisedAt_exc h2 hrais
+      rcases htk with ⟨_, _, _, _, _, ⟨-, -, key, _, _, _, _, _, hkey, hp, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hp, -⟩⟩ |
+          ⟨_, _, _, _, _, _, hins_eq, -⟩
       · obtain ⟨bar, hb1, h, -⟩ := pair_barrier_op hp
         rw [hbz] at hb1; cases hb1
         obtain ⟨_, _, _, _, _, rfl, -, -, -, -⟩ := key_callDirect hkey (h.symm.trans hopE)
         rw [hmp] at hins; cases hins
+      · obtain ⟨bar, hb1, h, -⟩ := pair_barrier_op hp
+        rw [hbz] at hb1; cases hb1
+        obtain ⟨_, _, _, _, _, rfl, -, -, -, -⟩ := key_callDirect hkey (h.symm.trans hopE)
+        rw [hmp] at hins; cases hins
+      · rw [hmp] at hins; cases hins; cases hins_eq
   have r' : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z' :=
     ⟨h2.going, h2.blk, h2.hbu, h2.hsb, h2.harm, h2.rows.tail hstep, hl⟩
   have fF := endFacts_sync hA hs (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 r')

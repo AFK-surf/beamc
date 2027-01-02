@@ -679,7 +679,7 @@ theorem row_paired {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certchec
   have eb : ps'.bars = ps.bars := congrArg (·.1.1.1) hh
   have e0 := hp.1
   rcases hbr with ⟨-, s3, arb, -, -, hbn⟩ |
-    ⟨dst, m, fn, bargs, exc, b2, -, -, -, -, hcall⟩
+    ⟨dst, m, fn, bargs, exc, b2, handler, -, -, -, -, hcall⟩
   · obtain ⟨key, psp, arp, rr, w1p, hkey, hpb⟩ :
         ∃ key psp arp rr w1p,
           certcheck_mach.path_check.barrier_key ins = ok (some key) ∧
@@ -695,7 +695,7 @@ theorem row_paired {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certchec
       exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl,
         by rw [hop]; exact barrier_key_ne_tail hkey, by rw [hop]; exact barrier_key_ne_tailFun hkey⟩
     · exact hp.2 i (by omega)
-  · obtain ⟨ts, ss, bar, hq, hb, hts, -, hop, -⟩ :=
+  · obtain ⟨ts, ss, bar, hq, hb, hts, -, hop, -, -⟩ :=
       BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_meta hcall
     refine ⟨by omega, fun i hi => ?_⟩
     rw [eb]
@@ -712,7 +712,21 @@ theorem taken_count {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certche
     {w w' : Std.U64} {t : Std.U32} {a : alloc.vec.Vec Std.U32}
     (h : certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t a, ar', ps', w')) :
     ps'.step.val = ps.step.val ∧ (Paired px ps → Paired px ps') := by
-  obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, -, s3, arb, -, -, tk, -⟩ := src_row_taken h
+  obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, htk⟩ := src_row_taken h
+  rcases htk with ⟨-, s3, arb, -, -, tk⟩ | ⟨dst, m, fn, bargs, exc, b2, rfl, hb2, hb2op, -, -, hcb⟩
+  swap
+  · obtain ⟨-, -, -, ts, ss, bar, hq, hbar, rfl, rfl, hbar_op, -, hbars', hnb', hnp', env', rd', hps_eq⟩ :=
+      BeamcProofs.SsaSym.Ext.call_bif_apply_row_left_meta hcb
+    refine ⟨by rw [hps_eq], fun hp => ?_⟩
+    have e0 := hp.1
+    refine ⟨show ps'.next_bar.val = ps'.next_pair.val by omega, fun i hi => ?_⟩
+    rw [hbars']
+    by_cases hin : i = ps.next_pair.val
+    · subst hin
+      exact ⟨_, bar, hq, by rw [← e0]; exact hbar, rfl,
+        by rw [hbar_op]; unfold certcheck_mach.path_check.B_CALL_APPLY certcheck_mach.path_check.B_TAIL_APPLY; decide,
+        by rw [hbar_op]; unfold certcheck_mach.path_check.B_CALL_APPLY certcheck_mach.path_check.B_TAIL_FUN; decide⟩
+    · exact hp.2 i (by omega)
   rcases tk with tk | tk | tk
   · obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, -, rfl⟩ := tk
     obtain ⟨n', rfl⟩ := next_dec_shape hnd

@@ -1153,8 +1153,8 @@ theorem past_check_noStep {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
   subst e
   rcases past_check_cases h with ⟨-, _, h, -⟩ | ⟨-, h⟩ <;> cases h
 
-/-- **`one_op` on a `Jcc`**: the folded check of an arithmetic call, where the walk goes on and nothing is pushed, or
-`jcc`. -/
+/-- **`one_op` on a `Jcc`**: the folded check of an arithmetic call or the Option B cold trampoline
+jump after a packed resolver, where nothing is pushed, or `jcc`. -/
 theorem one_op_jcc_split {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
@@ -1163,8 +1163,12 @@ theorem one_op_jcc_split {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc cond l) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
     (p' = p ∧ ar' = ar ∧ sp' = sp ∧ onPath' = onPath ∧ first' = first ∧ prev' = prev ∧ sub' = sub ∧
-      mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) p.ri.cret pos = ok true ∧
-      mach_verify.segprod.past_check p mf pos l = ok r) ∨
+      ((mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) p.ri.cret pos = ok true ∧
+        mach_verify.segprod.past_check p mf pos l = ok r) ∨
+       (∃ i1 i2 i3, pos ≥ 2#usize ∧ pos - 1#usize = ok i1 ∧
+        mach_verify.segprod.after_packed_resolver mf i1 = ok true ∧
+        pos - 2#usize = ok i2 ∧ mach_verify.segprod.resolver_tramp_at p mf i2 = ok true ∧
+        pos + 1#usize = ok i3 ∧ r = .Ok (.Goto i3)))) ∨
     (mach_verify.segprod.jcc p mf ar pos sp cond l onPath first prev sub = ok (r, p', ar', first', prev', sub') ∧
       sp' = sp ∧ onPath' = onPath) := by
   unfold mach_verify.segprod.one_op at h
@@ -1177,14 +1181,46 @@ theorem one_op_jcc_split {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
-    exact .inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, hb, hr⟩
+    exact .inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .inl ⟨hb, hr⟩⟩
   | false =>
     rw [if_neg Bool.false_ne_true] at h
-    obtain ⟨⟨r1, p1, ar1, f1, v1, s1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
-    have e := Result.ok_injective h
-    simp only [Prod.mk.injEq] at e
-    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
-    exact .inr ⟨h1, rfl, rfl⟩
+    by_cases hge : pos ≥ 2#usize
+    · rw [if_pos hge] at h
+      obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases b1 with
+      | true =>
+        rw [if_pos rfl] at h
+        obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases b2 with
+        | true =>
+          rw [if_pos rfl] at h
+          obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+          have e := Result.ok_injective h
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
+          exact .inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, .inr ⟨i1, i2, i3, hge, hi1, hb1, hi2, hb2, hi3, rfl⟩⟩
+        | false =>
+          rw [if_neg Bool.false_ne_true] at h
+          obtain ⟨⟨r1, p1, ar1, f1, v1, s1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+          have e := Result.ok_injective h
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
+          exact .inr ⟨h1, rfl, rfl⟩
+      | false =>
+        rw [if_neg Bool.false_ne_true] at h
+        obtain ⟨⟨r1, p1, ar1, f1, v1, s1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
+        exact .inr ⟨h1, rfl, rfl⟩
+    · rw [if_neg hge] at h
+      obtain ⟨⟨r1, p1, ar1, f1, v1, s1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
+      exact .inr ⟨h1, rfl, rfl⟩
 
 /-- **`one_op` on a `Jcc` that pushed a step is `jcc`**: a folded arithmetic check pushes none. -/
 theorem one_op_jcc_pushed {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -1222,7 +1258,8 @@ theorem one_op_jcc_arith {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
   obtain ⟨rfl, rfl, -, rfl, -⟩ := e
   exact ⟨rfl, rfl, hr⟩
 
-/-- **`one_op` on a `Jcc` that is no folded arithmetic check is `jcc`.** -/
+/-- **`one_op` on a `Jcc` that is neither a folded arithmetic check nor an Option B packed-resolver
+trampoline jump is `jcc`.** -/
 theorem one_op_jcc_plain {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
@@ -1230,11 +1267,15 @@ theorem one_op_jcc_plain {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     {r : core.result.Result mach_verify.segprod.Op U16} {cond : beamc_core.mach.Cond} {l : U32}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc cond l) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub'))
-    (hc : mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) p.ri.cret pos ≠ ok true) :
+    (hc : mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) p.ri.cret pos ≠ ok true)
+    (htr : ¬ ∃ i1 i2, pos ≥ 2#usize ∧ pos - 1#usize = ok i1 ∧
+      mach_verify.segprod.after_packed_resolver mf i1 = ok true ∧
+      pos - 2#usize = ok i2 ∧ mach_verify.segprod.resolver_tramp_at p mf i2 = ok true) :
     mach_verify.segprod.jcc p mf ar pos sp cond l onPath first prev sub = ok (r, p', ar', first', prev', sub') ∧
       sp' = sp ∧ onPath' = onPath := by
-  rcases one_op_jcc_split h with ⟨-, -, -, -, -, -, -, h1, -⟩ | h
-  · exact absurd h1 hc
+  rcases one_op_jcc_split h with ⟨-, -, -, -, -, -, -, h1 | ⟨i1, i2, -, hge, hi1, hb1, hi2, hb2, -, -⟩⟩ | h
+  · exact absurd h1.1 hc
+  · exact absurd ⟨i1, i2, hge, hi1, hb1, hi2, hb2⟩ htr
   · exact h
 
 set_option maxHeartbeats 1000000 in
@@ -1245,7 +1286,7 @@ theorem one_op_ext_Jcc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
     {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : Ext p p' := by
-  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, hr⟩ | ⟨h1, rfl, rfl⟩
+  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, hr⟩ | ⟨h1, rfl, rfl⟩
   · exact Ext.refl _
   · exact jcc_ext h1
 

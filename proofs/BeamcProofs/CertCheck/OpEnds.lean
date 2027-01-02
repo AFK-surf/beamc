@@ -476,8 +476,15 @@ private theorem packed_export_call_p_nend {p p' : mach_verify.segprod.Prod} {mf 
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-    obtain ⟨rfl, rfl, -⟩ := e; exact ⟨rfl, fun k ws hk => by cases hk; exact trivial⟩
+    obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    by_cases hb3 : b3 = true
+    · rw [if_pos hb3] at h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, -⟩ := e; exact ⟨rfl, fun k ws hk => by cases hk; exact trivial⟩
+    · rw [if_neg hb3] at h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, -⟩ := e; exact ⟨rfl, fun k ws hk => by cases hk; exact trivial⟩
   | Break residual =>
     obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
@@ -539,6 +546,7 @@ theorem opEnds_CallFunc {x0} {x1} : OpEnds (.CallFunc x0 x1) := by
             · rw [← e.1]
               exact (packed_export_call_p_nend (r := x.1) (p' := x.2.1) (ar' := x.2.2) hx).2
           · rw [ite_eq_left rfl] at h
+            obtain ⟨own, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨⟨xr, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
             obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
             simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf
@@ -556,8 +564,6 @@ theorem opEnds_CallFunc {x0} {x1} : OpEnds (.CallFunc x0 x1) := by
               obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
               obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
               constructor
               · rw [← ok_snd h]; exact NoEdge.of_new (New.of_len (Ext.resolvedPos _ _ _) rfl)

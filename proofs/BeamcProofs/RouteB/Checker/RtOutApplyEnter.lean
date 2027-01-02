@@ -1055,12 +1055,11 @@ private theorem one_op_packed_export_not_admitted {p p' : mach_verify.segprod.Pr
   · have e := Result.ok_injective h; simp at e
   obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   split at h
-  · obtain ⟨⟨r, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨r, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨cf, hcf, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     rcases BeamcProofs.RouteB.E2.branch_cases hcf with ⟨val, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
     · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -1155,10 +1154,23 @@ private theorem packed_export_call_clob {p p' : mach_verify.segprod.Prod}
   obtain ⟨s1, hs1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ws1, ar4⟩, hws, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨roots1, ar5⟩, hcr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  have e := Result.ok_injective h
-  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
-    opt_verify.seg.StepKind.Barrier.injEq, and_assoc] at e
-  obtain ⟨-, -, -, ero, ews, -, ear⟩ := e
+  obtain ⟨b3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have e : roots1 = roots ∧ ws1 = ws ∧ ar5 = ar' := by
+    cases b3
+    · rw [if_neg Bool.false_ne_true] at h
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
+        opt_verify.seg.StepKind.Barrier.injEq, and_assoc] at e
+      obtain ⟨-, -, -, ero, ews, -, ear⟩ := e
+      exact ⟨ero, ews, ear⟩
+    · rw [if_pos rfl] at h
+      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
+        opt_verify.seg.StepKind.Barrier.injEq, and_assoc] at e
+      obtain ⟨-, -, -, ero, ews, -, ear⟩ := e
+      exact ⟨ero, ews, ear⟩
+  obtain ⟨ero, ews, ear⟩ := e
   subst ero ews ear
   have er := BeamcProofs.RouteB.E2.lift_eq hr0
   have es := BeamcProofs.RouteB.E2.lift_eq hs1
@@ -1233,7 +1245,8 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
       (R.T.st k'.1).outcome = .running →
         EntryRegions (P.X h) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg)
           (R.T.st k'.1).proc.ctxAddr)
-    (noLocalInd : ∀ pc r n, P.prog.opAt g pc = some (.CallInd r n) → ¬ LocalCheck P g pc) :
+    (noLocalInd : ∀ pc r n, P.prog.opAt g pc = some (.CallInd r n) → ¬ LocalCheck P g pc)
+    (noTramp : imm.val = []) :
     RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
       (movePc (R.T.st k.1) cl.pos.val) := by
   have F := S.fn g hg
@@ -1561,7 +1574,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
               exact ih j1' (by omega) (by omega) hl
       exact hstep_f0 idx 0#usize (Nat.zero_le _) (Nat.sub_zero _) hna
     rcases hbar with ⟨b', k', sb', ins', key', pr', hop0, -, hlen0, -, resTy0, -, fin0, -⟩ | ⟨hop0, -⟩ | ⟨hop0, -⟩ | ⟨hop0, -⟩ |
-      ⟨hop0, himm0, b, jj, sb, dst, mB, fnB, bargs, vs, hlen, bRow, tyB, reprB, hmR, hfR⟩
+      ⟨hop0, (⟨himm0, b, jj, sb, dst, mB, fnB, bargs, vs, hlen, bRow, tyB, reprB, hmR, hfR⟩ | ⟨himm1, -⟩)⟩
     · rw [hopE] at hop0
       have hkey := pr'.hkey
       unfold certcheck_mach.path_check.barrier_key at hkey
@@ -1802,6 +1815,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
         omega
       exact ⟨aStep, b, jj, sb, dst, mB, fnB, bargs, vs, haStep, BS', run, stop, md, safe, .inl bRow,
         bRow.ty, tyB (F.fwd ci0 H.hs) _ H.path.2.2.1 H.facts2.2.2.1, reprB', hlen_b, hm_eq, hf_eq, hsmall, hnotBif, hnotArg⟩
+    · exact absurd ((hii.trans noTramp).symm.trans himm1) (by simp)
   have free : σ1.frame.caught = none := by
     have pos := BeamcProofs.RouteB.Checker.StackRun.pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk
     rcases srcRow with bRow | ⟨mV, fV, cRow⟩
@@ -1881,7 +1895,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
       exact AL.missing _ _ _ notBif hnone notFirst
     have hsite : ResolverSite P abiReal (movePc (R.T.st k.1) cl.pos.val) σ1 := by
       refine ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, fun cal h' => ?_⟩
-      · obtain ⟨ops, pcs, h1', h2', h3', h4', h5', h6'⟩ := AL.codePacked g hg _ _ cl A.call f n hcop hf op imm xs roots ws hr hexp
+      · obtain ⟨ops, pcs, h1', h2', h3', h4', h5', h6'⟩ := AL.codePacked g hg _ _ cl A.call f n hcop hf op imm xs roots ws hr hexp noTramp
         exact ⟨ops, pcs, ⟨h1', by rw [ft]; exact h2', by rw [ft]; exact h3',
           by rw [show (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val from rfl]; exact h4',
           stack.1.2, callers k.1 cl.pos.val (.thunk .applyMfaPacked) hin (by rw [fk]; exact hcal) (by nofun)⟩,
@@ -2360,7 +2374,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
               (hgr2.1.trans (gF2.1.trans preG2))
               (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows (hgr2.trans gF2) F.room) H'.facts.2.2.2.1 coh (e1.trans hctx2))
         rcases hbar2 with ⟨b2, k2, sb2, ins2, key2, pr2, hop02, -, -, -, rt2, -⟩ |
-          ⟨hop02, -⟩ | ⟨hop02, -⟩ | ⟨hop02, -⟩ | ⟨-, -, -, -, -, -, -, -, -, -, -, -, rt2, -⟩
+          ⟨hop02, -⟩ | ⟨hop02, -⟩ | ⟨hop02, -⟩ | ⟨-, (⟨-, -, -, -, -, -, -, -, -, -, -, rt2, -⟩ | ⟨himm1, -⟩)⟩
         · have hk_eq : key2.1 = certcheck_mach.path_check.B_CALL_APPLY := by
             have : mach_verify.segprod.B_CALL_APPLY = key2.1 := hopE2 ▸ hop02
             rw [← this]; unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_CALL_APPLY; rfl
@@ -2373,6 +2387,8 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
         · rw [hopE2] at hop02; unfold certcheck_mach.path_check.B_TAIL_APPLY mach_verify.segprod.B_CALL_APPLY at hop02; cases hop02
         · rw [hopE2] at hop02; unfold certcheck_mach.path_check.B_TAIL_FUN mach_verify.segprod.B_CALL_APPLY at hop02; cases hop02
         · exact rt2 (F.fwd ci' H'.hs) _ H'.path.2.2.1 H'.facts2.2.2.1
+        · obtain ⟨_, hii2, -⟩ := GuardPreRun.iter_args H'.iter haStep2 (hexp ▸ hstep_k2)
+          exact absurd ((hii2.trans noTramp).symm.trans himm1) (by simp)
       have hnotMap2 : ¬ (op' = certcheck_mach.path_check.B_PRIM ∧ imm'.val[0]? = some 11#u64) := by
         obtain ⟨hopE2, -⟩ := GuardPreRun.iter_args H'.iter haStep2 (hexp ▸ hstep_k2)
         intro h; rw [hopE2] at h; unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM at h; cases h.1

@@ -750,10 +750,22 @@ theorem ok_src_taken {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
       Ok S f V ar' ps ∧ (NewDec (absArena ar') V ps ps' → Ok S f V ar' ps') ∧ (absArena ar').WF)
     (u1p : ∀ blk ins s3 ar2, f.blocks.val[b.val]? = some blk → blk.instrs.val[k.val]? = some ins →
       TakenPrimBo f px ps w ins s3 ar2 ar' ps' w' t →
+      Ok S f V ar' ps ∧ (NewDec (absArena ar') V ps ps' → Ok S f V ar' ps') ∧ (absArena ar').WF)
+    (u1b : ∀ blk dst m fn bargs exc b2 (args : alloc.vec.Vec Std.U32) ar1, f.blocks.val[b.val]? = some blk →
+      blk.instrs.val[k.val]? = some (.CallBif dst m fn bargs exc) →
+      ps.bars.val[ps.next_bar.val]? = some b2 →
+      b2.op = certcheck_mach.path_check.B_CALL_APPLY →
+      certcheck_mach.path_check.exit_block exc = Result.ok t →
+      t ≠ ssa_sym.sym.NONE →
+      certcheck_mach.path_check.call_bif_apply_row ar1 f px ps dst m fn bargs.deref args.deref
+        (.CallBif dst m fn bargs exc) t true w = Result.ok (.Left t a, ar', ps', w') →
       Ok S f V ar' ps ∧ (NewDec (absArena ar') V ps ps' → Ok S f V ar' ps') ∧ (absArena ar').WF) :
     Ok S f V ar' ps ∧ (NewDec (absArena ar') V ps ps' → Ok S f V ar' ps') ∧ (absArena ar').WF := by
-  obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, -, s3, ar2, hq, nov2, tk, -⟩ :=
+  obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, htk⟩ :=
     src_row_taken row
+  rcases htk with ⟨-, s3, ar2, hq, nov2, tk⟩ | ⟨dst, m, fn, bargs, exc, b2, rfl, hb2, hb2op, hexc, hne, hcb⟩
+  swap
+  · exact u1b blk dst m fn bargs exc b2 args ar1 hb hk hb2 hb2op hexc hne hcb
   rcases tk with tk | tk | tk
   case inr.inl => exact u1 blk ins s3 ar2 hb hk tk
   case inr.inr => exact u1p blk ins s3 ar2 hb hk tk

@@ -84,7 +84,9 @@ theorem resolver_words_grow {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
     ∃ a1 k m f n ar1, p.ri.args.val[1]? = some a1 ∧ mach_verify.segprod.const_before mf pos a1 = ok (some k) ∧
       MfaDecode k m f n ∧ mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1) ∧ Grows ar1 ar' ∧
       p'.steps = p.steps ∧ op = mach_verify.segprod.B_CALL_BIF ∧
-      imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] ∧ Admitted atoms m f n ∧ p'.ri = p.ri ∧
+      (∃ own, mach_verify.segprod.resolver_tramp_at p' mf pos = ok own ∧
+        imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] ++ if own then [1#u64] else []) ∧
+      Admitted atoms m f n ∧ p'.ri = p.ri ∧
       ∃ (r0 : U8) (rets : Slice U32) (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena), p.ri.rets.val[0]? = some r0 ∧
         rets.val = [UScalar.cast .U32 r0] ∧ mach_verify.segprod.call_clobbers p' ar1 rets = ok (ws, ar2) ∧
         mach_verify.segprod.call_roots p' mf ar2 pos sp = ok (roots, ar') := by
@@ -152,6 +154,7 @@ theorem resolver_words_grow {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
     rw [eop] at hbif
     unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_CALL_BIF at hbif
     cases hbif
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨r, ar1⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
   rcases BeamcProofs.RouteB.E2.branch_cases hcf with ⟨val, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
@@ -167,9 +170,7 @@ theorem resolver_words_grow {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
   obtain ⟨rets, hrets, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ws1, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨roots1, ar3⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨imm_b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
     opt_verify.seg.StepKind.Barrier.injEq, and_assoc] at e
@@ -247,7 +248,10 @@ theorem resolver_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
       mach_verify.segprod.const_before W.mf c.pos a1 = ok (some k) ∧ MfaDecode k m fn n ∧
       mach_verify.segprod.xreg_words arX n = ok (.Ok xs, ar1) ∧ Grows ar1 W.arF ∧
       a.kind = .Barrier barOp imm xs roots ∧
-      imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 fn] ∧
+      (imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 fn] ∨
+        (barOp = mach_verify.segprod.B_CALL_BIF ∧
+          ∃ own, mach_verify.segprod.resolver_tramp_at c.pA W.mf c.pos = ok own ∧
+            imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 fn] ++ if own then [1#u64] else [])) ∧
       ((barOp = mach_verify.segprod.B_CALL_BIF ∧ Admitted W.atoms m fn n) ∨
         (barOp = mach_verify.segprod.B_TAIL_APPLY ∧
           mach_verify.segprod.packed_tail_apply_ok W.atoms m fn n = ok true)) ∧
@@ -263,7 +267,7 @@ theorem resolver_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
       resolver_words_grow hf e (hbif op imm xs roots ws hr)
     obtain ⟨hk, g, hw⟩ := kind_of_step I hc ha hr h6
     exact ⟨a1, k, m, fn, n, mach_verify.segprod.B_CALL_BIF, imm, xs, roots, c.arB, ar1, h1, h2, h3, h4, h5.trans g, hk,
-      him, .inl ⟨rfl, hadm⟩, c.pA, r0, rets, ar1, ar2, c.arA, hri, hr0, hrets, by rw [← hw]; exact hcc, hcr, g⟩
+      .inr ⟨rfl, him⟩, .inl ⟨rfl, hadm⟩, c.pA, r0, rets, ar1, ar2, c.arA, hri, hr0, hrets, by rw [← hw]; exact hcc, hcr, g⟩
   · have hj := tl (EventTgt.tailRes_of hr (.inl ⟨_, _, hf, hop⟩))
     rw [hr, hop] at e
     obtain ⟨a1, k, m, fn, n, barOp, h1, h2, -, h3, -, hdisj, -, -, -, xs, imm, roots, ws, _, _, r8, _, _, _, _, _,
@@ -281,7 +285,7 @@ theorem resolver_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
       have g3 : Grows ar3 W.arF := ((frame_exit_writes_grows hfw).trans (intern_grows' hi)).trans pre
       have g2 : Grows ar2 W.arF := (xreg_words_grows hx).trans g3
       exact ⟨a1, k, m, fn, n, barOp, imm, xs, roots, ar2, ar3, h1, h2, h3, hx, g3,
-        kind_of_skel same.1 (fun _ _ _ h => by cases h), him,
+        kind_of_skel same.1 (fun _ _ _ h => by cases h), .inl him,
         hdisj.imp_right fun ⟨hb1, _, hb3⟩ => ⟨hb1, hb3⟩,
         { c.pB with resolved := some (m, fn, n), resolver_pos := c.pos }, r8, _, c.arB, ar1, ar2, rfl, hr8, rfl,
         by rw [← hw]; exact hcc, hcr, g2⟩
@@ -762,7 +766,7 @@ private theorem packed_export_call_not_apply {p p' : mach_verify.segprod.Prod} {
   have h5 := BeamcProofs.RouteB.E2.lift_eq hi5
   exact ⟨sm, sf, dm, df, by simpa [h4] using hsm, by simpa [h5] using hsf, hdm, hdf, hba⟩
 
-/-- **What `packed_export_call` checked and emitted**: `B_CALL_APPLY`, `imm = []`, atom bounds, `is_erlang_apply = false`,
+/-- **What `packed_export_call` checked and emitted**: `B_CALL_APPLY`, `imm = [1]` iff `resolver_tramp_at` holds, atom bounds, `is_erlang_apply = false`,
 and `args = [m_enc, f_enc] ++ xs_words` where `xreg_words ar2 n = ok (.Ok xs_words, ar3)`. -/
 theorem packed_export_call_info {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Usize} {s : I64} {atoms : Slice String}
@@ -770,7 +774,9 @@ theorem packed_export_call_info {p p' : mach_verify.segprod.Prod} {mf : BeamcCor
     {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
     (h : mach_verify.segprod.packed_export_call p mf ar pos s atoms m f n =
       ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar')) :
-    p' = p ∧ op = mach_verify.segprod.B_CALL_APPLY ∧ imm.val = [] ∧
+    p' = p ∧ op = mach_verify.segprod.B_CALL_APPLY ∧
+      (∃ tramp : Bool, mach_verify.segprod.resolver_tramp_at p mf pos = ok tramp ∧
+        imm.val = if tramp then [1#u64] else []) ∧
       m.val < atoms.val.length ∧ f.val < atoms.val.length ∧
       (∃ sm sf dm df,
         Slice.index_usize atoms (UScalar.cast .Usize m) = ok sm ∧
@@ -871,18 +877,38 @@ theorem packed_export_call_info {p p' : mach_verify.segprod.Prod} {mf : BeamcCor
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨_, ar4⟩, hcc, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨_, ar5⟩, hcr, h⟩ := (bind_eq_ok _ _ _).mp h
-  have e := Result.ok_injective h
-  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
-    opt_verify.seg.StepKind.Barrier.injEq, and_assoc] at e
-  obtain ⟨eop, eimm, eargs, -, -, ep, ear⟩ := e
-  subst eargs ep ear
+  obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
+  have htr : ∃ tramp : Bool, mach_verify.segprod.resolver_tramp_at p mf pos = ok tramp ∧
+      imm.val = (if tramp then [1#u64] else []) ∧ op = mach_verify.segprod.B_CALL_APPLY ∧
+      args.val = args2.val ∧ p' = p ∧ ar' = ar5 := by
+    cases b3 with
+    | true =>
+      rw [if_pos rfl] at h
+      obtain ⟨imm1, himm1, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
+        opt_verify.seg.StepKind.Barrier.injEq, and_assoc] at e
+      obtain ⟨eop, eimm, eargs, -, -, ep, ear⟩ := e
+      have himm1_v : imm1.val = [1#u64] := by
+        unfold mach_verify.segprod.one at himm1
+        simpa [alloc.vec.Vec.new] using BeamcProofs.CertCheck.SubstMemo.vec_push_ok himm1
+      exact ⟨true, hb3, by rw [← eimm, himm1_v]; rfl, eop.symm, by rw [← eargs], ep.symm, ear.symm⟩
+    | false =>
+      rw [if_neg (by decide)] at h
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
+        opt_verify.seg.StepKind.Barrier.injEq, and_assoc] at e
+      obtain ⟨eop, eimm, eargs, -, -, ep, ear⟩ := e
+      exact ⟨false, hb3, by rw [← eimm]; rfl, eop.symm, by rw [← eargs], ep.symm, ear.symm⟩
+  obtain ⟨tramp, htramp, himm_eq, eop, eargs, ep, ear⟩ := htr
+  subst ep ear
   have ha1v : a1.val = [m_enc] := by
     simpa [alloc.vec.Vec.new] using BeamcProofs.CertCheck.SubstMemo.vec_push_ok ha1
   have ha2v : a2.val = [m_enc, f_enc] := by
     have := BeamcProofs.CertCheck.SubstMemo.vec_push_ok ha2
     simpa [ha1v] using this
   have hlv := packed_export_call_loop_val val a2 args2 0#usize hloop
-  refine ⟨rfl, eop.symm, by rw [← eimm]; rfl, ?_, ?_, hna', ⟨sp1, q3, sp2, hsp1, hq3, hsp2, hb ▸ hb_sp⟩,
+  refine ⟨rfl, eop, ⟨tramp, htramp, himm_eq⟩, ?_, ?_, hna', ⟨sp1, q3, sp2, hsp1, hq3, hsp2, hb ▸ hb_sp⟩,
     m_val, f_val, m_enc, f_enc, ar1, ar2, ar3, val,
     hm_ea, hf_ea, hm_imm, hf_imm, hx, ?_,
     (call_clobbers_grows hcc).trans (call_roots_grows hcr)⟩
@@ -890,7 +916,7 @@ theorem packed_export_call_info {p p' : mach_verify.segprod.Prod} {mf : BeamcCor
     rw [← BeamcProofs.RouteB.E2.lift_eq him] at this; simpa using this
   · have : ifun.val < atoms.val.length := by simp only [ge_iff_le, not_le] at hf; exact hf
     rw [← BeamcProofs.RouteB.E2.lift_eq hifun] at this; simpa using this
-  · simpa [ha2v] using hlv
+  · rw [eargs]; simpa [ha2v] using hlv
 
 /-- **`is_erlang_apply` returns `false` only when the MFA is not `erlang:apply/2,3`.** -/
 private theorem is_erlang_apply_not {dm df : Str} {n : U32}

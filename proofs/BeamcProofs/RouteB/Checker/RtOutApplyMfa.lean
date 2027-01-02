@@ -130,7 +130,7 @@ structure ApplyLink (P : WProg World) (exportOf : Nat → Nat → Nat → Option
   codePacked : ∀ g, g < P.nfun → ∀ ci j (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci j = some cl →
     ∀ f n, cl.op = .CallFunc f n → mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
     ∀ op imm xs roots ws, cl.r = .Ok (.Step (.Barrier op imm xs roots) ws) →
-    op = mach_verify.segprod.B_CALL_APPLY →
+    op = mach_verify.segprod.B_CALL_APPLY → imm.val = [] →
     ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ∈ P.ulens ∧ P.prog.funcs[g]? = some ops ∧
       PropCode P.arch P.prog g ops pcs ∧ pcs[0]? = some (cl.pos.val + 1) ∧ Loads ops pcs 0 ∧
       ∃ r imm', ops[cl.pos.val + 1]? = some (.CmpRI r imm') ∧ imm'.bv.signExtend 64 = 0
@@ -477,7 +477,7 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         (vm :: vf :: vs) := by
     rcases arms with ⟨b, n, sb, ins, key, r, hbop, -, -, -, resTy, reads⟩ | ⟨e, -⟩ |
       ⟨e, -, own, b, sb, m, fn, us, vm, vf, vs, aRow, repr⟩ | ⟨e, -⟩ |
-      ⟨e, -, b, n, sb, dst, m, fn, bargs, vs, hlen_b, cRow, resTy, repr, rm0, rf0⟩
+      ⟨e, (⟨-, b, n, sb, dst, m, fn, bargs, vs, hlen_b, cRow, resTy, repr, rm0, rf0⟩ | ⟨himm1, -⟩)⟩
     · rcases which with ⟨e, -⟩ | ⟨e, ws, hr⟩
       · exact absurd (hbop.symm.trans (hopE.trans (e.trans tailApply_code))) (barrier_key_ne_tail r.hkey)
       · obtain ⟨dst, m, fn, us, vm, vf, vs, cRow, rfl, -, mem, ty, rd⟩ :=
@@ -518,6 +518,7 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
           congr 2; apply List.map_congr_left; intro j _; congr 1; omega
         rw [hrange]
         exact .cons rm0 (.cons rf0 repr)
+    · exact absurd ((hii.trans himm0).symm.trans himm1) (by simp)
   rw [hlen, eA, eP] at repr
   obtain ⟨rm, rf, rv⟩ := applyWord_split repr
   have noNone : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ ro.val := by
@@ -1282,6 +1283,8 @@ theorem staticTail_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
       unfold mach_verify.segprod.B_TAIL_APPLY mach_verify.segprod.B_CALL_BIF at this
       cases this
     · exact h
+  have himm : imm0.val = [UScalar.cast .U64 m, UScalar.cast .U64 fn] :=
+    himm.elim id fun ⟨hb, _⟩ => absurd hb (by unfold mach_verify.segprod.B_TAIL_APPLY mach_verify.segprod.B_CALL_BIF; decide)
   obtain ⟨hxl, h16, -⟩ := BeamcProofs.CertCheck.SegprodSound.xreg_words_writes hxw
   have hlen : args.val.length = nr.val := by
     have h := (BeamcProofs.CertCheck.SameArgs.resolveAll_good R0 hres).1

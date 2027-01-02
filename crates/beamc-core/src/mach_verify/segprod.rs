@@ -2144,11 +2144,13 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             if !admitted_builtin(atoms, m, f, n) {
                 return packed_export_call(p, mf, ar, pos, s, atoms, m, f, n);
             }
+            let own = resolver_tramp_at(p, mf, pos);
             let args = xreg_words(ar, n)?;
             let r0 = p.ri.rets[0] as u32;
             let ws = call_clobbers(p, ar, &[r0]);
             let roots = call_roots(p, mf, ar, pos, s);
-            Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws))
+            let imm = bif_imm(m, f, own);
+            Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm, args, roots }, ws))
         }
         MachOp::CallInd { reg, .. } => call_ind(p, mf, pos, *reg),
         MachOp::CallFunc { func, .. } if *func >= 0xFFFF_FF00 => Err(ERR_NATIVE_THUNK),
@@ -2182,6 +2184,9 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         MachOp::Jcc { cond, label } => {
             if arith_check(&mf.ops, p.ri.cret, pos) {
                 return past_check(p, mf, pos, *label);
+            }
+            if pos >= 2 && after_packed_resolver(mf, pos - 1) && resolver_tramp_at(p, mf, pos - 2) {
+                return Ok(Op::Goto(pos + 1));
             }
             jcc(p, mf, ar, pos, s, *cond, *label, on_path, first, prev, sub)
         }
@@ -2380,7 +2385,8 @@ fn packed_export_call(
     let r0 = p.ri.rets[0] as u32;
     let ws = call_clobbers(p, ar, &[r0]);
     let roots = call_roots(p, mf, ar, pos, s);
-    Ok(Op::Step(StepKind::Barrier { op: B_CALL_APPLY, imm: Vec::new(), args, roots }, ws))
+    let imm = if resolver_tramp_at(p, mf, pos) { one(1) } else { Vec::new() };
+    Ok(Op::Step(StepKind::Barrier { op: B_CALL_APPLY, imm, args, roots }, ws))
 }
 
 /// `CallRt ApplyMfa` or `CallRt ApplyFun` at `pos` with the resolver's call shape (`resolver_call_at`):
@@ -2481,10 +2487,70 @@ fn after_packed_resolver(mf: &PhysMachFunction, pos: usize) -> bool {
     }
 }
 
+/// Option B cold trampoline for `ApplyMfaPacked` with an exception handler (`exc: Some(h)`):
+/// `pos` (`ApplyMfaPacked`); `CmpRI cret, 0`; `Jcc Eq, l_rerr`; `CallInd cret`; `Label(l_chk)`;
+/// `CmpRI r0, THE_NON_VALUE`; `Jcc Eq, target`, where `l_rerr` is a non-cut label strictly holding
+/// `MovRI r0, THE_NON_VALUE; Jmp l_chk` (no fallthrough).
+fn resolver_tramp_at(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool {
+    if pos + 6 >= mf.ops.len() {
+        return false;
+    }
+    let cret = p.ri.cret;
+    let r0 = p.ri.rets[0];
+    let packed = match mf.ops[pos] {
+        MachOp::CallFunc { func, .. } => func == THUNK_APPLY_MFA_PACKED,
+        _ => false,
+    };
+    let cmp_ok = match mf.ops[pos + 1] {
+        MachOp::CmpRI { a, imm } => a == cret && imm == 0,
+        _ => false,
+    };
+    let l_rerr = match mf.ops[pos + 2] {
+        MachOp::Jcc { cond: Cond::Eq, label } => label,
+        _ => return false,
+    };
+    let call_ok = match mf.ops[pos + 3] {
+        MachOp::CallInd { reg, .. } => reg == cret,
+        _ => false,
+    };
+    let l_chk = match mf.ops[pos + 4] {
+        MachOp::Label(l) => l,
+        _ => return false,
+    };
+    let chk_cmp_ok = is_cmp_value(&mf.ops[pos + 5], r0, TERM_THE_NON_VALUE);
+    let chk_jcc_ok = match mf.ops[pos + 6] {
+        MachOp::Jcc { cond: Cond::Eq, label } => !prop_block(p, mf, label),
+        _ => false,
+    };
+    if !packed || !cmp_ok || !call_ok || !chk_cmp_ok || !chk_jcc_ok {
+        return false;
+    }
+    if cut_of(p, l_rerr) != NONE || cut_of(p, l_chk) != NONE {
+        return false;
+    }
+    let at = label_at(p, l_rerr);
+    if at == NOPOS || at + 2 >= mf.ops.len() {
+        return false;
+    }
+    let mov_ok = match mf.ops[at + 1] {
+        MachOp::MovRI { dst, imm } => dst == r0 && imm == TERM_THE_NON_VALUE,
+        _ => false,
+    };
+    let jmp_ok = match mf.ops[at + 2] {
+        MachOp::Jmp { label } => label == l_chk,
+        _ => false,
+    };
+    mov_ok && jmp_ok
+}
+
 /// `resolver; CmpRI cret, 0; Jcc Eq; CallInd cret` from the resolver at `pos`: the shape a
 /// resolver's call has (E2-APPLYMFA-RESTATE). The `Jcc` is the resolver's failure check, folded
-/// by `p_prop` (its failure is the call's).
+/// by `p_prop` (its failure is the call's), or (for `ApplyMfaPacked` with a catch handler) the
+/// Option B cold trampoline (`resolver_tramp_at`).
 fn resolver_call_at(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool {
+    if resolver_tramp_at(p, mf, pos) {
+        return true;
+    }
     if pos + 3 >= mf.ops.len() {
         return false;
     }
@@ -3477,10 +3543,77 @@ fn returned_as_is(ops: &[MachOp], frame: u32, at: usize) -> bool {
     leaves_at(ops, frame, at + 1)
 }
 
+fn is_packed_apply(op: &MachOp) -> bool {
+    match op {
+        MachOp::CallFunc { func, .. } => *func == THUNK_APPLY_MFA_PACKED,
+        _ => false,
+    }
+}
+
+fn is_cmp_zero(op: &MachOp, reg: u8) -> bool {
+    match op {
+        MachOp::CmpRI { a, imm } => *a == reg && *imm == 0,
+        _ => false,
+    }
+}
+
+fn is_call_ind_reg(op: &MachOp, reg: u8) -> bool {
+    match op {
+        MachOp::CallInd { reg: r, .. } => *r == reg,
+        _ => false,
+    }
+}
+
+/// Option B cold trampoline shape (without `Prod` cuts), used by `calls_checked`:
+/// `pos`: `CallFunc THUNK_APPLY_MFA_PACKED`; `pos+1`: `CmpRI cret, 0`; `pos+2`: `Jcc Eq, l_rerr`;
+/// `pos+3`: `CallInd cret`; `pos+4`: `Label(l_chk)`; `pos+5`: `CmpRI r0, THE_NON_VALUE`;
+/// `pos+6`: `Jcc Eq, target`, where `l_rerr` holds `MovRI r0, THE_NON_VALUE; Jmp l_chk` and
+/// `target` is `not_prop`.
+fn tramp_shape_at(ops: &[MachOp], labels: &[usize], r0: u8, cret: u8, pos: usize) -> bool {
+    if pos + 6 >= ops.len() {
+        return false;
+    }
+    if !is_packed_apply(&ops[pos]) || !is_cmp_zero(&ops[pos + 1], cret) {
+        return false;
+    }
+    let l_rerr = eq_target(&ops[pos + 2]);
+    if l_rerr == NONE || !is_call_ind_reg(&ops[pos + 3], cret) {
+        return false;
+    }
+    let l_chk = bound_label(&ops[pos + 4]);
+    if l_chk == NONE || !is_cmp_value(&ops[pos + 5], r0, TERM_THE_NON_VALUE) {
+        return false;
+    }
+    let target = eq_target(&ops[pos + 6]);
+    if target == NONE || !not_prop(ops, labels, cret, target) {
+        return false;
+    }
+    if (l_rerr as usize) >= labels.len() {
+        return false;
+    }
+    let at = labels[l_rerr as usize];
+    if at >= ops.len() || at + 2 >= ops.len() {
+        return false;
+    }
+    is_mov_value(&ops[at + 1], r0, TERM_THE_NON_VALUE) && jmp_target(&ops[at + 2]) == l_chk
+}
+
+/// The call at `at` is either the `THUNK_APPLY_MFA_PACKED` resolver or the `CallInd cret` of a
+/// valid Option B cold trampoline (`tramp_shape_at`).
+fn tramp_checked(ops: &[MachOp], labels: &[usize], r0: u8, cret: u8, at: usize) -> bool {
+    tramp_shape_at(ops, labels, r0, cret, at)
+        || (at >= 3 && tramp_shape_at(ops, labels, r0, cret, at - 3))
+}
+
 /// The function sees the exception of the call at `at`: the folded check follows (`check_follows`), or
-/// its own (`own_checked`).
-fn exc_checked(ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, frame: u32, k: u64, at: usize) -> bool {
-    check_follows(ops, labels, nblocks, cret, frame, k, at) || own_checked(ops, labels, cret, at) || arith_checked(ops, labels, nblocks, cret, frame, at)
+/// its own (`own_checked`), or a term arithmetic check (`arith_checked`), or an Option B cold trampoline
+/// (`tramp_checked`).
+#[allow(clippy::too_many_arguments)]
+fn exc_checked(ops: &[MachOp], labels: &[usize], nblocks: usize, r0: u8, cret: u8, frame: u32, k: u64, at: usize) -> bool {
+    check_follows(ops, labels, nblocks, cret, frame, k, at)
+        || own_checked(ops, labels, cret, at)
+        || arith_checked(ops, labels, nblocks, cret, frame, at)
+        || tramp_checked(ops, labels, r0, cret, at)
 }
 
 /// The call at `at` is a term `+` / `-` whose folded check follows the reloads (`restored_check`). What
@@ -3617,7 +3750,7 @@ fn prim_call_checked(mf: &PhysMachFunction, labels: &[usize], nblocks: usize, ar
 /// The call at `at` (if `ops[at]` is one) cannot raise, or its exception leaves the function, or the
 /// function checks for it itself.
 #[allow(clippy::too_many_arguments)]
-fn call_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], mf: &PhysMachFunction, labels: &[usize], nblocks: usize, arg1: u8, arg2: u8, cret: u8, frame: u32, at: usize) -> bool {
+fn call_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], mf: &PhysMachFunction, labels: &[usize], nblocks: usize, arg1: u8, arg2: u8, r0: u8, cret: u8, frame: u32, at: usize) -> bool {
     let ops = &mf.ops;
     if matches!(&ops[at], MachOp::CallRt { sym: RtSym::Prim, .. }) {
         return prim_call_checked(mf, labels, nblocks, arg1, arg2, cret, frame, at);
@@ -3634,19 +3767,20 @@ fn call_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], mf: &PhysMachFun
             } else if returned_as_is(ops, frame, at) {
                 true
             } else {
-                term_result(low, &ops[at]) && exc_checked(ops, labels, nblocks, cret, frame, k, at)
+                term_result(low, &ops[at]) && exc_checked(ops, labels, nblocks, r0, cret, frame, k, at)
             }
         }
     }
 }
 
 /// `call_checked` at every op of `mf`, whose source function has `nblocks` blocks.
-fn fn_calls_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], mf: &PhysMachFunction, nblocks: usize, arg1: u8, arg2: u8, cret: u8) -> bool {
+#[allow(clippy::too_many_arguments)]
+fn fn_calls_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], mf: &PhysMachFunction, nblocks: usize, arg1: u8, arg2: u8, r0: u8, cret: u8) -> bool {
     let labels = label_table(&mf.ops, mf.num_labels as usize);
     let mut k = 0;
     let mut ok = true;
     while k < mf.ops.len() && ok {
-        ok = call_checked(low, nt, mf, &labels, nblocks, arg1, arg2, cret, mf.frame_size, k);
+        ok = call_checked(low, nt, mf, &labels, nblocks, arg1, arg2, r0, cret, mf.frame_size, k);
         k += 1;
     }
     ok
@@ -3672,13 +3806,14 @@ pub fn calls_checked(low: &crate::lower_rt::LowProgram, prog: &PhysMachProgram, 
     }
     let ri = reg_info(target);
     let cret = ri.cret;
+    let r0 = ri.rets[0];
     let arg1 = ri.args[1];
     let arg2 = ri.args[2];
     let mut fi = 0;
     let mut ok = true;
     while fi < prog.functions.len() && ok {
         let nblocks = low.functions[fi].ssa.blocks.len();
-        ok = fn_calls_checked(low, &nt, &prog.functions[fi], nblocks, arg1, arg2, cret);
+        ok = fn_calls_checked(low, &nt, &prog.functions[fi], nblocks, arg1, arg2, r0, cret);
         if ok {
             fi += 1;
         }
@@ -6052,5 +6187,39 @@ mod tests {
         assert!(!super::packed_tail_apply_ok(&atoms, 0, 3, 2));
         assert!(super::packed_tail_apply_ok(&atoms, 0, 4, 2));
         assert!(super::packed_tail_apply_ok(&atoms, 0, 1, 1));
+    }
+
+    #[test]
+    fn tramp_checked_accepts_option_b_and_refuses_tampered() {
+        let valid_ops = alloc::vec![
+            MachOp::CallFunc { func: THUNK_APPLY_MFA_PACKED, safepoint: 0 },
+            MachOp::CmpRI { a: 0, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::CallInd { reg: 0, safepoint: 0 },
+            MachOp::Label(2),
+            MachOp::CmpRI { a: 0, imm: TERM_THE_NON_VALUE as i32 },
+            MachOp::Jcc { cond: Cond::Eq, label: 3 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::MovRI { dst: 0, imm: TERM_THE_NON_VALUE },
+            MachOp::Jmp { label: 2 },
+            MachOp::Label(3),
+            MachOp::MovRI { dst: 0, imm: 1 },
+            MachOp::Ret,
+        ];
+        let labels = super::label_table(&valid_ops, 4);
+        assert!(super::tramp_checked(&valid_ops, &labels, 0, 0, 0));
+        assert!(super::tramp_checked(&valid_ops, &labels, 0, 0, 3));
+        // Wrong jump target in cold block `l_rerr` must be refused.
+        let mut bad_jmp = valid_ops.clone();
+        bad_jmp[10] = MachOp::Jmp { label: 3 };
+        let bad_labels = super::label_table(&bad_jmp, 4);
+        assert!(!super::tramp_checked(&bad_jmp, &bad_labels, 0, 0, 0));
+        assert!(!super::tramp_checked(&bad_jmp, &bad_labels, 0, 0, 3));
+        // Folded handler (`MovRI cret, THE_NON_VALUE`) must be refused.
+        let mut folded = valid_ops;
+        folded[12] = MachOp::MovRI { dst: 0, imm: TERM_THE_NON_VALUE };
+        let folded_labels = super::label_table(&folded, 4);
+        assert!(!super::tramp_checked(&folded, &folded_labels, 0, 0, 0));
     }
 }

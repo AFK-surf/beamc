@@ -192,13 +192,19 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     exfalso
     rcases raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais with
       ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, fn0, xs0, t0, hins0, -⟩ | ⟨ds0, pa0, t0, hins0⟩ <;>
-    · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais
+    · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, hins, -, -, -, -, htk, -⟩ := raisedAt_exc h2 hrais
       obtain rfl := Option.some.inj (hins0.symm.trans hins)
-      obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hpb, -⟩ := tk
-      · have e := hopOf hpb; rw [e] at ia
-        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
-      · have e := hopOf hpb; rw [e] at ia
-        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
+      rcases htk with ⟨-, _, _, -, -, tk⟩ | ⟨_, _, _, _, _, b2, _, hb2, hop2, -, -, -⟩
+      · obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hpb, -⟩ := tk
+        · have e := hopOf hpb; rw [e] at ia
+          obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
+        · have e := hopOf hpb; rw [e] at ia
+          obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
+      · rw [hbz] at hb2
+        cases Option.some.inj hb2
+        dsimp only at hop2
+        rw [hop2] at ia
+        exact key_notAnyArith.2.2.1 ia
   -- an SSA row
   have r' : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z' :=
     ⟨h2.going, h2.blk, h2.hbu, h2.hsb, h2.harm, h2.rows.tail hstep, hl⟩

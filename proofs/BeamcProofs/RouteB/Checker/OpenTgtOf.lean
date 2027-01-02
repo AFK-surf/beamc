@@ -359,7 +359,7 @@ theorem call_stub_back {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice
     (hr : c.r = .Ok (.Goto q)) : q.val = labelAt c.pB sb.back ∧ q ≠ mach_verify.segprod.NOPOS := by
   have e := c.eq
   rw [hr, ho] at e
-  obtain ⟨h1, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hst (by simp) e
+  obtain ⟨h1, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub (by simpa [ho] using c.atOp) hst (by simp) e
   obtain ⟨h2, h3⟩ := jcc_stub_back hst h1 q rfl
   exact ⟨h2.trans (labelAt_congr (jcc_ext h1).rest.labelPos _), h3⟩
 

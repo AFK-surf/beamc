@@ -28,23 +28,32 @@ variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt
   {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
 
 /-- **A raised row takes its exception edge** (`src_row`'s taken outcome that consumes a pair): either an exception
-check (`TakenExc`) or a `MapGetElements` branch-only check (`TakenPrimBo`). -/
+check (`TakenExc`), a `MapGetElements` branch-only check (`TakenPrimBo`), or a `CallBif` paired with a
+`B_CALL_APPLY` handler barrier (`call_bif_apply_row`). -/
 theorem raisedAt_exc {x : WSt} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32}
     {z : BState} (h2 : RowAt f px pc x b sb bu fr z) (h : RaisedAt f px sb bu fr z) :
     ∃ (t : Std.U32) (a : alloc.vec.Vec Std.U32) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena)
       (ps' : certcheck_mach.path_check.P) (w' : Std.U64) (ins : BeamcCore.Opt.ssa.SsaInstr)
       (uses : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (args : alloc.vec.Vec Std.U32)
-      (ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym),
+      (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena),
       (∃ z', ContStep (blkBody f px bu fr (alloc.vec.Vec.len sb.instrs)) z z' ∧ z'.1 = ar') ∧
       certcheck_mach.path_check.src_row z.1 f px z.2.1 bu z.2.2.2.1 true z.2.2.1 = ok (.Left t a, ar', ps', w') ∧
       sb.instrs.val[z.2.2.2.1.val]? = some ins ∧
       BeamcCore.CertCheck.ssa.verify.instr_uses ins (alloc.vec.Vec.new _) = ok uses ∧
       certcheck_mach.path_check.syms z.1 f z.2.1 uses.deref = ok (args, ar1) ∧ ar1.overflow = false ∧
       certcheck_mach.path_check.has_none args.deref = ok false ∧
-      certcheck_mach.path_check.handler_edge_unrelated f ins = ok false ∧
-      certcheck_mach.path_check.instr_sym ar1 f ins args.deref = ok (s3, ar2) ∧ ar2.overflow = false ∧
-      (TakenExc f px z.2.1 z.2.2.1 ins s3 ar2 ar' ps' w' t ∨
-        BeamcProofs.SsaSym.Ext.TakenPrimBo f px z.2.1 z.2.2.1 ins s3 ar2 ar' ps' w' t) ∧ a.val = [] := by
+      ((certcheck_mach.path_check.handler_edge_unrelated f ins = ok false ∧
+        ∃ (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym),
+          certcheck_mach.path_check.instr_sym ar1 f ins args.deref = ok (s3, ar2) ∧ ar2.overflow = false ∧
+          (TakenExc f px z.2.1 z.2.2.1 ins s3 ar2 ar' ps' w' t ∨
+            BeamcProofs.SsaSym.Ext.TakenPrimBo f px z.2.1 z.2.2.1 ins s3 ar2 ar' ps' w' t)) ∨
+        (∃ dst m fn bargs exc b2, ins = .CallBif dst m fn bargs exc ∧
+          z.2.1.bars.val[z.2.1.next_bar.val]? = some b2 ∧
+          b2.op = certcheck_mach.path_check.B_CALL_APPLY ∧
+          certcheck_mach.path_check.exit_block exc = ok t ∧
+          t ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧
+          certcheck_mach.path_check.call_bif_apply_row ar1 f px z.2.1 dst m fn
+            bargs.deref args.deref ins t true z.2.2.1 = ok (.Left t a, ar', ps', w'))) ∧ a.val = [] := by
   obtain ⟨z', t, a, hstep, hl, hq⟩ := h
   have hsb : f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
   obtain ⟨arz, ps, w, k, left⟩ := z
@@ -61,32 +70,67 @@ theorem raisedAt_exc {x : WSt} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu :
     cases takes with
     | false => exact absurd hrow src_row_not_left
     | true =>
-      obtain ⟨blk, ins, uses, args, ara, hb, hins, hu, hs, nov1, hn, hec, s3, arb, hq3, nov2, tk, ha⟩ :=
+      obtain ⟨blk, ins, uses, args, ara, hb, hins, hu, hs, nov1, hn, htk, ha⟩ :=
         src_row_taken hrow
       rw [hsb] at hb
       obtain rfl := Option.some.inj hb
-      refine ⟨_, _, _, _, _, ins, uses, args, ara, arb, s3, ⟨_, hstep, rfl⟩, hrow, hins, hu, hs, nov1,
-        hn, hec, hq3, nov2, ?_, ha⟩
-      rcases tk with tk | tk | tk
-      · exfalso
-        -- a fallible row's edge consumes no pair
-        obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, -, rfl⟩ := tk
-        obtain ⟨n', rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
-        simp only at hq
-        omega
-      · exact .inl tk
-      · exact .inr tk
+      refine ⟨_, _, _, _, _, ins, uses, args, ara, ⟨_, hstep, rfl⟩, hrow, hins, hu, hs, nov1,
+        hn, ?_, ha⟩
+      rcases htk with ⟨hec, s3, arb, hq3, nov2, tk⟩ | hbif
+      · rcases tk with tk | tk | tk
+        · exfalso
+          -- a fallible row's edge consumes no pair
+          obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, -, rfl⟩ := tk
+          obtain ⟨n', rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
+          simp only at hq
+          omega
+        · exact .inl ⟨hec, arb, s3, hq3, nov2, .inl tk⟩
+        · exact .inl ⟨hec, arb, s3, hq3, nov2, .inr tk⟩
+      · exact .inr hbif
 
 /-- The raised row has a barrier key. -/
 theorem raisedAt_row {x : WSt} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32}
     {z : BState} (h2 : RowAt f px pc x b sb bu fr z) (h : RaisedAt f px sb bu fr z) :
     ∃ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins ∧
       certcheck_mach.path_check.barrier_key ins = ok (some key) := by
-  obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
+  obtain ⟨t, _, _, _, _, ins, _, _, _, -, -, hins, -, -, -, -, htk, -⟩ :=
     raisedAt_exc h2 h
-  rcases tk with ⟨-, -, key, -, -, -, -, -, hkey, -⟩ | ⟨-, -, key, -, -, -, -, hkey, -⟩
-  · exact ⟨ins, key, hins, hkey⟩
-  · exact ⟨ins, key, hins, hkey⟩
+  rcases htk with ⟨-, _, _, -, -, tk⟩ | ⟨dst, m, fn, bargs, exc, b2, hins_eq, -, -, hexc, -, -⟩
+  · rcases tk with ⟨-, -, key, -, -, -, -, -, hkey, -⟩ | ⟨-, -, key, -, -, -, -, hkey, -⟩
+    · exact ⟨ins, key, hins, hkey⟩
+    · exact ⟨ins, key, hins, hkey⟩
+  · subst hins_eq
+    have hkey : ∃ key, certcheck_mach.path_check.barrier_key (.CallBif dst m fn bargs exc) = ok (some key) := by
+      unfold certcheck_mach.path_check.barrier_key
+      simp only [hexc, Std.bind_ok]
+      have hmax : 2 < Usize.max := by
+        rcases System.Platform.numBits_eq with h | h <;>
+          simp [Usize.max, UScalarTy.numBits, h, Usize.numBits]
+      have hlen0 : (alloc.vec.Vec.new Std.U64).val.length < Usize.max := by
+        simp only [alloc.vec.Vec.new, List.length_nil]
+        exact Nat.lt_trans (by decide : 0 < 2) hmax
+      obtain ⟨v1, hv1, hvv1⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
+        (alloc.vec.Vec.push_spec (alloc.vec.Vec.new Std.U64) (UScalar.cast .U64 m) hlen0)
+      have hlen1 : v1.val.length < Usize.max := by
+        rw [hvv1]; simp only [alloc.vec.Vec.new, List.nil_append, List.length_singleton]
+        exact Nat.lt_trans (by decide : 1 < 2) hmax
+      obtain ⟨v2, hv2, hvv2⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
+        (alloc.vec.Vec.push_spec v1 (UScalar.cast .U64 fn) hlen1)
+      have himm0 : ∃ v, BeamcCore.CertCheck.mach_verify.segprod.bif_imm m fn (t != BeamcCore.CertCheck.ssa_sym.sym.NONE) = ok v := by
+        unfold BeamcCore.CertCheck.mach_verify.segprod.bif_imm BeamcCore.CertCheck.mach_verify.segprod.two
+        cases (t != BeamcCore.CertCheck.ssa_sym.sym.NONE)
+        · exact ⟨v2, by simp only [lift, Bool.false_eq_true, ↓reduceIte, Std.bind_ok]; rw [hv1, Std.bind_ok, hv2, Std.bind_ok]⟩
+        · have hlen2 : v2.val.length < Usize.max := by
+            rw [hvv2, hvv1]; simp only [alloc.vec.Vec.new, List.nil_append, List.singleton_append,
+              List.length_cons, List.length_nil]; exact hmax
+          obtain ⟨v3, hv3, -⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
+            (alloc.vec.Vec.push_spec v2 1#u64 hlen2)
+          exact ⟨v3, by simp only [lift, ↓reduceIte, Std.bind_ok]; rw [hv1, Std.bind_ok, hv2, Std.bind_ok, hv3]⟩
+      obtain ⟨imm0, himm0⟩ := himm0
+      rw [himm0, Std.bind_ok, BeamcProofs.SsaSym.Ext.clone_valid bargs, Std.bind_ok]
+      exact ⟨_, rfl⟩
+    obtain ⟨key, hkey⟩ := hkey
+    exact ⟨_, key, hins, hkey⟩
 
 /-- **The accepted walk's tail BIF comes after a raised row's pair.** -/
 theorem raised_pair_le_tail {x0 x1 x2 xe : WSt}
@@ -257,7 +301,16 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
     (∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d m fn xs (some t))) ∨
       (∃ ds fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallDirect ds fn xs (some t)) ∧ ds.val.length = 1) ∨
       ∃ ds pa t, sb.instrs.val[z.2.2.2.1.val]? = some (.Prim ds .MapGetElements pa (some t)) := by
-  obtain ⟨t, a, ar', ps', w', ins, uses, args, ar1, ar2, s3, ⟨z', hstep, rfl⟩, -, hins, -, -, -, -, -, hq, nov2, tk, -⟩ := raisedAt_exc h2 h
+  obtain ⟨t, a, ar', ps', w', ins, uses, args, ar1, ⟨z', hstep, rfl⟩, -, hins, -, -, -, -, htk, -⟩ := raisedAt_exc h2 h
+  rcases htk with ⟨-, ar2, s3, hq, nov2, tk⟩ | ⟨dst, m, fn, bargs, exc, b2, hins_eq, -, -, hexc, htne, -⟩
+  swap
+  · left
+    cases exc with
+    | none =>
+      unfold certcheck_mach.path_check.exit_block at hexc
+      exact absurd (Result.ok_injective hexc).symm htne
+    | some th =>
+      exact ⟨dst, m, fn, bargs, th, by rw [hins_eq] at hins; exact hins⟩
   obtain ⟨hpc', hpx', arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, -⟩ := src_walk_of_accepted hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
   have nb : ∀ e, fo ≠ .Bad e := by

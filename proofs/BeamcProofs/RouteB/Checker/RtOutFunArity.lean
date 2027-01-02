@@ -1084,8 +1084,16 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
       exact absurd hopE (by decide)
   · -- Raising (`CallBif` with handler edge) cannot be `B_PRIM`
     exfalso
-    obtain ⟨t2, a2', ar2', ps2', w2', ins, uses, argsv, a1, a2, s3, -, -, hins, -, -, -, -, hheu, hsym', -, tk, -⟩ :=
+    obtain ⟨t2, a2', ar2', ps2', w2', ins, uses, argsv, a1, -, -, hins, -, -, -, -, htk, -⟩ :=
       BeamcProofs.CertCheck.CutWalk.raisedAt_exc h2 hrais
+    rcases htk with ⟨hheu, a2, s3, hsym', -, tk⟩ | ⟨_, _, _, _, _, b2, _, hb2, hop2, -, -, -⟩
+    swap
+    · rw [hbz] at hb2
+      cases Option.some.inj hb2
+      have h' : op = certcheck_mach.path_check.B_CALL_APPLY := hop2
+      rw [h'] at hopE
+      unfold certcheck_mach.path_check.B_CALL_APPLY at hopE
+      exact absurd hopE (by decide)
     obtain ⟨key, rr, a3, ps3, w3, hkey, hpb⟩ : ∃ key r ar3 ps1 w1,
         certcheck_mach.path_check.barrier_key ins = ok (some key) ∧
         certcheck_mach.path_check.pair_barrier a2 (P.X g).f (P.X g).cert.paths.val[pi.val] z.2.1 key z.2.2.1 =
@@ -1603,55 +1611,67 @@ private theorem prim_query_srcPart (R0 : Reads) (S : ProgStat P mabi row sigs) (
       simp [certcheck_mach.path_check.B_TAIL_FUN] at hne
   · -- Raised row cannot be `B_PRIM` (`IsFunctionArity` never raises)
     exfalso
-    obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
+    obtain ⟨_, _, _, _, _, ins, _, _, _, -, -, hins, -, -, -, -, htk, -⟩ :=
       BeamcProofs.CertCheck.CutWalk.raisedAt_exc h2 hrais
     rcases BeamcProofs.CertCheck.CutWalk.raised_call_exc hA hss
         (hpc := hpc) (hpx := hpx) h1 h2 hrais with
       ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, fn0, xs0, t0, hins0, -⟩ | ⟨ds0, pa0, t0, hins0⟩
     · obtain rfl := Option.some.inj (hins0.symm.trans hins)
-      rcases tk with ⟨-, -, keyS, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, keyS, _, _, _, _, hkey, hpb, -⟩
-      all_goals (
-        obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
-        rw [hbz] at hb1; cases hb1
-        have h1' : op = keyS.1 := hbop
-        have hcb_op : keyS.1 = certcheck_mach.path_check.B_CALL_BIF := by
-          unfold certcheck_mach.path_check.barrier_key at hkey
-          obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-          obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-          obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-          exact (congrArg (·.1) (Option.some.inj (Result.ok_injective hkey))).symm
-        have hne := h1'.symm.trans hopE
-        rw [hcb_op] at hne
-        simp [certcheck_mach.path_check.B_CALL_BIF] at hne)
+      rcases htk with ⟨-, _, _, -, -, tk⟩ | ⟨_, _, _, _, _, b2, _, hb2, hop2, -, -, -⟩
+      · rcases tk with ⟨-, -, keyS, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, keyS, _, _, _, _, hkey, hpb, -⟩
+        all_goals (
+          obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
+          rw [hbz] at hb1; cases hb1
+          have h1' : op = keyS.1 := hbop
+          have hcb_op : keyS.1 = certcheck_mach.path_check.B_CALL_BIF := by
+            unfold certcheck_mach.path_check.barrier_key at hkey
+            obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+            obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+            obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+            exact (congrArg (·.1) (Option.some.inj (Result.ok_injective hkey))).symm
+          have hne := h1'.symm.trans hopE
+          rw [hcb_op] at hne
+          simp [certcheck_mach.path_check.B_CALL_BIF] at hne)
+      · rw [hbz] at hb2; cases Option.some.inj hb2
+        have hne := hop2.symm.trans hopE
+        simp [certcheck_mach.path_check.B_CALL_APPLY] at hne
     · obtain rfl := Option.some.inj (hins0.symm.trans hins)
-      rcases tk with ⟨-, -, keyS, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, keyS, _, _, _, _, hkey, hpb, -⟩
-      all_goals (
-        obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
-        rw [hbz] at hb1; cases hb1
-        have h1' : op = keyS.1 := hbop
-        have hcd_op : keyS.1 = certcheck_mach.path_check.B_CALL_DIRECT := by
-          unfold certcheck_mach.path_check.barrier_key at hkey
-          obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-          obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-          obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-          exact (congrArg (·.1) (Option.some.inj (Result.ok_injective hkey))).symm
-        have hne := h1'.symm.trans hopE
-        rw [hcd_op] at hne
-        simp [certcheck_mach.path_check.B_CALL_DIRECT] at hne)
+      rcases htk with ⟨-, _, _, -, -, tk⟩ | ⟨_, _, _, _, _, b2, _, hb2, hop2, -, -, -⟩
+      · rcases tk with ⟨-, -, keyS, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, keyS, _, _, _, _, hkey, hpb, -⟩
+        all_goals (
+          obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
+          rw [hbz] at hb1; cases hb1
+          have h1' : op = keyS.1 := hbop
+          have hcd_op : keyS.1 = certcheck_mach.path_check.B_CALL_DIRECT := by
+            unfold certcheck_mach.path_check.barrier_key at hkey
+            obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+            obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+            obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+            exact (congrArg (·.1) (Option.some.inj (Result.ok_injective hkey))).symm
+          have hne := h1'.symm.trans hopE
+          rw [hcd_op] at hne
+          simp [certcheck_mach.path_check.B_CALL_DIRECT] at hne)
+      · rw [hbz] at hb2; cases Option.some.inj hb2
+        have hne := hop2.symm.trans hopE
+        simp [certcheck_mach.path_check.B_CALL_APPLY] at hne
     · obtain rfl := Option.some.inj (hins0.symm.trans hins)
       obtain ⟨r1', -, hdesc'⟩ := B.desc
       obtain ⟨_, _, _, -, -, -, hpk', -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc'
-      rcases tk with ⟨-, -, keyS, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, keyS, _, _, _, _, hkey, hpb, -⟩
-      all_goals (
-        obtain ⟨bar, hb1, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
-        rw [hbz] at hb1; cases hb1
-        obtain ⟨_, _, _, _, code', hins_k, -, hpk, -, -⟩ := key_prim hkey (hbop.symm.trans hopE)
-        cases hins_k
-        have h11 : code' = 11#u32 := prim_key_mge_code rfl hpk
-        have h1' := prim_key_head hpk
-        have h2' := prim_key_head hpk'
-        rw [← hbimm, hii, h2', h11] at h1'
-        cases h1')
+      rcases htk with ⟨-, _, _, -, -, tk⟩ | ⟨_, _, _, _, _, b2, _, hb2, hop2, -, -, -⟩
+      · rcases tk with ⟨-, -, keyS, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, keyS, _, _, _, _, hkey, hpb, -⟩
+        all_goals (
+          obtain ⟨bar, hb1, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
+          rw [hbz] at hb1; cases hb1
+          obtain ⟨_, _, _, _, code', hins_k, -, hpk, -, -⟩ := key_prim hkey (hbop.symm.trans hopE)
+          cases hins_k
+          have h11 : code' = 11#u32 := prim_key_mge_code rfl hpk
+          have h1' := prim_key_head hpk
+          have h2' := prim_key_head hpk'
+          rw [← hbimm, hii, h2', h11] at h1'
+          cases h1')
+      · rw [hbz] at hb2; cases Option.some.inj hb2
+        have hne := hop2.symm.trans hopE
+        simp [certcheck_mach.path_check.B_CALL_APPLY] at hne
 
 end Pair
 
@@ -1828,7 +1848,51 @@ theorem out_funArity (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   have fE : (R.T.st k'.1).func = g := cb.func.trans fk
   have pE : (R.T.st k'.1).m.pc = cl.pos.val + 1 := cb.pc
   have nf : ¬ AtFail P (R.T.st k'.1) := by
-    rintro ⟨-, q, l', im', K, hpc, ho, hr⟩
+    rintro ⟨-, q, l', im', K | ⟨-, -, htr⟩, hpc, ho, hr⟩
+    swap
+    · rw [fE] at htr
+      have hq : q = cl.pos := by
+        apply UScalar.eq_of_val_eq
+        rw [pE] at hpc
+        omega
+      subst hq
+      unfold mach_verify.segprod.resolver_tramp_at at htr
+      obtain ⟨i6, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      dsimp only at htr
+      by_cases hge6 : i6 ≥ (P.W g).mf.ops.len
+      · rw [ite_eq_left hge6] at htr; cases Result.ok_injective htr
+      rw [ite_eq_right hge6] at htr
+      obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨mo, hmo, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      have hmo_eq : mo = .CallRt .Prim n0 := by
+        have hat' : (P.W g).mf.ops.val[cl.pos.val]? = some (.CallRt .Prim n0) := cl.atOp.trans (congrArg some hcop)
+        simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, alloc.vec.Vec.getElem?_Nat_eq, hat'] at hmo
+        exact (Result.ok_injective hmo).symm
+      subst hmo_eq
+      obtain ⟨packed, hpk, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      have hpk' : packed = false := (Result.ok_injective hpk).symm
+      subst hpk'
+      obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨mo2, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      cases mo2 <;> try (dsimp only at htr; cases Result.ok_injective htr)
+      rename_i c _
+      cases c <;> try (dsimp only at htr; cases Result.ok_injective htr)
+      obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨mo4, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      cases mo4 <;> try (dsimp only at htr; cases Result.ok_injective htr)
+      obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+      rw [ite_eq_right Bool.false_ne_true] at htr
+      cases Result.ok_injective htr
     rw [fE] at K
     have hq : q = cl.pos := by
       apply UScalar.eq_of_val_eq
@@ -2088,52 +2152,64 @@ theorem out_funArity (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           have hbz'' : z''.2.1.bars.val[z''.2.1.next_bar.val]? =
               some { step := step1, op := op1, imm := imm1, args := args1, results := res'', epoch := st.epoch } := by
             rw [show z''.2.1.bars = psS0.bars from congrArg (·.1) logZ'', curZ'', hn'']; exact hbar''
-          obtain ⟨_, _, _, _, _, ins'', _, _, _, _, _, -, -, hins'', -, -, -, -, -, -, -, tk'', -⟩ :=
+          obtain ⟨_, _, _, _, _, ins'', _, _, _, -, -, hins'', -, -, -, -, htk'', -⟩ :=
             BeamcProofs.CertCheck.CutWalk.raisedAt_exc h2'' hrais''
           rcases BeamcProofs.CertCheck.CutWalk.raised_call_exc hr.2.1 hss
               (hpc := hpc) (hpx := hpx) h1'' h2'' hrais'' with
             ⟨d0'', m0'', fn0'', xs0'', t0'', hins0''⟩ | ⟨ds0'', fn0'', xs0'', t0'', hins0'', -⟩ | ⟨ds0'', pa0'', t0'', hins0''⟩
           · obtain rfl := Option.some.inj (hins0''.symm.trans hins'')
-            rcases tk'' with ⟨-, -, keyS'', _, _, _, _, _, hkey'', hpb'', -⟩ | ⟨-, -, keyS'', _, _, _, _, hkey'', hpb'', -⟩
-            all_goals (
-              obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb''
-              rw [hbz''] at hb1; cases hb1
-              have hcb_op : keyS''.1 = certcheck_mach.path_check.B_CALL_BIF := by
-                unfold certcheck_mach.path_check.barrier_key at hkey''
-                obtain ⟨_, -, hkey''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey''
-                obtain ⟨_, -, hkey''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey''
-                obtain ⟨_, -, hkey''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey''
-                exact (congrArg (·.1) (Option.some.inj (Result.ok_injective hkey''))).symm
-              have hne := hbop.symm.trans hopE''
-              rw [hcb_op] at hne
-              simp [certcheck_mach.path_check.B_CALL_BIF] at hne)
+            rcases htk'' with ⟨-, _, _, -, -, tk''⟩ | ⟨_, _, _, _, _, b2'', _, hb2'', hop2'', -, -, -⟩
+            · rcases tk'' with ⟨-, -, keyS'', _, _, _, _, _, hkey'', hpb'', -⟩ | ⟨-, -, keyS'', _, _, _, _, hkey'', hpb'', -⟩
+              all_goals (
+                obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb''
+                rw [hbz''] at hb1; cases hb1
+                have hcb_op : keyS''.1 = certcheck_mach.path_check.B_CALL_BIF := by
+                  unfold certcheck_mach.path_check.barrier_key at hkey''
+                  obtain ⟨_, -, hkey''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey''
+                  obtain ⟨_, -, hkey''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey''
+                  obtain ⟨_, -, hkey''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey''
+                  exact (congrArg (·.1) (Option.some.inj (Result.ok_injective hkey''))).symm
+                have hne := hbop.symm.trans hopE''
+                rw [hcb_op] at hne
+                simp [certcheck_mach.path_check.B_CALL_BIF] at hne)
+            · rw [hbz''] at hb2''; cases Option.some.inj hb2''
+              have hne := hop2''.symm.trans hopE''
+              simp [certcheck_mach.path_check.B_CALL_APPLY] at hne
           · obtain rfl := Option.some.inj (hins0''.symm.trans hins'')
-            rcases tk'' with ⟨-, -, keyS'', _, _, _, _, _, hkey'', hpb'', -⟩ | ⟨-, -, keyS'', _, _, _, _, hkey'', hpb'', -⟩
-            all_goals (
-              obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb''
-              rw [hbz''] at hb1; cases hb1
-              have hcd_op : keyS''.1 = certcheck_mach.path_check.B_CALL_DIRECT := by
-                unfold certcheck_mach.path_check.barrier_key at hkey''
-                obtain ⟨_, -, hkey''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey''
-                obtain ⟨_, -, hkey''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey''
-                obtain ⟨_, -, hkey''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey''
-                exact (congrArg (·.1) (Option.some.inj (Result.ok_injective hkey''))).symm
-              have hne := hbop.symm.trans hopE''
-              rw [hcd_op] at hne
-              simp [certcheck_mach.path_check.B_CALL_DIRECT] at hne)
+            rcases htk'' with ⟨-, _, _, -, -, tk''⟩ | ⟨_, _, _, _, _, b2'', _, hb2'', hop2'', -, -, -⟩
+            · rcases tk'' with ⟨-, -, keyS'', _, _, _, _, _, hkey'', hpb'', -⟩ | ⟨-, -, keyS'', _, _, _, _, hkey'', hpb'', -⟩
+              all_goals (
+                obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb''
+                rw [hbz''] at hb1; cases hb1
+                have hcd_op : keyS''.1 = certcheck_mach.path_check.B_CALL_DIRECT := by
+                  unfold certcheck_mach.path_check.barrier_key at hkey''
+                  obtain ⟨_, -, hkey''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey''
+                  obtain ⟨_, -, hkey''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey''
+                  obtain ⟨_, -, hkey''⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey''
+                  exact (congrArg (·.1) (Option.some.inj (Result.ok_injective hkey''))).symm
+                have hne := hbop.symm.trans hopE''
+                rw [hcd_op] at hne
+                simp [certcheck_mach.path_check.B_CALL_DIRECT] at hne)
+            · rw [hbz''] at hb2''; cases Option.some.inj hb2''
+              have hne := hop2''.symm.trans hopE''
+              simp [certcheck_mach.path_check.B_CALL_APPLY] at hne
           · obtain rfl := Option.some.inj (hins0''.symm.trans hins'')
             obtain ⟨_, _, _, -, -, -, hpk', -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
-            rcases tk'' with ⟨-, -, keyS'', _, _, _, _, _, hkey'', hpb'', -⟩ | ⟨-, -, keyS'', _, _, _, _, hkey'', hpb'', -⟩
-            all_goals (
-              obtain ⟨bar, hb1, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb''
-              rw [hbz''] at hb1; cases hb1
-              obtain ⟨_, _, _, _, code', hins_k, -, hpk, -, -⟩ := key_prim hkey'' (hbop.symm.trans hopE'')
-              cases hins_k
-              have h11 : code' = 11#u32 := prim_key_mge_code rfl hpk
-              have h1' := prim_key_head hpk
-              have h2' := prim_key_head hpk'
-              rw [← hbimm, hii'', h2', h11] at h1'
-              cases h1'))
+            rcases htk'' with ⟨-, _, _, -, -, tk''⟩ | ⟨_, _, _, _, _, b2'', _, hb2'', hop2'', -, -, -⟩
+            · rcases tk'' with ⟨-, -, keyS'', _, _, _, _, _, hkey'', hpb'', -⟩ | ⟨-, -, keyS'', _, _, _, _, hkey'', hpb'', -⟩
+              all_goals (
+                obtain ⟨bar, hb1, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb''
+                rw [hbz''] at hb1; cases hb1
+                obtain ⟨_, _, _, _, code', hins_k, -, hpk, -, -⟩ := key_prim hkey'' (hbop.symm.trans hopE'')
+                cases hins_k
+                have h11 : code' = 11#u32 := prim_key_mge_code rfl hpk
+                have h1' := prim_key_head hpk
+                have h2' := prim_key_head hpk'
+                rw [← hbimm, hii'', h2', h11] at h1'
+                cases h1')
+            · rw [hbz''] at hb2''; cases Option.some.inj hb2''
+              have hne := hop2''.symm.trans hopE''
+              simp [certcheck_mach.path_check.B_CALL_APPLY] at hne)
   have hI' : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) (homeCsr P.arch P.prog (R.T.st k'.1)) pin
       (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c (push π i (p.choice i)) (i + 1) σs' (R.T.st k'.1) := by
     refine BeamcProofs.CertCheck.CutWalk.inv_step (inv_congr hI fun j hj => by unfold push; rw [ite_eq_right (by omega)])

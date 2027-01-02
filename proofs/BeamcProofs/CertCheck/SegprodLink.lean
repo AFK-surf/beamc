@@ -1219,9 +1219,11 @@ theorem one_op_lk_Jcc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
     Lk p first prev (.Jcc x0 x1) pos sp r p' first' prev' sub sub' := by
-  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, hr⟩ | ⟨h1, rfl, rfl⟩
+  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, ⟨-, hr⟩ | ⟨_, _, _, -, -, -, -, -, -, rfl⟩⟩ | ⟨h1, rfl, rfl⟩
   · exact ⟨good_refl _ _ _, .inl rfl, ⟨[], by simp, fun t ht => by simp at ht⟩, fun _ _ _ => .inl ⟨rfl, rfl, rfl⟩,
       fun k ws hk => absurd hk (past_check_noStep hr k ws)⟩
+  · exact ⟨good_refl _ _ _, .inl rfl, ⟨[], by simp, fun t ht => by simp at ht⟩, fun _ _ _ => .inl ⟨rfl, rfl, rfl⟩,
+      fun k ws hk => by cases hk⟩
   · exact jcc_lk h1
 
 set_option maxHeartbeats 1000000 in
@@ -1504,9 +1506,16 @@ theorem packed_export_call_res {p p' : mach_verify.segprod.Prod} {mf : BeamcCore
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-    exact ⟨e.2.1.symm, fun k ws hk => by rw [← e.1] at hk; cases hk; trivial⟩
+    obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    by_cases hb3 : b3 = true
+    · rw [if_pos hb3] at h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+      exact ⟨e.2.1.symm, fun k ws hk => by rw [← e.1] at hk; cases hk; trivial⟩
+    · rw [if_neg hb3] at h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+      exact ⟨e.2.1.symm, fun k ws hk => by rw [← e.1] at hk; cases hk; trivial⟩
   | Break res =>
     obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e

@@ -143,24 +143,61 @@ theorem noFail_mul {P : WProg World} {g q0 : Nat} {s : MachEv.State World}
     (hat : (P.W g).mf.ops.val[q0]? = some (.CallRt .BifMul n0))
     (hv : FullRepr (heapView P.arch P.prog s) (s.m.regs P.arch.retReg) v) : ¬ AtFail P s := by
   subst hf
-  rintro ⟨-, q, l, im, K, hpc, ho, hreg⟩
-  obtain ⟨im', k, hcmp, ⟨i1, h1, h2⟩, exc⟩ := K.cmp
-  have hq : q.val = q0 := by omega
-  have hat' : (P.W s.func).mf.ops.val[q.val]? = some (.CallRt .BifMul n0) := by rwa [hq]
-  have hk := mul_exc_value hat' (exc (P.W s.func).p0 rfl fun r n h => by rw [hat'] at h; cases h)
-  subst hk
-  have eim : im' = im := by
-    unfold opOf MachEv.Prog.opAt at ho
-    rw [hcode, hpc] at ho
-    simp only [Option.bind_eq_bind, Option.bind_some] at ho
-    have e := hcmp.symm.trans ho
-    cases e
-    rfl
-  have him : im'.bv.signExtend 64 = MachEv.theNonValue := by
-    rw [← BeamcProofs.CertCheck.SegprodSound.imm_cast_bv h1 h2]
-    exact BeamcProofs.RouteB.Checker.PropCodeOf.nv_bv
-  rw [hreg, ← eim, him] at hv
-  exact FullRepr.not_theNonValue hv
+  rintro ⟨-, q, l, im, K | ⟨-, -, htr⟩, hpc, ho, hreg⟩
+  · obtain ⟨im', k, hcmp, ⟨i1, h1, h2⟩, exc⟩ := K.cmp
+    have hq : q.val = q0 := by omega
+    have hat' : (P.W s.func).mf.ops.val[q.val]? = some (.CallRt .BifMul n0) := by rwa [hq]
+    have hk := mul_exc_value hat' (exc (P.W s.func).p0 rfl fun r n h => by rw [hat'] at h; cases h)
+    subst hk
+    have eim : im' = im := by
+      unfold opOf MachEv.Prog.opAt at ho
+      rw [hcode, hpc] at ho
+      simp only [Option.bind_eq_bind, Option.bind_some] at ho
+      have e := hcmp.symm.trans ho
+      cases e
+      rfl
+    have him : im'.bv.signExtend 64 = MachEv.theNonValue := by
+      rw [← BeamcProofs.CertCheck.SegprodSound.imm_cast_bv h1 h2]
+      exact BeamcProofs.RouteB.Checker.PropCodeOf.nv_bv
+    rw [hreg, ← eim, him] at hv
+    exact FullRepr.not_theNonValue hv
+  · unfold mach_verify.segprod.resolver_tramp_at at htr
+    obtain ⟨i6, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    dsimp only at htr
+    by_cases hge6 : i6 ≥ (P.W s.func).mf.ops.len
+    · rw [ite_eq_left hge6] at htr; cases Result.ok_injective htr
+    rw [ite_eq_right hge6] at htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo, hmo, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    have hmo_eq : mo = .CallRt .BifMul n0 := by
+      have hat' : (P.W s.func).mf.ops.val[q.val]? = some (.CallRt .BifMul n0) := by rw [show q.val = q0 by omega]; exact hat
+      simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, alloc.vec.Vec.getElem?_Nat_eq, hat'] at hmo
+      exact (Result.ok_injective hmo).symm
+    subst hmo_eq
+    obtain ⟨packed, hpk, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    have hpk' : packed = false := (Result.ok_injective hpk).symm
+    subst hpk'
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo2, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    cases mo2 <;> try (dsimp only at htr; cases Result.ok_injective htr)
+    rename_i c _
+    cases c <;> try (dsimp only at htr; cases Result.ok_injective htr)
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨mo4, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    cases mo4 <;> try (dsimp only at htr; cases Result.ok_injective htr)
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    obtain ⟨_, -, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
+    rw [ite_eq_right Bool.false_ne_true] at htr
+    cases Result.ok_injective htr
 
 section Producer
 variable {W : SegCalls} {ci : Usize} {steps : List SymStep} {j : Nat} {c : Call W.mf W.sigs W.atoms} {a : SymStep}
@@ -408,14 +445,20 @@ theorem mul_vals (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
   · exfalso
     rcases BeamcProofs.CertCheck.CutWalk.raised_call_exc hA hsS (hpc := hpc) (hpx := hpx) h1s h2s hrais with
       ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, fn0, xs0, t0, hins0, -⟩ | ⟨ds0, pa0, t0, hins0⟩ <;>
-    · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
+    · obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, hins, -, -, -, -, htk, -⟩ :=
         BeamcProofs.CertCheck.CutWalk.raisedAt_exc h2s hrais
       obtain rfl := Option.some.inj (hins0.symm.trans hins)
-      obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, hkey, hpb, -⟩ := tk
-      · have e := hopOf hpb; rw [e] at ia
-        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
-      · have e := hopOf hpb; rw [e] at ia
-        obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
+      rcases htk with ⟨-, _, _, -, -, tk⟩ | ⟨_, _, _, _, _, b2, _, hb2, hop2, -, -, -⟩
+      · obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, _, key, _, _, _, _, hkey, hpb, -⟩ := tk
+        · have e := hopOf hpb; rw [e] at ia
+          obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
+        · have e := hopOf hpb; rw [e] at ia
+          obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
+      · rw [hbz] at hb2
+        cases Option.some.inj hb2
+        dsimp only at hop2
+        rw [hop2] at ia
+        exact BeamcProofs.CertCheck.ArithStep.key_notAnyArith.2.2.1 ia
   · have r' : BeamcProofs.CertCheck.CutWalk.RowAt (P.X g).f ((P.X g).cert.paths.val[pi.val])
         ((P.X g).cert.cut.paths.val[pi.val]) x' b' sb bu fr z' :=
       ⟨h2s.going, h2s.blk, h2s.hbu, h2s.hsb, h2s.harm, h2s.rows.tail hstep, hl⟩
