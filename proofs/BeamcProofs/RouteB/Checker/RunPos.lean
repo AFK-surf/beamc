@@ -120,16 +120,14 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
           · by_cases h2 : InWindow P st (i + 1)
             · exact .inr (.inr (.inr (.inr (.inr (.inl (window_stays h2 (by omega) hij' no))))))
             · by_cases h3 : AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
-              · obtain ⟨-, hj8⟩ := hnd i (by omega) h3.1 h3.2
-                rcases Nat.lt_or_ge (i + 8) j with hgt | hle
-                · exact (no (i + 9) (by omega) (by omega) (b_of_handler (hj8 (by omega)))).elim
-                · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨i, by omega, by omega, h3.1, h3.2⟩))))))
+              · rcases Nat.lt_or_ge j (i + 6) with hlt6 | hge6
+                · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨i, by omega, hlt6, h3.1, h3.2⟩))))))
+                · exact (no (i + 6) (by omega) (by omega) (b_of_handlerChk h3.1 h3.2)).elim
               · by_cases h4 : InHandler P st (i + 1)
                 · obtain ⟨i0, h1', h2', hr, hz⟩ := h4
-                  obtain ⟨-, hj8⟩ := hnd i0 (by omega) hr hz
-                  rcases Nat.lt_or_ge (i0 + 8) j with hgt | hle
-                  · exact (no (i0 + 9) (by omega) (by omega) (b_of_handler (hj8 (by omega)))).elim
-                  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨i0, by omega, by omega, hr, hz⟩))))))
+                  rcases Nat.lt_or_ge j (i0 + 6) with hlt6 | hge6
+                  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨i0, by omega, hlt6, hr, hz⟩))))))
+                  · exact (no (i0 + 6) (by omega) (by omega) (b_of_handlerChk hr hz)).elim
                 · exact (no (i + 1) (by omega) hij' (b_of_produced hprod h1 h2 h3 h4)).elim
       · obtain rfl : i = j := by omega
         right; left
@@ -140,10 +138,9 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
       · exact (no (i + 1) (by omega) hlt' (b_of_unwind hu)).elim
       · exact (no (i + 1) (by omega) hlt' (b_of_handler hh)).elim
       · obtain ⟨i0, rfl, hres, z⟩ := htr i (by omega) ht
-        obtain ⟨-, hj8⟩ := hnd i0 (by omega) hres z
-        rcases Nat.lt_or_ge (i0 + 8) j with hgt | hle
-        · exact (no (i0 + 9) (by omega) (by omega) (b_of_handler (hj8 (by omega)))).elim
-        · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨i0, by omega, by omega, hres, z⟩))))))
+        rcases Nat.lt_or_ge j (i0 + 6) with hlt6 | hge6
+        · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨i0, by omega, hlt6, hres, z⟩))))))
+        · exact (no (i0 + 6) (by omega) (by omega) (b_of_handlerChk hres z)).elim
   · rcases Nat.lt_or_ge k j with h | h
     · exact (no (k + 1) (by omega) h (tail c d hc tl (by omega))).elim
     · obtain rfl : k = j := by omega
@@ -233,7 +230,7 @@ theorem called_of_pos {mabi : MachEv.Abi} {s0 : MachEv.State World} (hP : Produc
   · rw [noCall_of_prop h] at hc; cases hc
   · exact absurd h out
   · rw [(window_state hP hin h).2] at hc; cases hc
-  · rw [(handler_state hP hin h1 h2 hr z).2.1] at hc; cases hc
+  · rw [(handler_state hP hin h1 (by omega) hr z).2.1] at hc; cases hc
   · obtain ⟨_, _, _, _, _, _, _, hop, _⟩ := hhj
     unfold MachEv.AbiTable.calleeAt at hc
     unfold opOf at hop

@@ -1143,10 +1143,10 @@ theorem next_boundary {st : Nat → MachEv.State World}
       · obtain ⟨i0, h1, h2, hr, -⟩ := hw
         exact ⟨i0 + 4, by omega, .inr (.inr (.inl ⟨i0, hr, .inl rfl⟩))⟩
       · by_cases hnh : AtHandlerResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
-        · exact ⟨i + 9, by omega, b_of_handler (hnd i hnh.1 hnh.2)⟩
+        · exact ⟨i + 6, by omega, b_of_handlerChk hnh.1 hnh.2⟩
         · by_cases hinh : InHandler P st (i + 1)
           · obtain ⟨i0, h1, h2, hr, hz⟩ := hinh
-            exact ⟨i0 + 9, by omega, b_of_handler (hnd i0 hr hz)⟩
+            exact ⟨i0 + 6, by omega, b_of_handlerChk hr hz⟩
           · exact ⟨i + 1, by omega, b_of_produced hp hs hw hnh hinh⟩
   · exact ⟨i + 1, by omega, b_of_end he⟩
   · exact ⟨i + 1, by omega, b_of_unwind hu⟩
