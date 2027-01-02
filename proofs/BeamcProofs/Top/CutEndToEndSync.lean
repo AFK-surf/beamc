@@ -5808,7 +5808,6 @@ theorem stopMatch_drain_of_commute
        obtain ⟨heq, hp⟩ := hmatch
        obtain ⟨hnw, hnb, hswp, hsww⟩ := hblockPair hp
        obtain ⟨_, _, hpd⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered hp hnw hnb
-       have hsyncSW : SyncStep runtime _ commutes drainPrefix _ pending w' := by rwa [hswp, hsww]
-       exact ⟨heq, hpd pending w' hsyncSW⟩)
+       exact ⟨heq, hpd pending w' (by rwa [hswp, hsww])⟩)
 
 end BeamcProofs.Top.CutEndToEndSync
