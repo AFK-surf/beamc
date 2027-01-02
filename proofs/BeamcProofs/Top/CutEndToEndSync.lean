@@ -11606,8 +11606,8 @@ theorem invokeResolved_nonquiet_drain_any
               rw [show (drainState s pending w').process = drainProc s.process pending w' from rfl,
                   show (drainState s pending w').currentModule = s.currentModule from rfl, hcD]
               dsimp only
-              have hD' : ({ frame := s.frame, stack := s.stack,
-                  process := drainProc proc pending w' } : FullMachine.State World).raise exc =
+              have hD' : (⟨s.frame, s.stack, drainProc proc pending w'⟩ :
+                  FullMachine.State World).raise exc =
                   .next ev1 (drainState s' pending w') := hD
               rw [hD']
               rfl
