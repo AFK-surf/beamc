@@ -14912,7 +14912,7 @@ theorem waitPair_pid_eq
     s.process.pid = r.process.pid := by
   cases hw with
   | intro _ _ _ _ _ _ _ _ _ hproc _ =>
-    by simpa using congrArg Process.pid hproc
+    simpa using congrArg Process.pid hproc
 
 /-- `WaitPair` implies `process.world` agreement. -/
 theorem waitPair_world_eq
@@ -14923,7 +14923,7 @@ theorem waitPair_world_eq
     s.process.world = r.process.world := by
   cases hw with
   | intro _ _ _ _ _ _ _ _ _ hproc _ =>
-    by simpa using congrArg Process.world hproc
+    simpa using congrArg Process.world hproc
 
 /-- **`WaitPair` is preserved identically under `drainState`.** Every field depends only on
 `frame`/`stack`/`currentModule` or quantifies universally over `process`, and `drainProc` preserves
