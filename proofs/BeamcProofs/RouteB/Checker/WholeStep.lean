@@ -606,7 +606,7 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
         | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal0
       have hmf0 := S.prod.ops _ _ hops0
       obtain ⟨hlp0, hbelow0, -, -⟩ := S.prod.tramp _ _ hops0
-      obtain ⟨_, -, l_chk0, -, -, -, -, -, -, -, -, -, -, -, -, hlbl_chk0, hcmp_chk0, -, -⟩ :=
+      obtain ⟨_, -, l_chk0, -, -, -, -, imm_chk0, -, -, -, -, -, -, -, hlbl_chk0, hcmp_chk0, -, -⟩ :=
         MacroWindow.resolver_tramp_spec hsh0 hlp0 hbelow0
       have hfn_i0 : (R.T.st i0).func = g := (hfn6.trans hfn0).symm.trans (by rw [← heq]; exact hfg)
       have hop_k : opOf P (R.T.st k.1) = some (.Label l_chk0) := by
@@ -664,11 +664,9 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           rw [heq, hpc6, hq0]
         have hnext_mov : (P.W g).mf.ops.val[(R.T.st k.1).m.pc + 1]? = some (.MovRI d_nv' imm_nv') := by
           rw [hpc_k_eq, ← hfq]; exact hmov'
-        have hnext_cmp : ∃ imm_chk0, (P.W g).mf.ops.val[(R.T.st k.1).m.pc + 1]? =
+        have hnext_cmp : (P.W g).mf.ops.val[(R.T.st k.1).m.pc + 1]? =
             some (.CmpRI (P.W g).p0.ri.cret imm_chk0) := by
-          refine ⟨_, ?_⟩
           rw [hpc_k_eq0, ← hfn_i0]; exact hcmp_chk0
-        obtain ⟨_, hnext_cmp⟩ := hnext_cmp
         rw [hnext_mov] at hnext_cmp; cases hnext_cmp
       · rw [ho] at hop_k; cases hop_k
       · rw [ho] at hop_k; cases hop_k
