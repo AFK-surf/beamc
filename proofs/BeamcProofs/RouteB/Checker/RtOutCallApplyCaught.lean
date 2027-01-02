@@ -157,6 +157,8 @@ theorem callApplyCaughtRow_raised {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionT
       σ'.frame.caught = some (xt.handler, e) ∧
       σ'.frame.handlers = [] ∧
       σ'.stack = σ.stack ∧
+      σ'.currentModule = σ.currentModule ∧
+      σ'.frame.regs = σ.frame.regs ∧
       eraseInternalEvents tr = eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule a f xs).2.2 := by
   let σh : State World := { σ with frame := { σ.frame with handlers := [xt.handler] }, stack := [] }
   obtain ⟨c1, -, -, -⟩ := BeamcProofs.CertCheck.SrcBif.charge_keeps σh X.runtime 1
@@ -181,7 +183,7 @@ theorem callApplyCaughtRow_raised {m₀ f₀ a f : Nat} {xt : FullSsa.ExceptionT
     simp only [State.currentModule] at hb
     rw [hb]
     simp only [List.map_nil, List.nil_append]
-  refine ⟨_, _, hstep_eq, rfl, rfl, rfl, rfl, ?_⟩
+  refine ⟨_, _, hstep_eq, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
   · rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
@@ -202,6 +204,8 @@ theorem callApplyCaughtRow_badarg {xt : FullSsa.ExceptionTarget}
       σ'.frame.caught = some (xt.handler, ⟨.error, .atom atomBadarg, .nil⟩) ∧
       σ'.frame.handlers = [] ∧
       σ'.stack = σ.stack ∧
+      σ'.currentModule = σ.currentModule ∧
+      σ'.frame.regs = σ.frame.regs ∧
       eraseInternalEvents tr = [] := by
   let σh : State World := { σ with frame := { σ.frame with handlers := [xt.handler] }, stack := [] }
   have hch := BeamcProofs.CertCheck.TailVals.charge_erase (runtime := X.runtime) σh 1
@@ -218,7 +222,7 @@ theorem callApplyCaughtRow_badarg {xt : FullSsa.ExceptionTarget}
       | exact absurd ⟨rfl, rfl⟩ (bad _ _)
       | (simp only [State.raise, State.charge, Spec.charge, unwind, finishCaughtCall, TracedStep.prepend,
           σh, List.map_nil, List.nil_append, List.append_nil]; rfl)
-  exact ⟨_, _, hstep_eq, rfl, rfl, rfl, rfl, hch⟩
+  exact ⟨_, _, hstep_eq, rfl, rfl, rfl, rfl, rfl, rfl, hch⟩
 
 /-- **A caught `CallApply` whose unwrapped call raises `e` regardless of state** (`undef`, `badarity`, unwrap error)
 catches `e` at `xt.handler`, emitting no observable events. -/
@@ -234,6 +238,8 @@ theorem callApplyCaughtRow_ends_from {m₀ f₀ : Nat} {xt : FullSsa.ExceptionTa
       σ'.frame.caught = some (xt.handler, e) ∧
       σ'.frame.handlers = [] ∧
       σ'.stack = σ.stack ∧
+      σ'.currentModule = σ.currentModule ∧
+      σ'.frame.regs = σ.frame.regs ∧
       eraseInternalEvents tr = [] := by
   let σh : State World := { σ with frame := { σ.frame with handlers := [xt.handler] }, stack := [] }
   have hch := BeamcProofs.CertCheck.TailVals.charge_erase (runtime := X.runtime) σh 1
@@ -249,7 +255,7 @@ theorem callApplyCaughtRow_ends_from {m₀ f₀ : Nat} {xt : FullSsa.ExceptionTa
       BeamcProofs.RouteB.Checker.ApplyUnwrapRow.invokeExport_unwrapped, raises]
     simp only [State.raise, State.charge, Spec.charge, unwind, finishCaughtCall, TracedStep.prepend,
       σh, List.map_nil, List.nil_append, List.append_nil]
-  refine ⟨_, _, hstep_eq, rfl, rfl, rfl, rfl, ?_⟩
+  refine ⟨_, _, hstep_eq, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
   rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
     BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, hch, hev]
   rfl
