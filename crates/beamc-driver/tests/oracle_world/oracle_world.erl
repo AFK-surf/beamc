@@ -327,7 +327,9 @@ s({os, getpid}, []) -> R = os:getpid(), id(R);
 s({net_kernel, dflag_unicode_io}, [P]) -> R = net_kernel:dflag_unicode_io(P), id(R);
 s({io, printable_range}, []) -> R = io:printable_range(), id(R);
 s({error_logger, warning_map}, []) -> R = error_logger:warning_map(), id(R);
-s({string, list_to_float}, [L]) -> R = string:list_to_float(L), id(R).
+s({string, list_to_float}, [L]) -> R = string:list_to_float(L), id(R);
+s({re, run}, [S, P, O]) -> R = re:run(S, P, O), id(R);
+s({re, run}, [S, P]) -> R = re:run(S, P), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
 t(get_module_info, [M, I]) -> erlang:get_module_info(M, I);
@@ -596,7 +598,9 @@ t({os, getpid}, []) -> os:getpid();
 t({net_kernel, dflag_unicode_io}, [P]) -> net_kernel:dflag_unicode_io(P);
 t({io, printable_range}, []) -> io:printable_range();
 t({error_logger, warning_map}, []) -> error_logger:warning_map();
-t({string, list_to_float}, [L]) -> string:list_to_float(L).
+t({string, list_to_float}, [L]) -> string:list_to_float(L);
+t({re, run}, [S, P, O]) -> re:run(S, P, O);
+t({re, run}, [S, P]) -> re:run(S, P).
 
 %% `{r, Result}` or `{Class, Reason}`
 try_(F) -> try F() catch C:R -> {C, R} end.
@@ -1613,7 +1617,9 @@ batch14_cases() ->
     [record({"net_kernel:dflag_unicode_io/1", ok, Form}, fun() -> bif({net_kernel, dflag_unicode_io}, [self()], Form) end) || Form <- [s, t, a]],
     bifs("io:printable_range/0", {io, printable_range}, [{ok, []}]),
     bifs("error_logger:warning_map/0", {error_logger, warning_map}, [{ok, []}]),
-    bifs("string:list_to_float/1", {string, list_to_float}, [{ok, ["1.5"]}, {bad, [ok]}]).
+    bifs("string:list_to_float/1", {string, list_to_float}, [{ok, ["1.5"]}, {bad, [ok]}]),
+    bifs("re:run/3", {re, run}, [{hit, [<<"abc">>, <<"b">>, []]}, {miss, [<<"abc">>, <<"z">>, []]}, {bad, [<<"abc">>, 123, []]}]),
+    bifs("re:run/2", {re, run}, [{hit, [<<"abc">>, <<"b">>]}, {miss, [<<"abc">>, <<"z">>]}, {bad, [<<"abc">>, 123]}]).
 
 %% ---- send
 

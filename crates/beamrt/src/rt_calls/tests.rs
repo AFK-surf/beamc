@@ -1538,7 +1538,7 @@ fn builtins_answer_through_the_thunks() {
         let pat = heap::make_binary(p, b",");
         let tup = heap::make_tuple(p, &[Eterm::small(1)]);
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 453] = [
+        let cases: [Case; 457] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1994,6 +1994,10 @@ fn builtins_answer_through_the_thunks() {
             ("error_logger", "warning_map", vec![], Ok("warning")),
             ("string", "list_to_float", vec![heap::make_charlist(p, "1.5")], Ok("{1.500000e+00,[]}")),
             ("string", "list_to_float", vec![Eterm::OK], Ok("{error,not_a_list}")),
+            ("re", "run", vec![heap::make_binary(p, b"abc"), heap::make_binary(p, b"b"), Eterm::NIL], Ok("{match,[{1,1}]}")),
+            ("re", "run", vec![heap::make_binary(p, b"abc"), Eterm::small(123), Eterm::NIL], Err((error, "badarg"))),
+            ("re", "run", vec![heap::make_binary(p, b"abc"), heap::make_binary(p, b"b")], Ok("{match,[{1,1}]}")),
+            ("re", "run", vec![heap::make_binary(p, b"abc"), Eterm::small(123)], Err((error, "badarg"))),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -3673,6 +3677,10 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("error_logger", "warning_map", |_| vec![]),
     ("string", "list_to_float", |p| vec![heap::make_charlist(p, "1.5")]),
     ("string", "list_to_float", |_| vec![Eterm::OK]),
+    ("re", "run", |p| vec![heap::make_binary(p, b"abc"), heap::make_binary(p, b"b"), Eterm::NIL]),
+    ("re", "run", |p| vec![heap::make_binary(p, b"abc"), Eterm::small(123), Eterm::NIL]),
+    ("re", "run", |p| vec![heap::make_binary(p, b"abc"), heap::make_binary(p, b"b")]),
+    ("re", "run", |p| vec![heap::make_binary(p, b"abc"), Eterm::small(123)]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -4333,6 +4341,8 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
     ("binary", "matches", |p| { let z = heap::make_binary(p, b"zz"); let y = heap::make_binary(p, b"yy"); vec![heap::make_binary(p, &[b'a'; 10_000_000]), heap::make_list(p, &[z, y])] }),
     ("binary", "matches", |p| { let z = heap::make_binary(p, b"zz"); let y = heap::make_binary(p, b"yy"); vec![heap::make_binary(p, &[b'a'; 10_000_000]), heap::make_list(p, &[z, y]), Eterm::NIL] }),
     ("ets", "match_spec_run_r", |p| { let b = heap::make_list(p, &[Eterm::TRUE]); let r = heap::make_tuple(p, &[crate::atom!("_"), Eterm::NIL, b]); let l = heap::make_list(p, &[r]); let ms = crate::bif_ext::ets_match_spec_compile(p, &[l]).unwrap(); vec![long(p, Eterm::NIL), ms, Eterm::NIL] }),
+    ("re", "run", |p| vec![heap::make_binary(p, &[b'a'; 10_000_000]), heap::make_binary(p, b"z")]),
+    ("re", "run", |p| vec![heap::make_binary(p, &[b'a'; 10_000_000]), heap::make_binary(p, b"z"), Eterm::NIL]),
     ("erlang", "term_to_binary", |p| vec![long(p, Eterm::NIL)]),
     ("erlang", "term_to_binary", |p| vec![long(p, Eterm::NIL), Eterm::NIL]),
     ("erlang", "term_to_iovec", |p| vec![long(p, Eterm::NIL)]),
@@ -4443,11 +4453,13 @@ fn a_builtin_that_yields_part_way_does_nothing_else() {
                 let index = bif::lookup(crate::atom::atom(module), crate::atom::atom(name), args.len()).unwrap();
                 let (top, off_heap) = (p.ctx.heap_top(), p.heap.mso.len());
                 p.ctx.reds_left = i64::MAX / 2;
-                let expected = match bif::call(p, index, &args) {
-                    Ok(answer) => show(answer),
-                    Err(e) => {
-                        assert!(!e.is_trap());
-                        format!("{:?}", (e.class, show(e.reason)))
+                let expected = loop {
+                    match bif::call(p, index, &args) {
+                        Ok(answer) => break show(answer),
+                        Err(e) if e.is_trap() => {
+                            p.ctx.reds_left = i64::MAX / 2;
+                        }
+                        Err(e) => break format!("{:?}", (e.class, show(e.reason))),
                     }
                 };
                 assert!(p.trap.is_none());
@@ -4513,10 +4525,16 @@ fn signals_that_come_while_a_builtin_yields_change_nothing_in_its_answer() {
                 let index = bif::lookup(crate::atom::atom(module), crate::atom::atom(name), args.len()).unwrap();
                 let (top, off_heap) = (p.ctx.heap_top(), p.heap.mso.len());
                 p.ctx.reds_left = i64::MAX / 2;
-                let quietly = match bif::call(p, index, &args) {
-                    Ok(answer) => show(answer),
-                    Err(e) => format!("{:?}", (e.class, show(e.reason))),
+                let quietly = loop {
+                    match bif::call(p, index, &args) {
+                        Ok(answer) => break show(answer),
+                        Err(e) if e.is_trap() => {
+                            p.ctx.reds_left = i64::MAX / 2;
+                        }
+                        Err(e) => break format!("{:?}", (e.class, show(e.reason))),
+                    }
                 };
+                assert!(p.trap.is_none());
                 forget_what_is_above(p, top, off_heap);
                 while !p.system_tasks.is_empty() {
                     yield_slice(p);

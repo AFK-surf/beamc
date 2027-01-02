@@ -170,7 +170,8 @@ NOT_SWITCHED = {"maps:merge/2", "maps:keys/1", "maps:from_list/1", "erlang:integ
                 "binary:split/2", "binary:split/3", "binary:match/2", "binary:match/3",
                 "binary:matches/2", "binary:matches/3", "ets:match_spec_run_r/3",
                 "erlang:term_to_binary/1", "erlang:term_to_binary/2",
-                "erlang:term_to_iovec/1", "erlang:term_to_iovec/2"}
+                "erlang:term_to_iovec/1", "erlang:term_to_iovec/2",
+                "re:run/3", "re:run/2"}
 # the program in which one of them has to raise after that
 RAISES_LATE = "cutlate"
 

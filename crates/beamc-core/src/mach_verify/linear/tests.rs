@@ -726,7 +726,7 @@ fn f0_builtin_matches_the_list() {
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 267);
+    assert_eq!(ADMITTED.len(), 269);
 }
 
 /// `ARG_ADMITTED`: `arg_row_from` walks exactly the rows of a name in table order; no row's name
@@ -2196,6 +2196,8 @@ fn rt_entries_invariants() {
         ("erlang", "term_to_binary", 2),
         ("erlang", "term_to_iovec", 1),
         ("erlang", "term_to_iovec", 2),
+        ("re", "run", 3),
+        ("re", "run", 2),
     ];
     assert_eq!(suspending, yields);
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
