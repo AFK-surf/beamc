@@ -1421,7 +1421,7 @@ theorem bsStart_machine_half
     {g : Nat} (hg : g < P.nfun)
     {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core.mach.Cond → Bool}
     (cs : BeamcProofs.RouteB.Checker.RunGuard.CodeStatic P.prog P.tbl dep fl)
-    (here : ∀ m, BeamcProofs.RouteB.Checker.StackRun.InLen R.T.len m →
+    (here : ∀ m, BeamcProofs.Refine.InLen R.T.len m →
       (R.T.st m).outcome = .running → BeamcProofs.RouteB.Checker.StoreRun.RunHere P dep (R.T.st m))
     {c k0 i : Nat} {k k' : Nat × Nat} {ev : List (BeamcProofs.RouteB.Checker.CutWhole.semM P BeamcProofs.Sim.F0.AbiWitness.abiReal).Ev}
     (hop : R.T.hop R.B R.E k ev k')
@@ -1430,8 +1430,8 @@ theorem bsStart_machine_half
     {σs : BeamcProofs.Spec.FullMachine.State World}
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
       (R.T.st k.1))
-    {p : BeamcProofs.CertCheck.CutChecked.CPath} (hp : p ∈ P.paths g)
-    (hx : BeamcProofs.CertCheck.CutChecked.Extends p c π i)
+    {p : BeamcProofs.RouteB.Checker.Sim.CPath} (hp : p ∈ P.paths g)
+    (hx : BeamcProofs.RouteB.Checker.Sim.Extends p c π i)
     {ks : List (BeamcProofs.RouteB.Checker.CutWhole.Kont World)}
     (stack : BeamcProofs.RouteB.Checker.StackRun.StackR P BeamcProofs.Sim.F0.AbiWitness.abiReal R row ks σs (R.T.st k.1))
     {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState}
@@ -1450,10 +1450,10 @@ theorem bsStart_machine_half
       (R.T.st k'.1).outcome = .running ∧
       ((R.T.st k'.1).m.regs P.arch.retReg = MachEv.atomTrue ∨
        (R.T.st k'.1).m.regs P.arch.retReg = MachEv.atomFalse) ∧
-      MachEv.RowSat P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog P.runtime (P.tbl.row (.rt .BsStartMatch))
-        (R.T.st j) tr (R.T.st k'.1) ∧
+      MachEv.RowSat P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog P.runtime P.signals
+        (P.tbl.row (.rt .BsStartMatch)) (R.T.st j) tr (R.T.st k'.1) ∧
       MachEv.RowSem.holds P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog P.runtime .bsStartMatch
-        (BeamcProofs.RouteB.Checker.CutWhole.movePc (R.T.st k.1) cl.pos.val) tr w₁ (R.T.st k'.1) ∧
+        (BeamcProofs.RouteB.Checker.MidState.movePc (R.T.st k.1) cl.pos.val) tr w₁ (R.T.st k'.1) ∧
       ev = tr := by
   have F := S.fn g hg
   obtain ⟨-, -, -, -, -, eF⟩ := S.shared g hg
@@ -1471,7 +1471,7 @@ theorem bsStart_machine_half
     BeamcProofs.RouteB.Checker.GcRun.row_run S r hg hop he br A.pos A.call hcal
       (by rintro (h | h | h) <;> cases h)
   have hereS : BeamcProofs.RouteB.Checker.StoreRun.RunHere P dep
-      (BeamcProofs.RouteB.Checker.CutWhole.movePc (R.T.st k.1) cl.pos.val) := by
+      (BeamcProofs.RouteB.Checker.MidState.movePc (R.T.st k.1) cl.pos.val) := by
     have h := here j (hinj.le (Nat.le_succ j)) (by rw [hsj]; exact stack.1.1)
     rwa [hsj] at h
   have cb := BeamcProofs.RouteB.Checker.CallContract.rowSat_callBack sat next hereS.extra
