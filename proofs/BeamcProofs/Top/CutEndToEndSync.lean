@@ -15475,4 +15475,54 @@ theorem atSyncChain_liftSsaExt_drain_of_quiet
         rw [hnext] at hs1; cases hs1
         exact ⟨hs1D, rfl, rfl⟩
 
+/-- Stepping an `AtSyncChain.check` block in `LiftSsaExt.step` preserves `AtSyncChain` (moving from
+`pc` to `pc + 1` in the same module) and commutes unconditionally with `drainState`. -/
+theorem atSyncChain_liftSsaExt_check_step
+    {runtime : Runtime World} {p : LiftSsaExt.Program}
+    {s s' : FullMachine.State World} {ev : Trace}
+    {blk : FullSsa.Block}
+    (hblk : ((LiftVertical.project p).blocks s.currentModule)[s.frame.point.pc]? = some blk)
+    (her : Sim.SsaToMach.LowerRtReductionTrace.ErasableCheck blk)
+    (hnextChain : AtSyncChain (LiftVertical.project p) s.currentModule (s.frame.point.pc + 1))
+    (hnext : LiftSsaExt.step runtime p s = .next ev s') :
+    AtSyncChain (LiftVertical.project p) s'.currentModule s'.frame.point.pc ∧
+    eraseInternalEvents ev = [] ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world ∧
+    ∀ pending w',
+      LiftSsaExt.step runtime p (drainState s pending w') = .next ev (drainState s' pending w') := by
+  have h0 := erasableCheck_of_project her hblk
+  cases p with
+  | reference code =>
+    obtain ⟨tr0, s1, hs1, _, hq0, hpid0, hworld0, hmod1, hpc1⟩ :=
+      erasableCheck_fullSsa_drain (s := s) h0 her [] s.process.world
+    change FullSsa.step runtime code s = .next ev s' at hnext
+    change FullSsa.step runtime code s = .next tr0 s1 at hs1
+    rw [hnext] at hs1; cases hs1
+    refine ⟨by rwa [hmod1, hpc1], hq0, hpid0, hworld0, fun pending w' => ?_⟩
+    obtain ⟨tr1, s2, hs2, hs2D, _, _, _, _, _⟩ :=
+      erasableCheck_fullSsa_drain (s := s) h0 her pending w'
+    change FullSsa.step runtime code s = .next tr1 s2 at hs2
+    rw [hnext] at hs2; cases hs2
+    exact hs2D
+  | extended tables blocks =>
+    rcases h0 with href | ⟨words, rfl, hprim⟩
+    · obtain ⟨tr0, s1, hs1, _, hq0, hpid0, hworld0, hmod1, hpc1⟩ :=
+        erasableCheck_liftSsaExt_drain (p := .extended tables blocks) (s := s) her href [] s.process.world
+      rw [hnext] at hs1; cases hs1
+      refine ⟨by rwa [hmod1, hpc1], hq0, hpid0, hworld0, fun pending w' => ?_⟩
+      obtain ⟨tr1, s2, hs2, hs2D, _, _, _, _, _⟩ :=
+        erasableCheck_liftSsaExt_drain (p := .extended tables blocks) (s := s) her href pending w'
+      rw [hnext] at hs2; cases hs2
+      exact hs2D
+    · have hs1 : LiftSsaExt.step runtime (.extended tables blocks) s =
+          .next [.evGcSafepoint words] s.advance := by
+        simp [LiftSsaExt.step, hprim, LiftSsaExt.exec]; rfl
+      rw [hnext] at hs1; cases hs1
+      refine ⟨hnextChain, by simp [eraseInternalEvents], rfl, rfl, fun pending w' => ?_⟩
+      have hprimD : (blocks (drainState s pending w').currentModule)[
+          (drainState s pending w').frame.point.pc]? =
+          some (.primitive (.reference (.gcSafepoint words)) [] [] none) := hprim
+      simp [LiftSsaExt.step, hprimD, LiftSsaExt.exec]; rfl
+
 end BeamcProofs.Top.CutEndToEndSync
