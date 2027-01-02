@@ -230,7 +230,7 @@ theorem terms_val_of_tgt_event_bar {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
     (hov : ar2.overflow = false)
     {w v : Std.U32} (hw : w ∈ st2.terms.val) (hval : ar2.nodes.val[w.val]? = some (.Val v))
-    (htB : ∀ vals ar1 res terms arB stB psMid psAsp,
+    (htB : ∀ vals ar1 (res : alloc.vec.Vec Std.U32) terms arB stB psMid psAsp,
       EventBarrier.BarParts ar seg st ps cur step vals ar1 res terms arB stB cur2 →
       psMid.src_proj_words.val = [] →
       certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
@@ -238,7 +238,7 @@ theorem terms_val_of_tgt_event_bar {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
       ((∀ t ∈ stB.terms.val, ∀ u, arB.nodes.val[t.val]? = some (.Val u) →
         (t ∈ st.terms.val ∧ ar.nodes.val[t.val]? = some (.Val u)) ∨ t ∈ res.val))) :
     (w ∈ st.terms.val ∧ ar.nodes.val[w.val]? = some (.Val v)) ∨
-      ∃ res, w ∈ res.val := by
+      ∃ res : alloc.vec.Vec Std.U32, w ∈ res.val := by
   obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, hpw0, hasp⟩ :=
     EventBarrier.barParts_of h
   obtain ⟨htInB, hsubB⟩ := htB vals ar1 res terms arB stB psMid psAsp bp hpw0 hasp
