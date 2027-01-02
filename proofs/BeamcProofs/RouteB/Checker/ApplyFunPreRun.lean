@@ -416,7 +416,7 @@ theorem rtPre_applyFun {P : WProg World} {s0 : MachEv.State World} {σ0 : State 
     rw [(window_state S.prod hin h).2] at hc
     cases hc
   have nH : ¬ InHandler P τ.st n := fun ⟨j, h1, h2, hres, z⟩ => by
-    rw [(MacroWindow.handler_state S.prod hin h1 h2 hres z).2.1] at hc
+    rw [(MacroWindow.handler_state S.prod hin h1 (by omega : n < j + 9) hres z).2.1] at hc
     cases hc
   rcases here_followed b S hin (Nat.le_refl n) runs H nS nW nH with ⟨g, body⟩ | hp
   swap
