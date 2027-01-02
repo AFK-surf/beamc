@@ -4535,7 +4535,12 @@ theorem liftSsaExt_step_drain_of_bif
   cases p with
   | reference code =>
     obtain ⟨blk, hfetch, hblk, hbif⟩ := hstep
-    exact fullSsa_step_drain_of_bif hfetch hblk hbif hnext
+    refine fullSsa_step_drain_of_bif ?_ hnext
+    rw [hfetch]
+    cases blk with
+    | prim pb => exact hblk
+    | control term => exact ⟨hblk, hbif⟩
+    | ext _ => exact hblk.elim
   | extended tables blocks =>
     obtain ⟨blk, hfetch, hnr, hevalPrim, hbif, htailBif, hextra⟩ := hstep
     have hfetchD : (blocks (drainState s pending w').currentModule)[
@@ -4543,7 +4548,7 @@ theorem liftSsaExt_step_drain_of_bif
     dsimp only [LiftSsaExt.step] at hnext ⊢
     rw [hfetch] at hnext
     rw [hfetchD]
-    exact liftSsaExt_exec_drain_of_bif hnr hevalPrim hbif htailBif hextra hnext
+    exact liftSsaExt_exec_drain_of_bif (p := .extended tables blocks) hnr hevalPrim hbif htailBif hextra hnext
 
 /-- **End-to-end `RelR.pre` branch for `canSyncOfSyncWeak_of_relR`**:
 given `drainState` commutation across the `Span` (both source step and target segment),
@@ -4579,7 +4584,7 @@ theorem relR_pre_drain_of_commute
     LiftResumable.RelR rc (j - k) (drainState t pending w') (drainState s0 pending w') := by
   obtain ⟨segD, _, _⟩ := segment_drain_of_commute span.segment hsegComm
   obtain ⟨prefD, hpid, hworld⟩ := segment_drain_of_commute pref hsegComm
-  have spanD := span_drain_of_commute span hsrcD segD hdet
+  have spanD := span_drain_of_commute (core := core) span hsrcD segD hdet
   exact ⟨hpid.trans hpid0, hworld.trans hworld0, relR_pre_drain pairD pairD' spanD hk prefD⟩
 
 /-- **End-to-end `RelR.post` branch for `canSyncOfSyncWeak_of_relR`**:
@@ -4616,7 +4621,7 @@ theorem relR_post_drain_of_commute
     LiftResumable.RelR rc (n - k + r) (drainState t pending w') (drainState s' pending w') := by
   obtain ⟨segD, _, _⟩ := segment_drain_of_commute span.segment hsegComm
   obtain ⟨prefD, hpid, hworld⟩ := segment_drain_of_commute pref hsegComm
-  have spanD := span_drain_of_commute span hsrcD segD hdet
+  have spanD := span_drain_of_commute (core := core) span hsrcD segD hdet
   exact ⟨hpid.trans (hpid0.trans hsrcPid.symm), hworld.trans (hworld0.trans hsrcWorld.symm),
     relR_post_drain spanD hjk hk prefD tailD⟩
 
