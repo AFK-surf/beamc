@@ -7065,4 +7065,45 @@ theorem pid_world_of_relR_of_quiet
   | @erased _ _ _ _ pair _ _ _ _ =>
     exact hpairPW pair
 
+/-- `PairsSync` pairs outside `WaitPair` share `process.pid` and `process.world`, **including**
+the boot pair `(start, booted)` (via `pid_world_of_segment` along the quiet entry `prefixSteps`). -/
+theorem pid_world_of_pairsSync_no_wait
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {start booted landed s t : FullMachine.State World}
+    {prefixEvents : Trace}
+    (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
+      booted prefixEvents landed)
+    (quiet : eraseInternalEvents prefixEvents = [])
+    (covered : JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed
+      (fun a b => LiftMixed.StatesAgree core lifted a b ∨
+        LiftReceiveWait.WaitPair runtime folded lifted core a b))
+    (hp : PairsSync runtime commutes drainPrefix lifted start booted landed
+      (fun a b => LiftMixed.StatesAgree core lifted a b ∨
+        LiftReceiveWait.WaitPair runtime folded lifted core a b) s t)
+    (hnotWait : ¬ LiftReceiveWait.WaitPair runtime folded lifted core s t)
+    (hinitAgree : LiftMixed.StatesAgree core lifted start landed)
+    (htgtPW : ∀ x y ev, LiftSsaExt.step runtime lifted x = .next ev y →
+      y.process.pid = x.process.pid ∧ y.process.world = x.process.world) :
+    t.process.pid = s.process.pid ∧ t.process.world = s.process.world := by
+  rcases hp with ⟨hagree | hwait, _⟩ | ⟨rfl, rfl⟩
+  · exact ⟨(statesAgree_pid_eq hagree).symm, (statesAgree_world_eq hagree).symm⟩
+  · exact absurd hwait hnotWait
+  · have hstepsPW : ∀ {a b : FullMachine.State World} {tr : Trace},
+        Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted) a tr b →
+        b.process.pid = a.process.pid ∧ b.process.world = a.process.world := by
+      intro a b tr hs
+      induction hs with
+      | refl => exact ⟨rfl, rfl⟩
+      | @next x y z head _ h1 _ ih =>
+        have ⟨hp1, hw1⟩ := htgtPW x z head h1
+        exact ⟨ih.1.trans hp1, ih.2.trans hw1⟩
+    have _ := quiet
+    have _ := covered
+    have ⟨hpl, hwl⟩ := hstepsPW prefixSteps
+    exact ⟨by rw [← hpl, statesAgree_pid_eq hinitAgree],
+           by rw [← hwl, statesAgree_world_eq hinitAgree]⟩
+
 end BeamcProofs.Top.CutEndToEndSync
