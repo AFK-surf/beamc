@@ -11591,10 +11591,12 @@ theorem invokeResolved_nonquiet_drain_any
               obtain ⟨rfl, _⟩ := hinner; simp [eraseInternalEvents] at hev1
             | tail =>
               cases hs : s.stack with
-              | nil => simp [FullMachine.returnCall, FullMachine.returnValue, hs] at hinner
+              | nil => simp [FullMachine.returnCall, FullMachine.returnValue, FullMachine.returnValues, hs] at hinner
               | cons k ks =>
-                simp [FullMachine.returnCall, FullMachine.returnValue, hs] at hinner
-                obtain ⟨rfl, _⟩ := hinner; simp [eraseInternalEvents] at hev1
+                simp only [FullMachine.returnCall, FullMachine.returnValue, FullMachine.returnValues, hs] at hinner
+                cases hw : k.frame.regs.writeMany (k.workerDsts.getD [k.dst]) [val] with
+                | none => rw [hw] at hinner; cases hinner
+                | some regs => rw [hw] at hinner; simp only [TracedStep.next.injEq] at hinner; obtain ⟨rfl, _⟩ := hinner; simp [eraseInternalEvents] at hev1
           | raised exc =>
             have ⟨hD, _, _⟩ := unwind_drain (pending := pending) (w' := w') hinner
             refine ⟨tr ++ ev1, drainState s' pending w', ?_, ?_⟩
@@ -11604,8 +11606,11 @@ theorem invokeResolved_nonquiet_drain_any
               rw [show (drainState s pending w').process = drainProc s.process pending w' from rfl,
                   show (drainState s pending w').currentModule = s.currentModule from rfl, hcD]
               dsimp only
-              simpa [FullMachine.State.raise, drainState, TracedStep.prepend] using
-                congrArg (TracedStep.prepend tr) hD
+              have hD' : ({ frame := s.frame, stack := s.stack,
+                  process := drainProc proc pending w' } : FullMachine.State World).raise exc =
+                  .next ev1 (drainState s' pending w') := hD
+              rw [hD']
+              rfl
             · rw [eraseInternalEvents_append, htrQ, List.nil_append]; exact hne
         · exact invokeResolved_nonquiet_drain hexp ⟨out, proc, tr, hc, htrQ⟩ (hcont hexp) hnext0
 
@@ -11668,8 +11673,11 @@ theorem invokeExport_nonquiet_drain_any
       obtain ⟨ev1, rfl, h1⟩ := tracedStep_prepend_next hnext
       obtain ⟨ev2, rfl, h2⟩ := tracedStep_prepend_next h1
       obtain ⟨hD, _, _⟩ := unwind_drain (pending := pending) (w' := w') h2
-      exact ⟨(s.charge runtime cost).1 ++ (evs ++ ev2), drainState s' pending w',
-        by simp [FullMachine.State.raise, drainState, hD, TracedStep.prepend], hne⟩
+      exact ⟨(s.charge runtime cost).1 ++ (evs ++ ev2), drainState s' pending w', by
+        have hD' : (drainState (s.charge runtime cost).2 pending w').raise exc =
+            .next ev2 (drainState s' pending w') := hD
+        rw [hD']
+        rfl, hne⟩
   · have haf : runtime.isApply modAtom funAtom args.length = false := by
       cases h : runtime.isApply modAtom funAtom args.length <;> simp_all
     rw [FullMachine.invokeExport_of_not_apply runtime exports funs s mode haf] at hnext
