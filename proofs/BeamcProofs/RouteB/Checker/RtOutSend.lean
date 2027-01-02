@@ -658,7 +658,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     (fun sp h => by rw [hcop] at h; cases h) nf
   have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
     rw [← hk0]
-    exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
+    exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
   have named : n0 ≠ opt_verify.seg.NONE := by
     rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inr rfl)).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
     · cases h.symm.trans hopP

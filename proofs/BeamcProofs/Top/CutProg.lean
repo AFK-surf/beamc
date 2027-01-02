@@ -570,6 +570,7 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
           obtain ⟨_, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
           obtain ⟨v3, h3, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
           have e := Result.ok_injective hregs
+          change (W g).p0.ri.rets.val[0]? = some r at hr
           rw [← e] at hr
           have hrets : v3.val = [0#u8, 2#u8, 1#u8, 6#u8, 7#u8, 8#u8] := by
             simp only [alloc.vec.Vec.from_slice] at h3

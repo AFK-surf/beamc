@@ -306,15 +306,16 @@ include S r hg hop trav ep hI in
 /-- **The traversal goes on to the next position** of a macro step that keeps the pending frames. -/
 theorem atrav_next {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hl : i + 1 < p.shape.len)
     (arm : OnArm (P.X g) eC pin c π i p (R.T.st k.1)) (he : k.2 = R.E k.1)
-    (next : ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧ ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
+    (next : ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧ ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1 ∧
+      ¬ InHandler P R.T.st k'.1)
     (hf : (R.T.st k.1).func = g) (fr : (R.T.st k'.1).frames = (R.T.st k.1).frames) : R.ATrav k0 (i + 1) k' := by
   have F := S.fn g hg
   obtain ⟨hlt, hin, -, nB⟩ := macro_at r hop he
   have run := r.branch S hg trav hop hI ⟨p, hp, hx⟩
-  obtain ⟨n1, -⟩ := (EmptyWire.plain_next S.facts r.B r.Cut r.U r.E r.frames r.pc S.thunk S.prod.ops r.abs
+  obtain ⟨n1, -⟩ := (EmptyWire.plain_next S.facts r.B r.Cut r.U r.E r.frames r.pc S.prod S.thunk r.abs
     (EmptyMoved.hnd_of S.prod (τ := EmptyWire.trajOf R)) (EmptyMoved.htr_of S.prod r.frames r.pc (τ := EmptyWire.trajOf R)) hg F.table
     (cutLabels_of (S.facts g hg) F.entry) F.room F.fwd (fun _ => r.noStub S trav hop) trav ep hI (F.grow i) hop hp hx
-    (fun _ => arm) fun _ => ⟨run, next.1, next.2.1, by rw [fr], next.2.2.1, next.2.2.2,
+    (fun _ => arm) fun _ => ⟨run, next.1, next.2.1, by rw [fr], next.2.2.1, next.2.2.2.1, next.2.2.2.2,
       fun m hm hst => r.stub m (hin.le (by omega)) hst,
       fun ci cl d y h ok _ fl =>
       TailCut.tail_notCut (τ := trajOf R) (S.facts g hg) hlt hin nB hf h fl fun _ =>

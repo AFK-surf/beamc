@@ -849,7 +849,7 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   obtain ⟨l1, l2, l3⟩ := land_of br V.lo V.hi V.out V.pass V.res.1 hopj resj V.mid V.last V.win nf
   have land : Landed R g k k' := ⟨l1, fE, by rw [frE], l2, l3⟩
   have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
-    have h := atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk frE
+    have h := atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk frE
     rwa [show k' = (k'.1, 0) from Prod.ext rfl hk2] at h
   -- the machine back from the call, as from a compiled callee
   have up : dep (movePc (R.T.st k.1) cl.pos.val).func (movePc (R.T.st k.1) cl.pos.val).m.pc = true := by

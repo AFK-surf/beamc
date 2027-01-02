@@ -1695,7 +1695,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
             .event (.iter w hi') hte'⟩
         have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
           rw [← hk0]
-          exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
+          exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window, land.handler⟩ fk cb.frames
         obtain ⟨RR, HH, pw1, pw2, pw3⟩ := pwo trav' hA hT1 rfl
         have seenA : seen (P.X g) (P.W g) ci' (R.T.st k.1) y' = R.T.st k.1 := by
           unfold seen
