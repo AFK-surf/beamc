@@ -4423,9 +4423,9 @@ def BarResAt (f : BeamcCore.Opt.ssa.SsaFunction) (pc : BeamcCore.Opt.opt_verify.
         f.blocks.val[b0]? = some sb0 ∧
         sb0.instrs.val[k0]? = some ins0 ∧
         v ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins0 ∧
-        (∀ ar1 s3 ar2 args,
-          certcheck_mach.path_check.instr_sym ar1 f ins0 args = ok (s3, ar2) →
-          s3.kind = .Raising ∨ s3.kind = .Effect)
+        (∃ ar1 s3 ar2 args,
+          certcheck_mach.path_check.instr_sym ar1 f ins0 args = ok (s3, ar2) ∧
+          (s3.kind = .Raising ∨ s3.kind = .Effect))
 
 private theorem uniqueDefs_instr_ne {f : BeamcCore.Opt.ssa.SsaFunction}
     (uniq : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs f)
@@ -4736,17 +4736,19 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       (s3.defs.val.map (fun p => p.1.val)).Nodup)
     (hdefs_lt : ∀ (p : certcheck_mach.path_check.P) (d : BeamcCore.Opt.ssa.ValId),
       d.val < (BeamcProofs.SsaSym.Ext.envOf p).length)
-    (hdefs1_cb : ∀ dst m fn bargs exc ar3 s ar'',
+    (hdefs1_cb : ∀ dst m fn bargs exc ar3 s ar'' (args : Aeneas.Std.Slice Std.U32),
       certcheck_mach.path_check.instr_sym ar3 f (.CallBif dst m fn bargs exc) args = ok (s, ar'') →
       s.defs.val.map (·.1) = [dst])
-    (hcall_kind : ∀ dst m fn bargs exc ar1 s3 ar2 args,
-      certcheck_mach.path_check.instr_sym ar1 f (.CallBif dst m fn bargs exc) args = ok (s3, ar2) →
-      s3.kind = .Raising ∨ s3.kind = .Effect)
+    (hcall_kind : ∀ dst m fn bargs exc ar1 (args : Aeneas.Std.Slice Std.U32),
+      ∃ s3 ar2,
+        certcheck_mach.path_check.instr_sym ar1 f (.CallBif dst m fn bargs exc) args = ok (s3, ar2) ∧
+        (s3.kind = .Raising ∨ s3.kind = .Effect))
     (hnone : ar'.nodes.val.length < BeamcProofs.SsaSym.NONE)
     (hpb_bar : ∀ ar1 px ps1 key w1 r ar2 ps2 w2 bar,
       certcheck_mach.path_check.pair_barrier ar1 f px ps1 key w1 = ok (some r, ar2, ps2, w2) →
       ps1.bars.val[ps1.next_bar.val]? = some bar →
-      bar.results.val = r.val ∧ ar2.nodes.val <+: ar'.nodes.val)
+      bar.results.val = r.val ∧ ar2.nodes.val <+: ar'.nodes.val ∧
+      (∀ x ∈ r.val, x.val < ar2.nodes.val.length))
     (hbo_res0 : ∀ ar1 px ps1 defs res hdl w1 ar2 ps2 w2 r0,
       certcheck_mach.path_check.prim_bo_row ar1 ps1 px defs res hdl false w1 = ok (.Next, ar2, ps2, w2) →
       res.val[0]? = some r0 → ∀ v, ar2.nodes.val[r0.val]? ≠ some (.Val v))
@@ -4769,9 +4771,9 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         f.blocks.val[b0]? = some sb0 ∧
         sb0.instrs.val[k0]? = some ins0 ∧
         v ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins0 ∧
-        (∀ ar1 s3 ar2 args,
-          certcheck_mach.path_check.instr_sym ar1 f ins0 args = ok (s3, ar2) →
-          s3.kind = .Raising ∨ s3.kind = .Effect) := by
+        (∃ ar1 s3 ar2 args,
+          certcheck_mach.path_check.instr_sym ar1 f ins0 args = ok (s3, ar2) ∧
+          (s3.kind = .Raising ∨ s3.kind = .Effect)) := by
     intro j bar hj hbar x v hxm hval'
     have hlt := hres_lt j bar hj hbar x hxm
     have hval : ar.nodes.val[x.val]? = some (.Val v) := by
@@ -4793,8 +4795,9 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         have hlt1 := (List.getElem?_eq_some_iff.mp hu1).1
         have h0' : pc.f_blocks.val[bi0]'hlt0 = u0 := (List.getElem?_eq_some_iff.mp hu0).2
         have h1' : pc.f_blocks.val[bi]'hlt1 = u1 := (List.getElem?_eq_some_iff.mp hu1).2
-        have := (List.nodup_iff_injective_getElem.mp hnd_fb)
-          (show pc.f_blocks.val[bi0]'hlt0 = pc.f_blocks.val[bi]'hlt1 by rw [h0', h1', hueq])
+        have hinj := List.nodup_iff_injective_getElem.mp hnd_fb
+        have : (⟨bi0, hlt0⟩ : Fin pc.f_blocks.val.length) = ⟨bi, hlt1⟩ :=
+          hinj (by dsimp only; rw [h0', h1', hueq])
         have : bi0 = bi := congrArg Fin.val this
         omega
       · right; omega
@@ -4817,32 +4820,25 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       obtain ⟨blk, ins, _, args, ar1, hblk, hins, -, -, -, -, hbr⟩ :=
         BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply h hpair_ne
       rcases hbr with ⟨-, s3, ar2, his, -, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, hins_eq, hb2, -, -, hcb⟩
-      · rcases hbn with ⟨hkind3, _, ps1, _, _, _, ps2, _, -, hpb, hov3, hlen3, hex, hb⟩ |
+      · rcases hbn with ⟨hkind3, _, ps1, ar3_pb, r_pb, _, ps2, _, -, hpb, hov3, hlen3, hex, hb⟩ |
           ⟨hkind3, _, ps1, _, _, _, _, -, hpb, -, -, -, hbo⟩
-        · obtain ⟨hres_eq, hpre_pb⟩ := hpb_bar _ _ _ _ _ _ _ _ _ bar hpb hbar
+        · obtain ⟨hres_eq, hpre_pb, hr_lt⟩ := hpb_bar _ _ _ _ _ _ _ _ _ bar hpb hbar
           rw [hres_eq] at hxm
-          obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
-          obtain ⟨⟨_, hp2⟩, -⟩ := hex.shape hov3
           have hdefs_bd : ∀ d ∈ s3.defs.val.map (·.1), d.val < (BeamcProofs.SsaSym.Ext.envOf ps2).length := by
             intro d _; exact hdefs_lt ps2 d
           have hdefs_nd' : ((s3.defs.val.map (·.1)).map (·.val)).Nodup := by
             rw [List.map_map]; exact hdefs_nd ar1 s3 ar2 ins args.deref his
-          have hnone_pb : ar2.nodes.val.length < BeamcProofs.SsaSym.NONE :=
-            Nat.lt_of_le_of_lt (BeamcProofs.CertCheck.AddSound.prefix_length hpre_pb) hnone
-          have hval_pb : ar2.nodes.val[x.val]? = some (.Val v) := by
-            have := hb.binds; exact by
-              -- `barBinds_val_in_env` needs `arp` = `ar3`; we use `hval'` directly on `ar'`
-              have hlt_x : x.val < ar'.nodes.val.length := (List.getElem?_eq_some_iff.mp hval').1
-              exact by
-                cases hg : ar2.nodes.val[x.val]? with
-                | none =>
-                  have := List.getElem?_eq_none_iff.mp hg
-                  exact absurd hval' (by simp [this])
-                | some n =>
-                  have := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre_pb hg
-                  rw [hval'] at this; cases this; rfl
-          have hlen_map : (s3.defs.val.map (·.1)).length = (bar.results.val).length := by
-            rw [List.length_map, hlen3, hres_eq]
+          have hnone_pb : ar3_pb.nodes.val.length < BeamcProofs.SsaSym.NONE :=
+            Nat.lt_of_le_of_lt hpre_pb.length_le hnone
+          have hval_pb : ar3_pb.nodes.val[x.val]? = some (.Val v) := by
+            have hlt_x := hr_lt x hxm
+            cases hg : ar3_pb.nodes.val[x.val]? with
+            | none => rw [List.getElem?_eq_none_iff] at hg; omega
+            | some n =>
+              have := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre_pb hg
+              rw [hval'] at this; cases this; rfl
+          have hlen_map : (s3.defs.val.map (·.1)).length = r_pb.val.length := by
+            rw [List.length_map, hlen3]
           obtain ⟨-, hbv⟩ := barBinds_val_in_env hb hlen_map hdefs_nd' hdefs_bd hnone_pb
           obtain ⟨henv, hne⟩ := hbv x v hxm hval_pb
           obtain ⟨d_idx, hd_idx⟩ := List.mem_iff_getElem?.mp hxm
@@ -4851,28 +4847,28 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           have hleaf := hb.leaf d_idx s3.defs.val[d_idx].1 x (by
             rw [List.getElem?_map, List.getElem?_eq_getElem hd_lt]; rfl) hd_idx
           rw [hval_pb] at hleaf; cases hleaf
-          refine ⟨henv, hne, bi, b.val, k.val, blk, ins, .inr ⟨rfl, by omega⟩, hbi, hblk, hins,
-            hdefs_sub ar1 s3 ar2 ins args.deref his _ (List.getElem_mem hd_lt), ?_⟩
-          intro ar1' s3' ar2' args' his'
-          exact hkind3
-        · obtain ⟨hres_eq, _⟩ := hpb_bar _ _ _ _ _ _ _ _ _ bar hpb hbar
+          exact ⟨henv, hne, bi, b.val, k.val, blk, ins, .inr ⟨rfl, by omega⟩, hbi, hblk, hins,
+            hdefs_sub ar1 s3 ar2 ins args.deref his _ (List.getElem_mem hd_lt),
+            ⟨ar1, s3, ar2, args.deref, his, hkind3⟩⟩
+        · obtain ⟨hres_eq, _, _⟩ := hpb_bar _ _ _ _ _ _ _ _ _ bar hpb hbar
           rw [hres_eq] at hxm
-          have hdefs_nd' : (s3.defs.val.map (fun p => p.1.val)).Nodup := by
+          have hdefs_nd' : ((s3.defs.deref).val.map (fun p => p.1.val)).Nodup := by
             simpa [BeamcProofs.Ssa.deref_val] using hdefs_nd ar1 s3 ar2 ins args.deref his
-          have hbd_bo : ∀ d ∈ s3.defs.val, d.1.val < (BeamcProofs.SsaSym.Ext.envOf ps1).length := by
+          have hbd_bo : ∀ d ∈ (s3.defs.deref).val, d.1.val < (BeamcProofs.SsaSym.Ext.envOf ps1).length := by
             intro d _; exact hdefs_lt ps1 d.1
           obtain ⟨henv, hne, d, hd, hdv⟩ := prim_bo_row_val_in_env hbo hdefs_nd' hbd_bo hnone
             (fun r0 hr0 => hbo_res0 _ _ _ _ _ _ _ _ _ _ r0 hbo hr0)
             (fun j' d' x' hd' hx' => hbo_leaf _ _ _ _ _ _ _ _ _ _ j' d' x' hbo hd' hx')
             x v hxm hval'
-          refine ⟨henv, hne, bi, b.val, k.val, blk, ins, .inr ⟨rfl, by omega⟩, hbi, hblk, hins,
-            by rw [← hdv]; exact hdefs_sub ar1 s3 ar2 ins args.deref his d hd, ?_⟩
-          intro ar1' s3' ar2' args' his'
-          exact hkind3
+          have hd' : d ∈ s3.defs.val := by simpa [BeamcProofs.Ssa.deref_val] using hd
+          exact ⟨henv, hne, bi, b.val, k.val, blk, ins, .inr ⟨rfl, by omega⟩, hbi, hblk, hins,
+            by rw [← hdv]; exact hdefs_sub ar1 s3 ar2 ins args.deref his d hd',
+            ⟨ar1, s3, ar2, args.deref, his, hkind3⟩⟩
       · subst hins_eq
-        obtain ⟨henv, hne⟩ := (callBifApply_val_in_env hcb (fun ar3 s ar'' his => hdefs1_cb dst m fn bargs exc ar3 s ar'' his) (hdefs_lt ps dst) hnone).2 bar x v hbar hxm hval'
-        refine ⟨henv, hne, bi, b.val, k.val, blk, .CallBif dst m fn bargs exc, .inr ⟨rfl, by omega⟩, hbi, hblk, hins,
+        obtain ⟨henv, hne⟩ := (callBifApply_val_in_env hcb (fun ar3 s ar'' his => hdefs1_cb dst m fn bargs exc ar3 s ar'' args.deref his) (hdefs_lt ps dst) hnone).2 bar x v hbar hxm hval'
+        obtain ⟨s3c, ar2c, hisc, hkc⟩ := hcall_kind dst m fn bargs exc ar1 args.deref
+        exact ⟨henv, hne, bi, b.val, k.val, blk, .CallBif dst m fn bargs exc, .inr ⟨rfl, by omega⟩, hbi, hblk, hins,
           by simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations],
-          fun ar1' s3' ar2' args' his' => hcall_kind dst m fn bargs exc ar1' s3' ar2' args' his'⟩
+          ⟨ar1, s3c, ar2c, args.deref, hisc, hkc⟩⟩
 
 end BeamcProofs.CertCheck.CutWalk
