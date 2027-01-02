@@ -197,6 +197,7 @@ private theorem src_walk_hsrc_edge_term
   subst heq
   obtain ⟨uses, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ops, ar'⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  dsimp only at h
   by_cases hov : ar'.overflow = true
   · rw [hov] at h; simp at h
   replace hov : ar'.overflow = false := Bool.eq_false_iff.mpr hov
