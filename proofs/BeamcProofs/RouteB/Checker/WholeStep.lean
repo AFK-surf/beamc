@@ -592,9 +592,11 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
         · rw [ho] at hop'; cases hop'
         · omega
     · rcases hchk with ⟨i0, heq, ⟨⟨c0, hcal0, hcr0⟩, q0, hq0, hsh0⟩, hz0⟩
+      have hlen_k : InLen (EmptyWire.trajOf R).len k.1 := (WTrace.hop_in hop).1
       obtain ⟨hpc6, hfn6, -⟩ := MacroWindow.handler_chk S.prod (τ := EmptyWire.trajOf R)
-        (by rw [← heq]; exact (WTrace.hop_in hop).1) ⟨⟨c0, hcal0, hcr0⟩, q0, hq0, hsh0⟩ hz0
-      obtain ⟨-, hres0⟩ := BeamcProofs.Sim.F0.step_call' hcal0 (R.T.step i0 ((WTrace.hop_in hop).1.le (by omega)))
+        (by rw [← heq]; exact hlen_k) ⟨⟨c0, hcal0, hcr0⟩, q0, hq0, hsh0⟩ hz0
+      dsimp only [EmptyWire.trajOf] at hpc6 hfn6
+      obtain ⟨-, hres0⟩ := BeamcProofs.Sim.F0.step_call' hcal0 (R.T.step i0 (hlen_k.le (by omega)))
       obtain ⟨hres0', -, -⟩ := hres0
       rw [S.prod.next c0 hcr0] at hres0'
       obtain ⟨-, hfn0, -⟩ := hres0'
@@ -604,10 +606,8 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
         | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcal0
       have hmf0 := S.prod.ops _ _ hops0
       obtain ⟨hlp0, hbelow0, -, -⟩ := S.prod.tramp _ _ hops0
-      have hsh0' : mach_verify.segprod.handler_tramp_at (P.W (R.T.st i0).func).mf.ops.val q0
-          (P.W (R.T.st i0).func).p0.ri.cret = ok true := by rwa [← hmf0] at hsh0
       obtain ⟨_, -, l_chk0, -, -, -, -, -, -, -, -, -, -, -, -, hlbl_chk0, hcmp_chk0, -, -⟩ :=
-        MacroWindow.resolver_tramp_spec hsh0' hlp0 hbelow0
+        MacroWindow.resolver_tramp_spec hsh0 hlp0 hbelow0
       have hfn_i0 : (R.T.st i0).func = g := (hfn6.trans hfn0).symm.trans (by rw [← heq]; exact hfg)
       have hop_k : opOf P (R.T.st k.1) = some (.Label l_chk0) := by
         rw [heq]
@@ -625,16 +625,14 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf'] at hcalq
         have hmfq := S.prod.ops _ _ hopsq
         obtain ⟨hlpq, hbelowq, huniq_q, -⟩ := S.prod.tramp _ _ hopsq
-        have hshq' : mach_verify.segprod.handler_tramp_at (P.W (R.T.st q).func).mf.ops.val qq
-            (P.W (R.T.st q).func).p0.ri.cret = ok true := by rwa [← hmfq] at hshq
         obtain ⟨_, l_rerr', -, -, lp_rerr', d_nv', imm_nv', -, hj1', hlp_rerr', hlbl_rerr', -, hmov', -, -, -, -, -, -⟩ :=
-          MacroWindow.resolver_tramp_spec hshq' hlpq hbelowq
+          MacroWindow.resolver_tramp_spec hshq hlpq hbelowq
         have hl_eq : l_rerr = l_rerr' := by
           have := (hops_q' (q + 2) (by omega) (by omega)).2
           rcases this with ⟨he, _, _⟩ | ⟨_, ho2, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩
           all_goals (try omega)
           have hfn2 : (R.T.st (q + 2)).func = g := (hops_q' (q + 2) (by omega) (by omega)).1.trans hfq
-          obtain ⟨-, hresq'⟩ := BeamcProofs.Sim.F0.step_call' hcalq (R.T.step q ((WTrace.hop_in hop).1.le (by omega)))
+          obtain ⟨-, hresq'⟩ := BeamcProofs.Sim.F0.step_call' hcalq (R.T.step q (hlen_k.le (by omega)))
           obtain ⟨hresq'', -, -⟩ := hresq'
           rw [S.prod.next cq hcrq] at hresq''
           have hpc1_q : (R.T.st (q + 1)).m.pc = qq.val + 1 := by
@@ -645,7 +643,7 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
             rcases h1' with ⟨_, h1', _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩
             · exact h1'
             all_goals omega
-          obtain ⟨-, e2_q⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1_q (R.T.step (q + 1) ((WTrace.hop_in hop).1.le (by omega)))
+          obtain ⟨-, e2_q⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1_q (R.T.step (q + 1) (hlen_k.le (by omega)))
           have hpc2_q : (R.T.st (q + 2)).m.pc = qq.val + 2 := by
             rw [e2_q]; simp [MState.adv, MState.setFlags, hpc1_q]
           have ho2' : (P.W (R.T.st q).func).mf.ops.val[qq.val + 2]? = some (.Jcc .Eq l_rerr) := by
