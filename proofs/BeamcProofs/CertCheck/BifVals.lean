@@ -3451,13 +3451,14 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
       exact not_mapGet_taken_bv hrow (by rw [h2.hbu]; exact h2.hsb) hins huses hsy hsym hkind hkey hpb hexit hlen_tk tne
     have hop_eq_key : op = key.1 := by
       obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
-      rw [hbz] at hb1; exact (Option.some.inj hb1 ▸ hbop)
+      rw [hbz] at hb1
+      exact (congrArg (·.op) (Option.some.inj hb1)).trans hbop
     have notBs : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .BsStartMatch pa1 (some t1)) := by
       intro ds1 pa1 t1 hbs
       have hins_eq : ins = .Prim ds1 .BsStartMatch pa1 (some t1) := Option.some.inj (hins.symm.trans hbs)
       have hkey' := hkey; rw [hins_eq] at hkey'
-      have h13 : op = certcheck_mach.path_check.B_BS_START := hop_eq_key.trans (bsStart_barrier_key_op_bv hkey')
-      exact absurd (by simpa [certcheck_mach.path_check.B_BS_START, mach_verify.segprod.B_BS_START] using h13) nbs
+      exact nbs ((hop_eq_key.trans (bsStart_barrier_key_op_bv hkey')).trans
+        (by unfold certcheck_mach.path_check.B_BS_START mach_verify.segprod.B_BS_START; rfl))
     have notPrim : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .MapGetElements pa1 (some t1)) :=
       fun ds1 pa1 t1 hpr => hnotMap ds1 pa1 t1 (Option.some.inj (hins.symm.trans hpr))
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := (raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais).resolve_right
@@ -3465,10 +3466,8 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
         rintro (⟨ds1, fn1, xs1, t1, he, -⟩ | ⟨ds1, pa1, t1, hpr⟩ | ⟨ds1, pa1, t1, hbs⟩)
         · have hins_eq : ins = .CallDirect ds1 fn1 xs1 t1 := Option.some.inj (hins.symm.trans he)
           have hkey' := hkey; rw [hins_eq] at hkey'
-          have h1 : key.1 = certcheck_mach.path_check.B_CALL_DIRECT := callDirect_barrier_key_op_bv hkey'
-          exact absurd (by
-            simpa [certcheck_mach.path_check.B_CALL_DIRECT, mach_verify.segprod.B_CALL_DIRECT] using
-              hop_eq_key.trans h1) nd
+          exact nd ((hop_eq_key.trans (callDirect_barrier_key_op_bv hkey')).trans
+            (by unfold certcheck_mach.path_check.B_CALL_DIRECT mach_verify.segprod.B_CALL_DIRECT; rfl))
         · exact absurd hpr (notPrim ds1 pa1 t1)
         · exact absurd hbs (notBs ds1 pa1 t1))
     obtain rfl := Option.some.inj (hins0.symm.trans hins)
