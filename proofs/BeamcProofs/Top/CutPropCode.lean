@@ -294,7 +294,8 @@ theorem ind_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_
   obtain ⟨em, hck⟩ := ind_checked (rd := rd) h A C hmf ho
   rcases hck with ⟨hlc, f', n', h0, hf'⟩ | ⟨q, l, rfl, K⟩
   · refine .inl ⟨hlc, f', n', ?_, ?_⟩
-    · simp only [MachEv.Prog.opAt, code, Option.bind_eq_bind, Option.bind_some]
+    · show E.prog.opAt g (pc - 3) = some (.CallFunc f' n')
+      simp only [MachEv.Prog.opAt, ops_of L hmf, Option.bind_eq_bind, Option.bind_some]
       exact h0
     · rw [thunkOf_eq rd L]
       have hfp := BeamcProofs.RouteB.Checker.EventAt.packed_val hf'
