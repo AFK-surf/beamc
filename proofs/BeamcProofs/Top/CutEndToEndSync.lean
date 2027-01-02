@@ -5589,4 +5589,78 @@ theorem hdet_of_commute_segment
       obtain ⟨tk, htk⟩ := ih (by omega) rest'
       exact ⟨tk, .cons h1 htk⟩
 
+/-- **Minimal `RelR` drain preservation** with BOTH `hdet` (via `hdet_of_commute_segment`) and
+`hrankD` (via `sourceRank_drainState`) discharged internally. -/
+theorem relR_drain_of_commute_closed
+    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {rc : LiftResumable.ResumableCoverage core runtime folded lifted}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (htgtComm : ∀ x y ev, LiftSsaExt.step runtime lifted x = .next ev y →
+      LiftSsaExt.step runtime lifted (drainState x pending w') =
+        .next ev (drainState y pending w') ∧
+      y.process.pid = x.process.pid ∧
+      y.process.world = x.process.world)
+    (hsrcComm : ∀ x y ev, LiftGuard.sourceStep runtime folded x = .next ev y →
+      LiftGuard.sourceStep runtime folded (drainState x pending w') =
+        .next ev (drainState y pending w') ∧
+      y.process.pid = x.process.pid ∧
+      y.process.world = x.process.world)
+    (hpairD : ∀ {a b}, LiftResumable.Pair rc a b →
+      LiftResumable.Pair rc (drainState a pending w') (drainState b pending w') ∧
+      b.process.pid = a.process.pid ∧
+      b.process.world = a.process.world)
+    (hstopD : ∀ {s t atEnd setup r},
+      (∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') →
+      Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted)
+        (drainState t pending w') r setup (drainState atEnd pending w') →
+      eraseInternalEvents setup = [] →
+      LiftResumable.StopMatch rc
+        (LiftGuard.sourceStep runtime folded s)
+        (LiftSsaExt.step runtime lifted atEnd) →
+      (∀ events s', LiftGuard.sourceStep runtime folded (drainState s pending w') ≠ .next events s') ∧
+      LiftResumable.StopMatch rc
+        (LiftGuard.sourceStep runtime folded (drainState s pending w'))
+        (LiftSsaExt.step runtime lifted (drainState atEnd pending w')) ∧
+      atEnd.process.pid = s.process.pid ∧
+      atEnd.process.world = s.process.world)
+    {r : Nat} {t s : FullMachine.State World}
+    (hrel : LiftResumable.RelR rc r t s) :
+    t.process.pid = s.process.pid ∧
+    t.process.world = s.process.world ∧
+    ∃ r', LiftResumable.RelR rc r' (drainState t pending w') (drainState s pending w') := by
+  induction hrel with
+  | @pre s0 t0 s' t' t events raw pre n j k pair0 pair' span hk pref =>
+    obtain ⟨p0D, hpid0, hworld0⟩ := hpairD pair0
+    obtain ⟨p'D, _, _⟩ := hpairD pair'
+    obtain ⟨hsrcD, _, _⟩ := hsrcComm s0 s' events span.sourceStep
+    have hdet' := hdet_of_commute_segment span.segment (fun x => drainState x pending w')
+      (fun x y ev h => (htgtComm x y ev h).1)
+    obtain ⟨hpid, hworld, hR⟩ := relR_pre_drain_of_commute p0D p'D span hk pref hsrcD htgtComm
+      hdet' hpid0 hworld0
+    exact ⟨hpid, hworld, j - k, hR⟩
+  | @post s0 t0 s' t' t events raw pre n j k r0 span hjk hk pref tail ih =>
+    obtain ⟨ihPid, ihWorld, r0', tailD⟩ := ih
+    obtain ⟨hsrcD, hsrcPid, hsrcWorld⟩ := hsrcComm s0 s' events span.sourceStep
+    obtain ⟨_, hsegPid, hsegWorld⟩ := segment_drain_of_commute span.segment htgtComm
+    have ht0p : t0.process.pid = s0.process.pid := by rw [← hsegPid, ihPid, hsrcPid]
+    have ht0w : t0.process.world = s0.process.world := by rw [← hsegWorld, ihWorld, hsrcWorld]
+    have hdet' := hdet_of_commute_segment span.segment (fun x => drainState x pending w')
+      (fun x y ev h => (htgtComm x y ev h).1)
+    obtain ⟨hpid, hworld, hR⟩ := relR_post_drain_of_commute span hjk hk pref tailD hsrcD htgtComm
+      hdet' ht0p ht0w hsrcPid hsrcWorld
+    exact ⟨hpid, hworld, n - k + r0', hR⟩
+  | @stop s t atEnd setup r noNext prelude quiet hmatch =>
+    obtain ⟨preludeD, _, _⟩ := segment_drain_of_commute prelude htgtComm
+    obtain ⟨noNextD, matchD, hpidEnd, hworldEnd⟩ := hstopD noNext preludeD quiet hmatch
+    obtain ⟨hpid, hworld, hR⟩ := relR_stop_drain_of_commute prelude quiet noNextD htgtComm
+      matchD hpidEnd hworldEnd
+    exact ⟨hpid, hworld, r, hR⟩
+  | @erased s s' t events pair hsrc hq pair' hrank =>
+    obtain ⟨pD, hpid, hworld⟩ := hpairD pair
+    obtain ⟨p'D, _, _⟩ := hpairD pair'
+    obtain ⟨hsrcD, _, _⟩ := hsrcComm s s' events hsrc
+    exact ⟨hpid, hworld, 0, .erased pD hsrcD hq p'D
+      (by simpa only [sourceRank_drainState] using hrank)⟩
+
 end BeamcProofs.Top.CutEndToEndSync
