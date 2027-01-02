@@ -908,4 +908,38 @@ theorem bsStart_args_drop_sp {args : alloc.vec.Vec U32} {nBin nMs : U32}
     args.val[2]? = none ∧ args.val.take (args.val.length - 1) = [nBin] := by
   simp [hargs]
 
+/-- At a `.Prim ds .BsStartMatch pa (some fail)` row, `FullSsa.step` runs `execPrim` on
+`⟨.bsStartMatch, [operand entry src], [slot entry d], target⟩`. -/
+theorem bsStart_src_step_of_row {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
+    {σ : BeamcProofs.Spec.FullMachine.State World} {b k : Nat}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {d src : BeamcCore.Opt.ssa.ValId} {fail : BeamcCore.Opt.ssa.BlockId}
+    (rows : BeamcProofs.SsaSym.Ext.RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
+    (pc : σ.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b + k)
+    (hk : sb.instrs.val[k]? = some (.Prim ds .BsStartMatch pa (some fail)))
+    (hd : ds.val = [d]) (hpa : pa.val = [src]) :
+    ∃ ex, BeamcProofs.Opt.Extracted.CoreToFullSsa.continuation X.f X.base (some fail) = some ex ∧
+      BeamcProofs.Spec.FullSsa.step X.runtime X.code σ =
+        BeamcProofs.Spec.FullSsa.execPrim X.runtime σ
+          ⟨.bsStartMatch,
+           [BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry src],
+           [BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry d],
+           ex⟩ := by
+  obtain ⟨blk, rws, hb', hbe, hcode⟩ := rows
+  obtain rfl : sb = blk := Option.some.inj (hb.symm.trans hb')
+  obtain ⟨fwd, -, -⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+  obtain ⟨rw', hrw, lowered⟩ := fwd k _ hk
+  simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.instr,
+    BeamcProofs.Opt.Extracted.CoreToFullSsa.prim, Bind.bind, Option.bind] at lowered
+  cases hc : BeamcProofs.Opt.Extracted.CoreToFullSsa.continuation X.f X.base (some fail) with
+  | none => rw [hc] at lowered; cases lowered
+  | some ex =>
+    rw [hc] at lowered
+    have heq := Option.some.inj lowered
+    subst heq
+    refine ⟨ex, rfl, ?_⟩
+    have hstep := BeamcProofs.SsaSym.Ext.step_at (by rw [md, pc]; exact hcode k _ hrw)
+    simpa [hd, hpa, BeamcProofs.Spec.FullSsa.exec] using hstep
+
 end BeamcProofs.RouteB.Checker.RtOutBs
