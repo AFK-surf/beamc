@@ -1962,7 +1962,10 @@ theorem clear_defs_env_readable_frame {ps ps' : certcheck_mach.path_check.P}
       have hne : u.val ≠ v := by
         rw [huv]
         obtain ⟨lt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
-        exact hnot (vi, vx) (by rw [show (vi, vx) = defs.val[d.val]'lt from by simpa using hget]; exact List.getElem_mem lt)
+        exact hnot (vi, vx) (by
+          have hmem : (vi, vx) ∈ (({ slice := defs } : alloc.vec.Vec _).val) := by
+            rw [hget]; exact List.getElem_mem lt
+          simpa using hmem)
       have henv_s := BeamcProofs.SsaSym.Ext.env_set_none hm
       obtain ⟨⟨ve, vr⟩, hif, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
