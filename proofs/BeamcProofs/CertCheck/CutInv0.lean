@@ -667,8 +667,9 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
       rfl hpr hov4 hsr_w
   · intro _ _ w v x hw hwv hvx hnr
     dsimp only at hw hwv hvx
-    have hspec := BeamcProofs.CertCheck.ApplySrcProjs.apply_src_projs_spec hasp
-      (fun t ht => hterm3 t (by rwa [← hstM_terms] at ht))
+    have hspec := BeamcProofs.CertCheck.ApplySrcProjs.apply_src_projs_tts hasp fa4s.2.2.1
+      (fun t ht => Nat.lt_of_lt_of_le (hterm3 t (by rwa [← hstM_terms] at ht)) g.1.length_le)
+      (fun q hq => by simp [startP] at hq)
     have hw_st : w ∈ st.terms.val := by
       rcases hspec.2.1 w hw with h0 | ⟨q, hq, hqw⟩
       · rwa [hstM_terms] at h0
