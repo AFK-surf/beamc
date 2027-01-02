@@ -562,8 +562,8 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
       · exact ho.ne_jcc _ _ (Option.some.inj (hop.symm.trans h))
       · have e := Option.some.inj (hop.symm.trans h)
         rcases ho with ⟨_, _, -, h'⟩ | ⟨_, h'⟩ | ⟨_, h'⟩ <;> cases h'.symm.trans e
-  rintro (⟨hc, -⟩ | ⟨i0, sb, hi, hat, -, nobk⟩ | ⟨i0, rs0, hi⟩ | (⟨i0, hi, hu, hall⟩ |
-      ⟨i0, hi, hi2, rs0, z⟩) | ⟨i0, rfl, hi⟩)
+  rintro (⟨hc, -⟩ | ⟨i0, sb, hi, hat, -, nobk⟩ | (⟨i0, rs0, hi⟩ | ⟨i0, tr0, hi⟩) | (⟨i0, hi, hu, hall⟩ |
+      ⟨i0, hi, hi2, rs0, z, -⟩) | ⟨i0, rfl, hi⟩)
   · exact cut hc
   · rcases Nat.lt_or_ge i0 k with h | h
     · exact R.stub ⟨i0, sb, h, hat, fun m a b => nobk m a (by omega)⟩
@@ -571,12 +571,17 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
     · exact onGoto_noStub (pass i0 h h').goto sb hat
     · exact stub i0 h' hi sb hat
   · rcases Nat.lt_trichotomy i0 i with h | rfl | h
-    · exact out ⟨i0, h, by omega, rs0.1⟩
+    · exact out ⟨i0, h, .inl ⟨by omega, rs0.1⟩⟩
     · rcases hi with h | ⟨h, t⟩
       · omega
       · have := wt t
         omega
     · obtain ⟨_, hc', -⟩ := rs0.1.1
+      cases hc'.symm.trans (mid i0 h (by omega)).quiet
+  · rcases Nat.lt_trichotomy i0 i with h | rfl | h
+    · exact out ⟨i0, h, .inr ⟨by omega, tr0⟩⟩
+    · exact rs.2 tr0.2.2
+    · obtain ⟨_, hc', -⟩ := tr0.1.1
       cases hc'.symm.trans (mid i0 h (by omega)).quiet
   · rcases Nat.lt_or_ge i0 k with h | h
     · exact R.prop (.inl ⟨i0, h, hu, fun m a b => hall m a (by omega)⟩)
@@ -596,12 +601,12 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
           exact ne hr'
   · -- the check of a resolver that raised
     rcases Nat.lt_trichotomy i0 i with h | rfl | h
-    · exact out ⟨i0, h, by omega, rs0⟩
+    · exact out ⟨i0, h, .inl ⟨by omega, rs0⟩⟩
     · exact rs.2 z
     · obtain ⟨_, hc', -⟩ := rs0.1
       cases hc'.symm.trans (mid i0 h (by omega)).quiet
   · rcases hi with ⟨-, -, h⟩ | h
-    · exact h ⟨i, hij, hj, rs, wt⟩
+    · exact h (.inl ⟨i, hij, hj, rs, wt⟩)
     · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hij) with h' | rfl
       · exact (mid i0 h' (by omega)).noEnd h
       · obtain ⟨op, h1, h2⟩ := h
@@ -835,7 +840,7 @@ theorem span_resolver (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED
       · exact mid m h1 h2
       · exact m3
   rcases Nat.lt_or_eq_of_le (show i + 4 ≤ k' from g3) with h | h
-  · exact absurd (.inr (.inr (.inl ⟨i, rs, .inl rfl⟩))) (nB (i + 4) (by omega) h)
+  · exact absurd (.inr (.inr (.inl (.inl ⟨i, rs, .inl rfl⟩)))) (nB (i + 4) (by omega) h)
   · exact h.symm
 
 /-- **The macro step at a resolver's call that is no tail call**, where the resolver answered `beamc_xret` (`xr`), is
@@ -965,7 +970,7 @@ theorem span_tail (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = o
   refine ⟨i, K, ?_⟩
   rcases Nat.lt_or_eq_of_le K.hi with h | h
   · have hki := K.lo
-    refine absurd (.inr (.inr (.inl ⟨i, K.res, .inr ⟨rfl, c.pos, K.pos.1, ?_⟩⟩))) (nB (i + 3) (by omega) h)
+    refine absurd (.inr (.inr (.inl (.inl ⟨i, K.res, .inr ⟨rfl, c.pos, K.pos.1, ?_⟩⟩)))) (nB (i + 3) (by omega) h)
     rw [K.pos.2]
     exact htl
   · exact h.symm
