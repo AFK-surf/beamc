@@ -518,18 +518,24 @@ theorem notCut_macro
   by_cases hw : InWindow P τ.st (j + 1)
   · -- past a resolver's call
     have hne : j + 1 ≠ k' := fun h => win (h ▸ hw)
-    have hstay := NoTrapRun.window_stays hw (Nat.le_succ j) (show j + 1 ≤ k' - 1 by omega) no
-    rcases hstay with ⟨i0, h3, h4, rs, h5⟩ | ⟨i0, h3, h4, htr⟩
-    · have hex : k' = i0 + 4 ∨ k' = i0 + 3 ∧ AtTailResolver P (τ.st i0) := by
+    rcases hw with ⟨i0, h3, h4, rs, h5⟩ | ⟨i0, h3, h4, htr⟩
+    · have hlt4 : k' ≤ i0 + 4 := by
+        by_contra h
+        exact no (i0 + 4) (by omega) (by omega) (.inr (.inr (.inl (.inl ⟨i0, rs, .inl rfl⟩))))
+      have hlt3 : AtTailResolver P (τ.st i0) → k' ≤ i0 + 3 := fun ht => by
+        have := h5 ht
+        by_contra h
+        exact no (i0 + 3) (by omega) (by omega) (.inr (.inr (.inl (.inl ⟨i0, rs, .inr ⟨rfl, ht⟩⟩))))
+      have hex : k' = i0 + 4 ∨ k' = i0 + 3 ∧ AtTailResolver P (τ.st i0) := by
         by_contra hx
         refine win (.inl ⟨i0, by omega, ?_, rs, fun ht => ?_⟩)
-        · by_contra h
-          exact hx (.inl (by omega))
-        · have := h5 ht
-          by_contra h
-          exact hx (.inr ⟨by omega, ht⟩)
+        · omega
+        · have := hlt3 ht; omega
       exact na (.inr (.inl ⟨.inl ⟨i0, rs, hex⟩, .inl ⟨i0, rs, hex, j, by omega, hjk, by rw [hsj]; exact fr⟩⟩))
-    · have hex : k' = i0 + 6 := by
+    · have hlt6 : k' ≤ i0 + 6 := by
+        by_contra h
+        exact no (i0 + 6) (by omega) (by omega) (.inr (.inr (.inl (.inr ⟨i0, htr, rfl⟩))))
+      have hex : k' = i0 + 6 := by
         by_contra hx
         exact win (.inr ⟨i0, by omega, by omega, htr⟩)
       exact na (.inr (.inl ⟨.inr ⟨i0, htr, hex⟩, .inr ⟨i0, htr, hex, j, by omega, hjk, by rw [hsj]; exact fr⟩⟩))
