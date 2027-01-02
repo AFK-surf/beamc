@@ -5574,8 +5574,8 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             obtain ⟨_, _, hps1_eq'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
             obtain ⟨_, -, hex_dec⟩ := hex
             obtain ⟨_, hps2_eq'⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex_dec
-            rw [hps2_eq']; dsimp only; rw [hps1_eq']
-            exact hdefs_lt p.1 (hdefs_vt ar1 s3 ar2 ins args.deref his p hp)
+            simpa [BeamcProofs.SsaSym.Ext.envOf, hps2_eq', hps1_eq'] using
+              hdefs_lt p.1 (hdefs_vt ar1 s3 ar2 ins args.deref his p hp)
           have hdefs_nd' : ((s3.defs.val.map (·.1)).map (·.val)).Nodup := by
             rw [List.map_map]; exact hdefs_nd ar1 s3 ar2 ins args.deref his
           have hnone_pb : ar3_pb.nodes.val.length < BeamcProofs.SsaSym.NONE :=
