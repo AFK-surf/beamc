@@ -2284,12 +2284,99 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         BeamcProofs.CertCheck.CaughtPos.Held.gains free (hd_s.clear.of_eq (hst'.trans pk.stack)) hgains
           (fun e' he' => by cases Option.some.inj he'; exact hexc_k')⟩
       · rw [hproc_k']; exact S.keep _ _ _ _ sat_k (by rw [Ks.terms]; nofun) np_j1
-      · exact CalleeRun.stackK_keep sk_s (hst'.trans pk.stack) fr_k' fun a site ka => by
-          rw [hkj6]
-          refine ⟨by rw [hfr6]; exact ka.frames,
-            by rw [hregs6 _ (by rw [x86]; decide)]; exact ka.ctx,
-            by rw [hproc6]; exact ka.ctxAddr,
-            fun a' hs' ha' => by simpa [hmem6] using ka.stack a' hs' ha'⟩
+      · have hfr_k' : (R.T.st k'.1).frames = (movePc (R.T.st k.1) cl.pos.val).frames := fr_k'
+        have hregs_cb : ∀ r, r ≠ P.arch.retReg → (R.T.st (j + 6)).m.regs r = (R.T.st (j + 1)).m.regs r := hregs6
+        have hsp6' : (R.T.st (j + 6)).m.regs P.arch.spReg = (R.T.st (j + 1)).m.regs P.arch.spReg :=
+          hregs_cb _ (by rw [x86]; decide)
+        have hctx6' : (R.T.st (j + 6)).m.regs P.arch.ctxReg = (R.T.st (j + 1)).m.regs P.arch.ctxReg :=
+          hregs_cb _ (by rw [x86]; decide)
+        have hview6 : MachEv.heapView P.arch P.prog (R.T.st (j + 6)) = MachEv.heapView P.arch P.prog (R.T.st (j + 1)) :=
+          MachEv.heapView_congr hmem6 hproc6 (hregs_cb _ (by rw [x86]; decide))
+        have hview6_m : MachEv.heapView P.arch P.prog (movePc (R.T.st (j + 6)) (cl.pos.val + 1)) =
+            MachEv.heapView P.arch P.prog (R.T.st (j + 1)) := hview6
+        have hread6 : ∀ l ∈ MachEv.machRoots P.arch abiReal P.prog (movePc (R.T.st k.1) cl.pos.val)
+            ((movePc (R.T.st k.1) cl.pos.val).m.pc + 1)
+            ((P.tbl.row (.rt .ApplyMfa)).liveX (movePc (R.T.st k.1) cl.pos.val).m)
+            (P.tbl.row (.rt .ApplyMfa)).ctxWrites,
+            (movePc (R.T.st (j + 6)) (cl.pos.val + 1)).read l = (R.T.st (j + 1)).read l := by
+          intro l hl
+          cases l with
+          | slot b => simp only [MachEv.State.read, movePc, MState.goto, hmem6]
+          | reg r' =>
+            simp only [MachEv.State.read, movePc, MState.goto]
+            have hl0 : MachEv.Loc.reg r' ∈ MachEv.machRoots P.arch abiReal P.prog (movePc (R.T.st k.1) cl.pos.val)
+                ((movePc (R.T.st k.1) cl.pos.val).m.pc + 1) 0 (fun _ => true) := by
+              unfold MachEv.machRoots at hl ⊢
+              simp only [List.mem_append, List.mem_map, List.mem_filter, Bool.not_true, and_false,
+                exists_false, or_false] at hl ⊢
+              rcases hl with ((h1 | h2) | ⟨a, _, ha⟩) | ⟨a, _, ha⟩
+              · exact Or.inl (Or.inl (Or.inl h1))
+              · exact Or.inl (Or.inl (Or.inr h2))
+              · exact nomatch ha
+              · exact nomatch ha
+            have hcsr : r' ∈ P.arch.csrs := ResolverBack.roots_reg S.ret.fc hl0
+            exact hregs_cb r' (fun he => by rw [he, x86] at hcsr; simp [MachEv.Arch.x86] at hcsr)
+        have cbV6 : CallContract.CallBack P.arch abiReal P.prog
+            (P.tbl.row (.rt .ApplyMfa)) (movePc (R.T.st k.1) cl.pos.val) (movePc (R.T.st k'.1) (cl.pos.val + 1)) := by
+          refine ⟨rfl, hland.func.trans fk.symm, by rw [hkj6, hfr6]; exact cb_j1.frames,
+            by rw [hkj6, hout6]; exact cb_j1.running,
+            by rw [hkj6]; show (R.T.st (j + 6)).m.regs _ = _; rw [hsp6']; exact cb_j1.sp,
+            by rw [hkj6]; show (R.T.st (j + 6)).m.regs _ = _; rw [hctx6']; exact cb_j1.ctx,
+            by rw [hkj6, hproc6]; exact cb_j1.ctxAddr,
+            fun he' => by rw [hkj6, hent6]; exact cb_j1.entered he',
+            fun f hcr hcw => by
+              have h := cb_j1.ctxw f hcr hcw
+              rw [hkj6]; simpa only [ctxWord, hproc6, hmem6, movePc, MState.goto] using h,
+            fun a hst' ha8 => by
+              have h := cb_j1.stack a hst' ha8
+              rw [hkj6]; simpa only [hmem6, movePc, MState.goto] using h,
+            ?_, ?_⟩
+          · have h := cb_j1.heap
+            simp only [coll, ite_true] at h ⊢
+            refine ⟨?_, ?_⟩
+            · rw [hkj6]
+              refine ⟨fun l hl v hv => ?_, ?_, ?_, ?_, ?_, ?_⟩
+              · rw [hread6 l hl, hview6_m]; exact h.1.1 l hl v hv
+              · rw [hview6_m]; simpa only [movePc, MState.goto, hproc6] using h.1.2.1
+              · rw [hview6_m]; simpa only [movePc, MState.goto, hproc6] using h.1.2.2.1
+              · rw [hview6_m]; simpa only [movePc, MState.goto, hproc6] using h.1.2.2.2.1
+              · rw [hview6_m]; simpa only [movePc, MState.goto, hproc6] using h.1.2.2.2.2.1
+              · intro k' hk' v hv
+                rw [hview6_m]
+                simpa only [MachEv.xExtraWord, ctxWord, hctx6', movePc, MState.goto, hmem6, hproc6] using
+                  h.1.2.2.2.2.2 k' hk' v hv
+            · intro r' hr' hnr'
+              rw [hkj6]; show (R.T.st (j + 6)).m.regs r' = _
+              rw [hregs_cb r' (fun he => by rw [he, x86] at hr'; simp [MachEv.Arch.x86] at hr')]
+              exact h.2 r' hr' hnr'
+          · intro _
+            obtain ⟨g', hg_imm, hg_mv⟩ := cb_j1.move coll
+            exact ⟨g', hg_imm, fun l hl hrep => by rw [hkj6, hread6 l hl]; exact hg_mv l hl hrep⟩
+        have lims_j1 : (R.T.st (j + 1)).stackTop = (movePc (R.T.st k.1) cl.pos.val).stackTop ∧
+            (R.T.st (j + 1)).stackLo = (movePc (R.T.st k.1) cl.pos.val).stackLo :=
+          KeptStep.lims_row sat_k (by rw [Ks.terms]; rfl)
+        have lims_k' : (R.T.st k'.1).stackTop = (movePc (R.T.st k.1) cl.pos.val).stackTop ∧
+            (R.T.st k'.1).stackLo = (movePc (R.T.st k.1) cl.pos.val).stackLo := by
+          rw [hkj6, hsp6, hlo6]; exact lims_j1
+        have le_k' : (lim (R.T.st k'.1)).toNat ≤ (lim (movePc (R.T.st k.1) cl.pos.val)).toNat := by
+          rw [show lim (R.T.st k'.1) = lim (R.T.st (j + 1)) from by simp only [lim, hkj6, hsp6, hlo6]]
+          exact KeptStep.lim_row (limFacts_of S) sat_k
+        have here_k' := here k'.1 hin' hrun_k'
+        have sl_k' : CallContract.StackLim abiReal (movePc (R.T.st k.1) cl.pos.val) (R.T.st k'.1) :=
+          KeptStep.stackLim_of lims_k'.2 here_k'.probe le_k'
+        have upS : dep (movePc (R.T.st k.1) cl.pos.val).func (movePc (R.T.st k.1) cl.pos.val).m.pc = true := by
+          rw [ft]
+          exact cs.run.callRt g _ _ _ hopP (cs.run.up _ _ (cs.run.depth.callRt _ _ _ _ hopP))
+        have siteS : SiteOk P.arch abiReal P.prog (movePc (R.T.st k.1) cl.pos.val) := by
+          have h1 := hereS.probe.window cs.probe
+          have h2 := RunFrames.entrySlot_up (prog := P.prog) upS
+          rw [x86]
+          exact ⟨RunSites.chainUp_of_run cs.run hereS.frames upS, RunSites.frameUp_of_run hereS.frames upS,
+            hereS.heap.sep, by omega⟩
+        have fc86 : FrameCert MachEv.Arch.x86 P.prog := by rw [← x86]; exact S.ret.fc
+        exact CalleeRun.stackK_keep sk_s (hst'.trans pk.stack) fr_k' fun a sa ka =>
+          CalleeRun.kept_call_site S.ret.row.collects S.ret.row.noSlots saveLayout_x86 fc86 sa ka
+            (RunSites.atCall_of_run hereS.frames upS ka.frames ka.lims.1) siteS cbV6 sl_k' lims_k'
       · have a1 : Ahead P.runtime P.arch P.prog σ' (R.T.st (j + 1)) := by
           obtain ⟨thunkOf, unpack', exportOf', htbl⟩ := S.tbl
           exact Ahead.row (signals := P.tbl.signals) (fun h => by rw [htbl] at h; exact h) ahead_j1 sat_k
