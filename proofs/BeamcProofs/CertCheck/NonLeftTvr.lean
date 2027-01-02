@@ -2028,7 +2028,7 @@ theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : A
       ∀ p ∈ ps.src_projs.val, p.at ≠ ssa_sym.sym.NONE →
         start_rd.val[p.obj.val]? = some true →
         (BeamcProofs.SsaSym.Ext.envOf ps)[p.obj.val]? = some BeamcProofs.SsaSym.NONE ∧
-        ps.readable.val[p.obj.val]? = some true) ?_ ?_ _ _
+        ps.readable.val[p.obj.val]? = some true) ?_ ?_ (0#usize) _
     (fun j hj => absurd hj (Nat.not_lt_zero j)) h) rfl
   · rintro i i' inv step
     unfold certcheck_mach.path_check.src_projs_start_ok_loop.body at step; dsimp only at step
@@ -2055,6 +2055,7 @@ theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : A
           subst hji
           rw [List.getElem?_eq_getElem lt_p] at hp0
           cases hp0
+          rw [hget_p] at hat hsrd ⊢
           exact hq hat hsrd
       split at step
       · rename_i hne_at
@@ -2083,7 +2084,7 @@ theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : A
               split at step
               · cases Result.ok_injective step
               · rename_i hi4_eq
-                have hi4_none : i4 = ssa_sym.sym.NONE := by simpa using hi4_eq
+                have hi4_none : i4 = ssa_sym.sym.NONE := UScalar.eq_of_val_eq (by simpa using hi4_eq)
                 subst hi4_none
                 obtain ⟨lt_e, hget_e⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi4
                 split at step
@@ -2099,7 +2100,7 @@ theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : A
                     exact hcur p (fun _ _ => ⟨by
                         unfold BeamcProofs.SsaSym.Ext.envOf
                         rw [← huv]
-                        rw [List.getElem?_map, List.getElem?_eq_getElem lt_e, hget_e]
+                        rw [List.getElem?_map, List.getElem?_eq_getElem lt_e, ← hget_e]
                         rfl,
                       by
                         rw [← huv, List.getElem?_eq_getElem lt_r, hget_r]⟩) i6 hi6 heq
@@ -2115,11 +2116,12 @@ theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : A
           have heq := ControlFlow.cont.inj (Result.ok_injective step)
           exact hcur p (fun _ hsrd => by
             have hlt := (List.getElem?_eq_some_iff.mp hsrd).1
-            have : (Slice.len start_rd).val = start_rd.val.length := rfl
+            have : (Aeneas.Std.Slice.len start_rd).val = start_rd.val.length := rfl
             rw [← huv] at hlt
+            simp only [ge_iff_le, UScalar.lt_equiv, not_lt] at hge
             omega) i3 hi3 heq
       · rename_i heq_at
-        have hat_eq : p.at = ssa_sym.sym.NONE := by simpa using heq_at
+        have hat_eq : p.at = ssa_sym.sym.NONE := UScalar.eq_of_val_eq (by simpa using heq_at)
         obtain ⟨i2, hi2, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         have heq := ControlFlow.cont.inj (Result.ok_injective step)
         exact hcur p (fun hne _ => (hne hat_eq).elim) i2 hi2 heq
