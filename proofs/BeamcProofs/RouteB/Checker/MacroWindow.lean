@@ -118,7 +118,11 @@ theorem resolver_handler_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach
   obtain ⟨⟨p4, tramp_ok⟩, htramp, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨not_stub, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨rerr_not_stub, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i7, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i8, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i9, -, h⟩ := (bind_eq_ok _ _ _).mp h
   have hc : cmp0_ok = true ∧ call_ok = true ∧ h1 ≠ opt_verify.seg.NONE := by
     cases cmp0_ok <;> cases call_ok <;> cases cmp1_ok <;> cases tramp_ok <;> simp at h
     refine ⟨rfl, rfl, ?_⟩
@@ -436,6 +440,10 @@ theorem resolver_tramp_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
     obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
     obtain ⟨⟨_, tramp_ok⟩, htramp, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
+    obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
     obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
     obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
     obtain ⟨_, -, hrh⟩ := (bind_eq_ok _ _ _).mp hrh
