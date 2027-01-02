@@ -138,59 +138,70 @@ theorem silent_run_out (F : FnFacts P g) (E0 : EntryLabel P g) (hg : g < P.nfun)
     obtain rfl : i0 = k + n := by omega
     obtain ⟨cd, l, hop, -⟩ := hat
     exact nj cd l (Option.some.inj (hopi.symm.trans hop))
-  · rintro ⟨i, h1, h2, rs, -⟩
-    exact not_inRes_succ hri (by rw [hfi, hpi]; exact nc) ⟨i, h1, h2, rs.1⟩
+  · rintro (⟨i, h1, h2, rs, -⟩ | ⟨i, h1, h2, htr⟩)
+    · exact not_inRes_succ hri (by rw [hfi, hpi]; exact nc) ⟨i, h1, .inl ⟨h2, rs.1⟩⟩
+    · exact not_inRes_succ hri (by rw [hfi, hpi]; exact nc) ⟨i, h1, .inr ⟨h2, htr⟩⟩
 
 omit h0 hz thunk T in
 /-- **A state at a `FrameExit` is not followed by a position in a resolver's call**, unless the state is the resolver's:
 the two ops after a resolver that returned are its `CmpRI` and `Jcc`, and a tail call's `FrameExit` is one past them. -/
 theorem not_window_of_exit (hP : ProducerOf P) {k : Nat} (hin : InLen τ.len k) {f : U32}
     (hop : opOf P (τ.st k) = some (.FrameExit f)) : ¬ InWindow P τ.st (k + 1) := by
-  rintro ⟨i, h1, h2, hr, h3⟩
-  rcases Nat.lt_or_ge i k with h | h
-  swap
-  · obtain rfl : i = k := by omega
-    obtain ⟨c, hc, hcr⟩ := hr.1.1
+  rintro (⟨i, h1, h2, hr, h3⟩ | ⟨i, h1, h2, htr⟩)
+  · rcases Nat.lt_or_ge i k with h | h
+    swap
+    · obtain rfl : i = k := by omega
+      obtain ⟨c, hc, hcr⟩ := hr.1.1
+      unfold opOf at hop
+      simp [MachEv.AbiTable.calleeAt, hop] at hc
+    obtain ⟨⟨⟨c, hcal, hcr⟩, q, hq, hshape⟩, -⟩ := hr
+    have s0' := τ.step i (hin.le (by omega))
+    obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal s0'
+    unfold MachEv.RowSat at hrow
+    obtain ⟨hres, -, -⟩ := hrow
+    rw [hP.next c hcr] at hres
+    obtain ⟨hpc, hfn, -, -, -⟩ := hres
+    obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
+      cases hf : P.prog.funcs[(τ.st i).func]? with
+      | some ops => exact ⟨ops, rfl⟩
+      | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf] at hcal
+    have hmf := hP.ops _ _ hops
+    obtain ⟨l, e1, e2⟩ : ∃ l, ops[(τ.st i).m.pc + 1]? = some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) ∧
+        ops[(τ.st i).m.pc + 2]? = some (.Jcc .Eq l) := by
+      rw [hmf, hq]
+      rcases hshape with h | h
+      · obtain ⟨l, n, a, b, -⟩ := resolver_ops h
+        exact ⟨l, a, b⟩
+      · obtain ⟨l, n, a, b, -⟩ := tail_ops h
+        exact ⟨l, a, b⟩
+    have at_ : ∀ k, P.prog.opAt (τ.st i).func k = ops[k]? := by
+      intro k; simp [MachEv.Prog.opAt, hops]
+    have o1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
+        some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by rw [hfn, hpc, at_, e1]
     unfold opOf at hop
-    simp [MachEv.AbiTable.calleeAt, hop] at hc
-  obtain ⟨⟨⟨c, hcal, hcr⟩, q, hq, hshape⟩, -⟩ := hr
-  have s0' := τ.step i (hin.le (by omega))
-  obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal s0'
-  unfold MachEv.RowSat at hrow
-  obtain ⟨hres, -, -⟩ := hrow
-  rw [hP.next c hcr] at hres
-  obtain ⟨hpc, hfn, -, -, -⟩ := hres
-  obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
-    cases hf : P.prog.funcs[(τ.st i).func]? with
-    | some ops => exact ⟨ops, rfl⟩
-    | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf] at hcal
-  have hmf := hP.ops _ _ hops
-  obtain ⟨l, e1, e2⟩ : ∃ l, ops[(τ.st i).m.pc + 1]? = some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) ∧
-      ops[(τ.st i).m.pc + 2]? = some (.Jcc .Eq l) := by
-    rw [hmf, hq]
-    rcases hshape with h | h
-    · obtain ⟨l, n, a, b, -⟩ := resolver_ops h
-      exact ⟨l, a, b⟩
-    · obtain ⟨l, n, a, b, -⟩ := tail_ops h
-      exact ⟨l, a, b⟩
-  have at_ : ∀ k, P.prog.opAt (τ.st i).func k = ops[k]? := by
-    intro k; simp [MachEv.Prog.opAt, hops]
-  have o1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
-      some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by rw [hfn, hpc, at_, e1]
-  unfold opOf at hop
-  rcases Nat.lt_or_ge k (i + 2) with hj | hj
-  · obtain rfl : k = i + 1 := by omega
-    rw [o1] at hop
+    rcases Nat.lt_or_ge k (i + 2) with hj | hj
+    · obtain rfl : k = i + 1 := by omega
+      rw [o1] at hop
+      cases hop
+    obtain rfl : k = i + 2 := by omega
+    obtain ⟨-, e⟩ := BeamcProofs.RouteB.E2.step_cmpRI o1 (τ.step (i + 1) (hin.le (by omega)))
+    have o2 : P.prog.opAt (τ.st (i + 2)).func (τ.st (i + 2)).m.pc = some (.Jcc .Eq l) := by
+      have f2 : (τ.st (i + 2)).func = (τ.st i).func := by rw [e]; exact hfn
+      have p2 : (τ.st (i + 2)).m.pc = (τ.st i).m.pc + 2 := by
+        rw [e]; simp [MState.adv, MState.setFlags, hpc]
+      rw [f2, p2, at_, e2]
+    rw [o2] at hop
     cases hop
-  obtain rfl : k = i + 2 := by omega
-  obtain ⟨-, e⟩ := BeamcProofs.RouteB.E2.step_cmpRI o1 (τ.step (i + 1) (hin.le (by omega)))
-  have o2 : P.prog.opAt (τ.st (i + 2)).func (τ.st (i + 2)).m.pc = some (.Jcc .Eq l) := by
-    have f2 : (τ.st (i + 2)).func = (τ.st i).func := by rw [e]; exact hfn
-    have p2 : (τ.st (i + 2)).m.pc = (τ.st i).m.pc + 2 := by
-      rw [e]; simp [MState.adv, MState.setFlags, hpc]
-    rw [f2, p2, at_, e2]
-  rw [o2] at hop
-  cases hop
+  · rcases Nat.lt_or_ge i k with h | h
+    · obtain ⟨-, op', hop', hdisj⟩ := tramp_at hP hin htr h (by omega)
+      unfold opOf at hop
+      rw [hop] at hop'
+      cases hop'
+      rcases hdisj with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h'
+    · obtain rfl : i = k := by omega
+      obtain ⟨c, hc, -⟩ := htr.1.1
+      unfold opOf at hop
+      simp [MachEv.AbiTable.calleeAt, hop] at hc
 
 /-- **A silent step's macro step**, a `FrameExit` of a return too: the run stands at `c`'s op after `n` silent calls,
 which moved the pc alone. -/

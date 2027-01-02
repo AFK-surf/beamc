@@ -480,11 +480,15 @@ theorem b_after {st : Nat → MachEv.State World} {g : Nat} (hg : g < P.nfun) {c
     · exact onGoto_noStub (pass i0 h h').goto sb hat
     obtain rfl : i0 = i := by omega
     exact nstub sb hat
-  · rintro ⟨i0, h1, h2, rs, -⟩
-    rcases Nat.lt_or_ge i0 i with h | h
-    · exact out ⟨i0, h, by omega, rs.1⟩
-    · obtain rfl : i0 = i := by omega
-      exact nres rs.1
+  · rintro (⟨i0, h1, h2, rs, -⟩ | ⟨i0, h1, h2, htr⟩)
+    · rcases Nat.lt_or_ge i0 i with h | h
+      · exact out ⟨i0, h, .inl ⟨by omega, rs.1⟩⟩
+      · obtain rfl : i0 = i := by omega
+        exact nres rs.1
+    · rcases Nat.lt_or_ge i0 i with h | h
+      · exact out ⟨i0, h, .inr ⟨by omega, htr⟩⟩
+      · obtain rfl : i0 = i := by omega
+        exact nres htr.1
 
 section Run
 variable {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0)
