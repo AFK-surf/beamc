@@ -394,7 +394,9 @@ theorem step_of_jccTaken {s s' : MachEv.State World} {tr : Trace} {ops : List be
   cases hstep with
   | localOp _ hops' ms _ =>
     rw [hf] at hops'; cases hops'
-    cases ms <;> simp_all
+    cases ms with
+    | jccTaken h1' _ hl => rw [ho] at h1'; cases h1'; exact ⟨_, hl, rfl⟩
+    | _ => simp_all
   | rtCall _ hc' => simp [MachEv.AbiTable.calleeAt, o'] at hc'
   | _ => simp_all
 
@@ -474,7 +476,7 @@ theorem tramp_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (
     rw [hP.cret]
     simpa using hret0
   obtain ⟨l', hlab_mf, hlab_eq⟩ := (hP.lp _ _ hops).2 l_rerr.val atPos hlp hno
-  have ⟨q3, hlab_q, e3⟩ := step_of_jccTaken (f2 ▸ hops) (by rw [p2, hmf, hq]; exact h2) hcond
+  obtain ⟨q3, hlab_q, e3⟩ := step_of_jccTaken (f2 ▸ hops) (by rw [p2, hmf, hq]; exact h2) hcond
     (τ.step (i + 2) (hin.le (by omega)))
   have hlab_at_mf : (P.W (τ.st i).func).mf.ops.val[atPos.val]? = some (.Label l_rerr) := by
     rcases hlab_eq with h | h
