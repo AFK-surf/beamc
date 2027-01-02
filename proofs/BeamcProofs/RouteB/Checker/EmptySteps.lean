@@ -88,7 +88,7 @@ theorem cutB {P : WProg World} {st : Nat → MachEv.State World} {len : Option N
 theorem arr_zero (P : WProg World) (st : Nat → MachEv.State World) : arr P st 0 = 0 := by
   unfold arr
   rw [if_neg]
-  rintro ⟨-, -, ⟨i, _, h, -⟩ | ⟨-, i, h, -⟩ | ⟨i, h, -⟩ | ⟨i, h, -⟩⟩ <;> omega
+  rintro ⟨-, -, ⟨i, _, h, -⟩ | ⟨-, ⟨i, -, h | ⟨h, _⟩, -⟩ | ⟨i, -, h, -⟩⟩ | ⟨i, h, -⟩ | ⟨i, h, -⟩⟩ <;> omega
 
 /-- `Followed.cut0`, for a run that starts at a cut point (`MacroBounds.cut_zero`). -/
 theorem cut0 {P : WProg World} {st : Nat → MachEv.State World} (h : Cut P st 0) : CutAt P st (0, 0) :=
