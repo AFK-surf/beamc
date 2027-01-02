@@ -1726,7 +1726,8 @@ theorem cohAtP_apply_src_projs_barrier {P : WEnv → Prop} (hP : FrameStable P)
         BeamcProofs.CertCheck.Walk.Pinned npinC a.nodes.val.length ρC → P EC →
         NodeFacts a s vn →
         (∀ w v x, w ∈ s.terms.val → a.nodes.val[w.val]? = some (.Val v) →
-          vn w.val = some (.Term, x) → valOfStep 0 v.val = some x) →
+          vn w.val = some (.Term, x) → (∃ q ∈ ps.src_projs.val, q.at = at_ ∧ q.obj = v) →
+          valOfStep 0 v.val = some x) →
         (∀ t ∈ s.terms.val, ((wArena a)[t.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
           ∀ ty x, vn t.val = some (ty, x) → ty = .Term) →
         (∀ e ∈ s.tags.val, (∀ a', a.nodes.val[e.1.val]? ≠ some (.Load a' st.epoch)) ∨
