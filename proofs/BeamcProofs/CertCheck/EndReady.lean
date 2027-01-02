@@ -1555,7 +1555,7 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     | Exit t => obtain ⟨_, _, h, -⟩ := hp; rw [exit_ok_unreachable h]
     | Raise c r => obtain ⟨_, _, h, -⟩ := hp; exact (raise_ok_unreachable h).elim
   obtain ⟨Zn, vn, npin, coh, -, -, -, ⟨-, al⟩, src, -⟩ := hb
-  replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
+  replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) (src.imp_left And.left)
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, σp, sil, sy, hnp, hmod, hpcσ, env, envT, hlit,
     hnames, ⟨link, -⟩, hnd, -, eps, reach, safe⟩ |
     ⟨hpx', bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, hsb, ⟨sy, -, -⟩, hterm, hrs, -⟩

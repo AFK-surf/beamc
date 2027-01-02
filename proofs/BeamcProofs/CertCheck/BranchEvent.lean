@@ -619,7 +619,6 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
             have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hg
             rw [hval] at this; cases this; rfl
         exact tvr hpc' hnd w v x hw0 hval0 hvx hnr⟩
-      (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
     obtain ⟨w, hw, hrep⟩ := h
     exact ⟨w, more _ _ hw, BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono hop.view hrep⟩
 
