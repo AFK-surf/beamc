@@ -229,9 +229,9 @@ theorem stepAt_call (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat} 
       have h' := Option.some.inj (ho'.symm.trans hop)
       rcases hk' with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;>
         (rcases hc with ⟨_, _, hc'⟩ | ⟨_, hc'⟩ | ⟨_, hc'⟩ <;> cases h.symm.trans (h'.trans hc'))
-    · obtain ⟨-, -, -, -, -, -, -, ho', -⟩ := h
+    · obtain ⟨-, -, l', -, -, -, -, ho', -⟩ := h
       exfalso
-      have h' := Option.some.inj (ho'.symm.trans hop)
+      have h' := Option.some.inj (Eq.trans (ho' : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.Jcc .Eq l')).symm hop)
       rcases hc with ⟨_, _, hc'⟩ | ⟨_, hc'⟩ | ⟨_, hc'⟩ <;> cases h'.trans hc'
 
 /-- **Where the machine is in a function with a runtime call that may raise, every frame is at its propagation site**
