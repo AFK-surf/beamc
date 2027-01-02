@@ -5198,4 +5198,142 @@ theorem fullBeam_exec_drain_of_bif
           obtain ⟨rfl, rfl⟩ := hnext
           exact ⟨by simp [hw, drainState], rfl, rfl⟩
 
+/-- **`LiftGuard.sourceStep` commutes identically with `drainState` on all non-receive, non-NIF
+instructions** (both `.reference` and `.extended` programs), unifying `fullBeam_exec_drain_of_bif`,
+`liftGuard_pure_source_drain`, `liftGuard_guard_select_drain`, and `callFun_drain_of_bif`. -/
+theorem liftGuard_sourceStep_drain_of_bif
+    {runtime : Runtime World} {p : LiftGuard.SourceProgram}
+    {s s' : FullMachine.State World} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hstep : match p with
+      | .reference code =>
+        ∃ ins, (code.code s.currentModule)[s.frame.point.pc]? = some ins ∧
+          (match ins with
+            | .waitTimeout _ _ | .wait _ | .nifStart _ _ _ => False
+            | _ => True) ∧
+          (match ins with
+            | .exec op args _ _ =>
+              ∀ vs,
+                match op.eval runtime s.currentModule s.process vs with
+                | .values defs proc tr =>
+                  op.eval runtime s.currentModule (drainState s pending w').process vs =
+                    .values defs { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+                  proc.pid = s.process.pid ∧ proc.world = s.process.world
+                | .failed exc proc tr =>
+                  op.eval runtime s.currentModule (drainState s pending w').process vs =
+                    .failed exc { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+                  proc.pid = s.process.pid ∧ proc.world = s.process.world
+                | .malformed => True
+            | _ => True) ∧
+          (∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+            (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+            s1.currentModule = s.currentModule →
+            s1.process.pid = s.process.pid →
+            s1.process.world = s.process.world →
+            s1.process.mailbox = s.process.mailbox →
+            code.exports m f xs.length = .builtin →
+            runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+            runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+              (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr) ∧
+            proc.pid = s1.process.pid ∧ proc.world = s1.process.world)
+      | .extended tables code =>
+        ∃ si, (code s.currentModule)[s.frame.point.pc]? = some si ∧
+          (match si with
+            | .reference ins =>
+              (match ins with
+                | .waitTimeout _ _ | .wait _ | .nifStart _ _ _ => False
+                | _ => True) ∧
+              (match ins with
+                | .exec op args _ _ =>
+                  ∀ vs,
+                    match op.eval runtime s.currentModule s.process vs with
+                    | .values defs proc tr =>
+                      op.eval runtime s.currentModule (drainState s pending w').process vs =
+                        .values defs { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+                      proc.pid = s.process.pid ∧ proc.world = s.process.world
+                    | .failed exc proc tr =>
+                      op.eval runtime s.currentModule (drainState s pending w').process vs =
+                        .failed exc { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
+                      proc.pid = s.process.pid ∧ proc.world = s.process.world
+                    | .malformed => True
+                | _ => True) ∧
+              (∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+                (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+                s1.currentModule = s.currentModule →
+                s1.process.pid = s.process.pid →
+                s1.process.world = s.process.world →
+                s1.process.mailbox = s.process.mailbox →
+                tables.exports m f xs.length = .builtin →
+                runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+                runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+                  (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr) ∧
+                proc.pid = s1.process.pid ∧ proc.world = s1.process.world)
+            | .tailClosure _ _ =>
+              ∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+                (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+                s1.currentModule = s.currentModule →
+                s1.process.pid = s.process.pid →
+                s1.process.world = s.process.world →
+                s1.process.mailbox = s.process.mailbox →
+                tables.exports m f xs.length = .builtin →
+                runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+                runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+                  (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr) ∧
+                proc.pid = s1.process.pid ∧ proc.world = s1.process.world
+            | .guard _ | .select _ | .data _ | .raise _ | .trim _ => True
+            | .missingClosure => False))
+    (hnext : LiftGuard.sourceStep runtime p s = .next ev s') :
+    LiftGuard.sourceStep runtime p (drainState s pending w') =
+      .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  cases p with
+  | reference code =>
+    obtain ⟨ins, hfetch, hnr, heval, hbif⟩ := hstep
+    have hfetchD : (code.code (drainState s pending w').currentModule)[
+        (drainState s pending w').frame.point.pc]? = some ins := hfetch
+    dsimp only [LiftGuard.sourceStep, FullBeam.step] at hnext ⊢
+    rw [hfetch] at hnext
+    rw [hfetchD]
+    exact fullBeam_exec_drain_of_bif hnr heval hbif hnext
+  | extended tables code =>
+    obtain ⟨si, hfetch, hsi⟩ := hstep
+    have hfetchD : (code (drainState s pending w').currentModule)[
+        (drainState s pending w').frame.point.pc]? = some si := hfetch
+    cases si with
+    | reference ins =>
+      obtain ⟨hnr, heval, hbif⟩ := hsi
+      dsimp only [LiftGuard.sourceStep] at hnext ⊢
+      rw [hfetch] at hnext
+      rw [hfetchD]
+      exact fullBeam_exec_drain_of_bif hnr heval hbif hnext
+    | guard g =>
+      exact (liftGuard_guard_select_drain tables code s pending w'
+        (.inl ⟨g, hfetch, hnext⟩)).1 |> fun h =>
+          ⟨h.1, h.2.1, h.2.2⟩
+    | select sel =>
+      exact (liftGuard_guard_select_drain tables code s pending w'
+        (.inr ⟨sel, hfetch, hnext⟩)).1 |> fun h =>
+          ⟨h.1, h.2.1, h.2.2⟩
+    | data d =>
+      exact liftGuard_pure_source_drain tables code s pending w'
+        (.inl ⟨d, hfetch, hnext⟩)
+    | raise r =>
+      exact liftGuard_pure_source_drain tables code s pending w'
+        (.inr (.inl ⟨r, hfetch, hnext⟩))
+    | trim t =>
+      exact liftGuard_pure_source_drain tables code s pending w'
+        (.inr (.inr ⟨t, hfetch, hnext⟩))
+    | tailClosure fn args =>
+      dsimp only [LiftGuard.sourceStep] at hnext ⊢
+      rw [hfetch] at hnext
+      rw [hfetchD]
+      change FullBeam.exec runtime tables s
+        (.callFun fn args (if s.frame.handlers.isEmpty then .tail else .keep 0)) = .next ev s' at hnext
+      change FullBeam.exec runtime tables (drainState s pending w')
+        (.callFun fn args (if s.frame.handlers.isEmpty then .tail else .keep 0)) =
+        .next ev (drainState s' pending w') ∧ _
+      exact fullBeam_exec_drain_of_bif trivial trivial hsi hnext
+    | missingClosure => exact hsi.elim
+
 end BeamcProofs.Top.CutEndToEndSync
