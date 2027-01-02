@@ -2198,8 +2198,8 @@ private theorem raised_call_bif_ident
     (nbs : op ≠ mach_verify.segprod.B_BS_START)
     (hnotMap : ∀ ds1 pa1 t1, ins ≠ .Prim ds1 .MapGetElements pa1 (some t1))
     (hrc : (∃ d m fn xs t, sb.instrs.val[k.val]? = some (.CallBif d m fn xs (some t))) ∨
-      (∃ ds fn xs t, sb.instrs.val[k.val]? = some (.CallDirect ds fn xs t) ∧
-        (t = none ∨ ∃ t', t = some t')) ∨
+      (∃ ds fn xs (t : BeamcCore.Opt.ssa.BlockId),
+        sb.instrs.val[k.val]? = some (.CallDirect ds fn xs (some t)) ∧ ds.val.length = 1) ∨
       (∃ ds pa t, sb.instrs.val[k.val]? = some (.Prim ds .MapGetElements pa (some t))) ∨
       (∃ ds pa t, sb.instrs.val[k.val]? = some (.Prim ds .BsStartMatch pa (some t))))
     (hand : ∀ {k : ℕ} {d : BeamcCore.Opt.ssa.ValId} {m fn : Std.U32} {us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
@@ -2212,7 +2212,8 @@ private theorem raised_call_bif_ident
       ins = .CallBif d0 m0 fn0 xs0 (some t0) ∧
       op = key.1 ∧
       key.1 = certcheck_mach.path_check.B_CALL_BIF ∧
-      imm.val = key.2.1.val ∧
+      imm.val = [UScalar.cast UScalarTy.U64 m0, UScalar.cast UScalarTy.U64 fn0] ++
+        (if (some t0).isSome = true then [1#u64] else []) ∧
       key.2.2 = xs0 ∧
       t0 ≠ ssa_sym.sym.NONE ∧
       f.blocks.val[t0.val]? = some tb ∧
@@ -2233,7 +2234,7 @@ private theorem raised_call_bif_ident
   have hcb_opt : ∃ d0 m0 fn0 xs0 t0, sb.instrs.val[k.val]? = some (.CallBif d0 m0 fn0 xs0 (some t0)) :=
     hrc.resolve_right (by
       rintro (⟨ds1, fn1, xs1, t1, he, -⟩ | ⟨ds1, pa1, t1, hpr⟩ | ⟨ds1, pa1, t1, hbs⟩)
-      · have hins_eq : ins = .CallDirect ds1 fn1 xs1 t1 := Option.some.inj (hins.symm.trans he)
+      · have hins_eq : ins = .CallDirect ds1 fn1 xs1 (some t1) := Option.some.inj (hins.symm.trans he)
         have hkey' := hkey; rw [hins_eq] at hkey'
         exact nd ((hop_eq_key.trans (callDirect_barrier_key_op_bv hkey')).trans
           (by unfold certcheck_mach.path_check.B_CALL_DIRECT mach_verify.segprod.B_CALL_DIRECT; rfl))
@@ -2253,6 +2254,49 @@ private theorem raised_call_bif_ident
   rw [← e1, ← e2, ← e4] at hkimm
   rw [← e3] at hkus
   exact ⟨notPrim, notBs, d0, m0, fn0, xs0, t0, tb, hins_eq, hop_eq_key, hkop, hbimm_eq.trans hkimm, hkus, tne, htb, hpar⟩
+
+private theorem raised_bif_sync_bv {World : Type} {X : CutCtx World} {c : ℕ}
+    {pi ci : Std.Usize} {ar0 arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {psS0 : certcheck_mach.path_check.P} {w0 wS0 : Std.U64}
+    {x' : WSt} {b' : ℕ} {sb tb : BeamcCore.Opt.ssa.SsaBlock}
+    {bu : Std.Usize} {fr d0 : Std.U32} {m0 fn0 : Std.U32}
+    {xs0 : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t0 : BeamcCore.Opt.ssa.BlockId}
+    {z z' : BeamcProofs.CertCheck.SrcWalk.BState}
+    {a' : alloc.vec.Vec Std.U32}
+    (hA : Accepted X pi ci ar0 w0)
+    (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
+    (hpc : pi.val < X.cert.cut.paths.val.length)
+    (hpx : pi.val < X.cert.paths.val.length)
+    (h1 : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]))
+      (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
+    (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
+    (hstep : ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr sb.instrs.len) z z')
+    (hl : z'.2.2.2.2 = some (.Edge t0 a'))
+    (htb : X.f.blocks.val[t0.val]? = some tb)
+    (hpar : tb.params.val = [])
+    (hnil : a' = alloc.vec.Vec.new Std.U32)
+    (hins' : sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d0 m0 fn0 xs0 (some t0)))
+    (frn : fr ≠ ssa_sym.sym.NONE)
+    (frv : fr.val = z.2.2.2.1.val) :
+    SrcSync X pi (cutBlock X c) arS0 psS0 wS0 t0.val 0 z'.1 z'.2.1 := by
+  have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
+    intro he; have := h2.blk; rw [he] at this; simp at this
+  obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs hpc hpx hne
+  obtain ⟨bi1, ⟨psL, hs1, hbk, hbd⟩ | ⟨hs1, hbl⟩⟩ := raised_walk (rtg_to_last h1 chE last) last nb h2 hstep hl
+  · rw [bind_params_nil htb hpar hnil] at hbd
+    have hL : z'.2.1 = psL := by
+      have := Result.ok_injective hbd
+      simpa using this
+    rw [← hL] at hs1
+    exact .inl ⟨hpc, hpx, .inr ⟨_, _, _, _, bi1, h1.tail hs1, hbk, .inl ⟨rfl, rfl, rfl⟩⟩⟩
+  · obtain ⟨arm, harm, hfr⟩ := h2.harm
+    obtain ⟨bb, hbb, hbv⟩ := Option.map_eq_some_iff.mp h2.blk
+    rw [hbl] at harm hbb
+    refine .inr ⟨hpc, hpx, _, t0, a', bi1, false, h1.tail hs1, ?_, hnil,
+      ⟨bb, arm, fr, sb, t0, hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn,
+        .inl ⟨d0, m0, fn0, xs0, by rw [frv]; exact hins'⟩⟩, rfl, rfl⟩
+    unfold walkBody certcheck_mach.path_check.src_walk_loop1.body
+    simp
 
 private theorem not_mapGet_taken_bv
     {ar ar' ara arb : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -3545,28 +3589,9 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
       hins_cb ▸ hkey
     have huses' : BeamcCore.CertCheck.ssa.verify.instr_uses (.CallBif d0 m0 fn0 xs0 (some t0))
         (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) = ok uses := hins_cb ▸ huses
-    have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
-      intro he
-      have := h2.blk
-      rw [he] at this; simp at this
     -- where the walk is: at the edge's block, or past the last one
-    have sync : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 t0.val 0 z'.1 z'.2.1 := by
-      obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs hpc hpx hne
-      obtain ⟨bi1, ⟨psL, hs1, hbk, hbd⟩ | ⟨hs1, hbl⟩⟩ := raised_walk (rtg_to_last h1 chE last) last nb h2 hstep hl
-      · rw [bind_params_nil htb hpar hnil] at hbd
-        have hL : z'.2.1 = psL := by
-          have := Result.ok_injective hbd
-          simpa using this
-        rw [← hL] at hs1
-        exact .inl ⟨hpc, hpx, .inr ⟨_, _, _, _, bi1, h1.tail hs1, hbk, .inl ⟨rfl, rfl, rfl⟩⟩⟩
-      · obtain ⟨arm, harm, hfr⟩ := h2.harm
-        obtain ⟨bb, hbb, hbv⟩ := Option.map_eq_some_iff.mp h2.blk
-        rw [hbl] at harm hbb
-        refine .inr ⟨hpc, hpx, _, t0, a', bi1, false, h1.tail hs1, ?_, hnil,
-          ⟨bb, arm, fr, sb, t0, hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn,
-            .inl ⟨d0, m0, fn0, xs0, by rw [frv]; exact hins'⟩⟩, rfl, rfl⟩
-        unfold walkBody certcheck_mach.path_check.src_walk_loop1.body
-        simp
+    have sync : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 t0.val 0 z'.1 z'.2.1 :=
+      raised_bif_sync_bv hA hs hpc hpx h1 h2 hstep hl htb hpar hnil hins' frn frv
     have fF := endFacts_sync hA hs sync
     have Fe : Fr a3 z'.1 := BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_decide _ hex
     have Fz : Fr z.1 a2 := (BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy).trans
