@@ -948,17 +948,6 @@ theorem cohAtP_pinCur {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zon
   exact ⟨npin', more, curPinned_pinCur,
     ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn', hP npin' more E hPE⟩⟩
 
-/-- **`Inv`'s conclusion at one walk state** `y` (record `psT`) of path `pi`, with the literals the
-record holds (`psT.lits`: those the branches taken so far gave, less the ones a collection dropped; the
-start contract's own are empty on an accepted certificate, `check_mach_listed` refuses facts):
-P1's `CohAtP` at `CutEnv` (the full `CohAt` of #1806 at the activation's frame and the run's constants `X.syms`, with
-the run's prophecies `cm pi ar0 w0` / `ma pi ar0 w0` of path `pi` from the start arena `ar0`, as parameters, lead ruling
-(b) 12-19 14:03; the value meaning `vn` and the node pins `npin` per hop), the pending paired results pinned to the run's prophecy words `(pw pi ar0 w0).word` (`PendPinned`,
-BAR-RES-REPR, LV / P1), no state node or literal reaching a pending result (`PendFree`, LV; P1's
-`PendOK` at a collection) and none alive (`AliveIn`), the zones the machine's (`ZonesIn`) and the pinned `ctx` word its `ctx`
-address, the src side reading the same `vn`, whose lane tags are the values' own (`VnLane`, P1), the prophecy `cm` right
-at the state's own slot (`SlotMem`), the tag and size facts true of the values `vn` gives (`NodeFacts`, BRANCH-FACTS), the names of moved values right
-(`MovedInv`, MOVED-OK), and the machine position (`TgtPc`, last). -/
 /-- On an acyclic path (`f_blocks.Nodup`), every non-raw `.Val v` node in `st.terms` with a
 `Term`-lane meaning in `vn` holds that value in `σs.frame.regs (slot X.entry v)`. -/
 def TermValRegs (X : CutCtx World) (pi : Std.Usize) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
@@ -971,6 +960,17 @@ def TermValRegs (X : CutCtx World) (pi : Std.Usize) (ar : BeamcCore.Opt.ssa_sym.
       ¬ BeamcProofs.SsaSym.Ext.RawId X.f v →
       σs.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry v) = some x
 
+/-- **`Inv`'s conclusion at one walk state** `y` (record `psT`) of path `pi`, with the literals the
+record holds (`psT.lits`: those the branches taken so far gave, less the ones a collection dropped; the
+start contract's own are empty on an accepted certificate, `check_mach_listed` refuses facts):
+P1's `CohAtP` at `CutEnv` (the full `CohAt` of #1806 at the activation's frame and the run's constants `X.syms`, with
+the run's prophecies `cm pi ar0 w0` / `ma pi ar0 w0` of path `pi` from the start arena `ar0`, as parameters, lead ruling
+(b) 12-19 14:03; the value meaning `vn` and the node pins `npin` per hop), the pending paired results pinned to the run's prophecy words `(pw pi ar0 w0).word` (`PendPinned`,
+BAR-RES-REPR, LV / P1), no state node or literal reaching a pending result (`PendFree`, LV; P1's
+`PendOK` at a collection) and none alive (`AliveIn`), the zones the machine's (`ZonesIn`) and the pinned `ctx` word its `ctx`
+address, the src side reading the same `vn`, whose lane tags are the values' own (`VnLane`, P1), the prophecy `cm` right
+at the state's own slot (`SlotMem`), the tag and size facts true of the values `vn` gives (`NodeFacts`, BRANCH-FACTS), the names of moved values right
+(`MovedInv`, MOVED-OK), and the machine position (`TgtPc`, last). -/
 abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
     (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
