@@ -385,12 +385,12 @@ theorem tramp_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysM
   exact ⟨l_rerr, l_chk, atPos, r0, e_r0, e1, e2, e4, hlp, hno, em, ej⟩
 
 /-- Taking a `Jcc .Eq` step when the condition holds. -/
-theorem step_of_jccTaken {s s' : MachEv.State World} {tr : Trace} {ops : List MachOp} {l : U32}
+theorem step_of_jccTaken {s s' : MachEv.State World} {tr : Trace} {ops : List beamc_core.mach.MachOp} {l : U32}
     (hf : P.prog.funcs[s.func]? = some ops) (ho : ops[s.m.pc]? = some (.Jcc .Eq l))
     (hc : s.m.condition .Eq = some true) (hstep : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') :
     ∃ q, BeamcProofs.Sim.LabelAt ops l q ∧ s' = { s with m := s.m.goto q } := by
   have o' : P.prog.opAt s.func s.m.pc = some (.Jcc .Eq l) := by
-    simp only [MachEv.Prog.opAt, hf, Option.bind_eq_bind, Option.bind_some]; exact ho
+    simp only [MachEv.Prog.opAt, hf, Option.bind_eq_bind]; exact ho
   cases hstep with
   | localOp _ hops' ms _ =>
     rw [hf] at hops'; cases hops'
@@ -399,12 +399,12 @@ theorem step_of_jccTaken {s s' : MachEv.State World} {tr : Trace} {ops : List Ma
   | _ => simp_all
 
 /-- Stepping over a `Label`. -/
-theorem step_of_label {s s' : MachEv.State World} {tr : Trace} {ops : List MachOp} {l : U32}
+theorem step_of_label {s s' : MachEv.State World} {tr : Trace} {ops : List beamc_core.mach.MachOp} {l : U32}
     (hf : P.prog.funcs[s.func]? = some ops) (ho : ops[s.m.pc]? = some (.Label l))
     (hstep : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') :
     s' = { s with m := s.m.adv } := by
   have o' : P.prog.opAt s.func s.m.pc = some (.Label l) := by
-    simp only [MachEv.Prog.opAt, hf, Option.bind_eq_bind, Option.bind_some]; exact ho
+    simp only [MachEv.Prog.opAt, hf, Option.bind_eq_bind]; exact ho
   cases hstep with
   | localOp _ hops' ms _ =>
     rw [hf] at hops'; cases hops'
@@ -413,12 +413,12 @@ theorem step_of_label {s s' : MachEv.State World} {tr : Trace} {ops : List MachO
   | _ => simp_all
 
 /-- Stepping over a `MovRI`. -/
-theorem step_of_movRI {s s' : MachEv.State World} {tr : Trace} {ops : List MachOp} {r : U8} {v : U64}
+theorem step_of_movRI {s s' : MachEv.State World} {tr : Trace} {ops : List beamc_core.mach.MachOp} {r : U8} {v : U64}
     (hf : P.prog.funcs[s.func]? = some ops) (ho : ops[s.m.pc]? = some (.MovRI r v))
     (hstep : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') :
     s' = { s with m := (s.m.set r.val v.bv).adv } := by
   have o' : P.prog.opAt s.func s.m.pc = some (.MovRI r v) := by
-    simp only [MachEv.Prog.opAt, hf, Option.bind_eq_bind, Option.bind_some]; exact ho
+    simp only [MachEv.Prog.opAt, hf, Option.bind_eq_bind]; exact ho
   cases hstep with
   | localOp _ hops' ms _ =>
     rw [hf] at hops'; cases hops'
