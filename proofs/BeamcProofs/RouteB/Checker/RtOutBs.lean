@@ -331,4 +331,36 @@ theorem bsStart_exec_fail (rt : BeamcProofs.Spec.Runtime World)
   simp [BeamcProofs.Spec.FullSsa.execPrim, hread, hev, BeamcProofs.Spec.TracedStep.prepend]
   cases BeamcProofs.Spec.FullMachine.jump rt s target <;> rfl
 
+/-- `BsStartMatch` has `fail_sentinel = none` (`result = .Own`), so `rt_exc_value` is always `false`. -/
+theorem bsStart_rt_exc_false (p : mach_verify.segprod.Prod)
+    (mf : BeamcCore.Mach.mach.PhysMachFunction) (atPos : Usize) (k : U64) :
+    mach_verify.segprod.rt_exc_value p mf atPos .BsStartMatch k = ok false := by
+  unfold mach_verify.segprod.rt_exc_value
+  have e0 : abi_names.native_thunk.NativeThunk.from_rt .BsStartMatch = ok .BsStartMatch := by
+    unfold abi_names.native_thunk.NativeThunk.from_rt; rfl
+  rw [e0]
+  simp only [bind_ok]
+  have hr : mach_verify.linear.table.rt_row .BsStartMatch =
+      ok (some {
+        key := .BsStartMatch
+        kind := .RtBs
+        footprint := 0#u8
+        collects := false
+        ctx_writes := 0#u16
+        suspends := false
+        may_exit := false
+        admitted := true
+        fetch_local := true
+        args := 0#u8
+        results := 0#u8
+        result := .Own
+        writes_heap := false
+        fail_sentinel := none
+        barrier := 0#u32 }) := by
+    unfold mach_verify.linear.table.rt_row
+    decide
+  rw [hr]
+  simp only [bind_ok]
+  rfl
+
 end BeamcProofs.RouteB.Checker.RtOutBs
