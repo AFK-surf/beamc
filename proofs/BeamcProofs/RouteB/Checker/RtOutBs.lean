@@ -846,4 +846,16 @@ theorem bsStart_ne_other_bars :
      try unfold certcheck_mach.path_check.B_BS_MATCH;
      decide)
 
+/-- On `B_BS_START`, `is_prim_branch_only` is always `false`. -/
+theorem bsStart_is_prim_bo_false (handler : U32) :
+    certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_BS_START handler = ok false := by
+  unfold certcheck_mach.path_check.is_prim_branch_only
+  simp [bsStart_ne_other_bars.1]
+
+/-- On `B_BS_START`, `is_bs_start_branch_only` is `true` iff `handler ≠ NONE`. -/
+theorem bsStart_is_bs_start_bo (handler : U32) (hne : handler ≠ ssa_sym.sym.NONE) :
+    certcheck_mach.path_check.is_bs_start_branch_only certcheck_mach.path_check.B_BS_START handler = ok true := by
+  unfold certcheck_mach.path_check.is_bs_start_branch_only
+  simp [bne_iff_ne, hne]
+
 end BeamcProofs.RouteB.Checker.RtOutBs
