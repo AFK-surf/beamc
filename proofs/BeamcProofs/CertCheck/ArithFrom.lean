@@ -141,9 +141,9 @@ theorem step_func_bar {func k : U32}
 private theorem bs_call_bar_op {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64} {op b : Std.U32}
     {collects : Bool} {imm : alloc.vec.Vec Std.U64} {args : alloc.vec.Vec Std.U32}
-    {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec Std.U32}
+    {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
     (h : mach_verify.segprod.bs_call p mf ar pos s op collects =
-      ok (.Ok (.Step (.Barrier b imm args roots) ws), ar')) : b = op := by
+      ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier b imm args roots) ws), ar')) : b = op := by
   unfold mach_verify.segprod.bs_call at h
   have finish : ∀ {a0 : BeamcCore.Opt.ssa_sym.sym.Arena} {im0 : alloc.vec.Vec Std.U64}
       {ag0 : alloc.vec.Vec Std.U32},
@@ -153,10 +153,10 @@ private theorem bs_call_bar_op {p : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
         let (ws0, ar3) ← mach_verify.segprod.call_clobbers p a0 s1
         if collects = true then do
           let (r0, ar4) ← mach_verify.segprod.call_roots p mf ar3 pos s
-          ok (.Ok (.Step (.Barrier op im0 ag0 r0) ws0), ar4)
+          ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier op im0 ag0 r0) ws0), ar4)
         else
-          ok (.Ok (.Step (.Barrier op im0 ag0 (alloc.vec.Vec.new opt_verify.seg.Loc)) ws0), ar3)) =
-        ok (.Ok (.Step (.Barrier b imm args roots) ws), ar') → b = op := by
+          ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier op im0 ag0 (alloc.vec.Vec.new opt_verify.seg.Loc)) ws0), ar3)) =
+        ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier b imm args roots) ws), ar') → b = op := by
     intro a0 im0 ag0 hf
     obtain ⟨_, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
     obtain ⟨_, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
@@ -197,9 +197,9 @@ private theorem bs_call_bar_op {p : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
             let (ws0, ar3) ← mach_verify.segprod.call_clobbers p a2 s1
             if collects = true then do
               let (r0, ar4) ← mach_verify.segprod.call_roots p mf ar3 pos s
-              ok (.Ok (.Step (.Barrier op im2 ag1 r0) ws0), ar4)
+              ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier op im2 ag1 r0) ws0), ar4)
             else
-              ok (.Ok (.Step (.Barrier op im2 ag1 (alloc.vec.Vec.new opt_verify.seg.Loc)) ws0), ar3)
+              ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier op im2 ag1 (alloc.vec.Vec.new opt_verify.seg.Loc)) ws0), ar3)
       else do
         let i1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) p.ri.args 2#usize
         let (i2, a2) ← mach_verify.segprod.reg p a1 i1 s
@@ -210,10 +210,10 @@ private theorem bs_call_bar_op {p : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
         let (ws0, ar3) ← mach_verify.segprod.call_clobbers p a2 s1
         if collects = true then do
           let (r0, ar4) ← mach_verify.segprod.call_roots p mf ar3 pos s
-          ok (.Ok (.Step (.Barrier op (alloc.vec.Vec.new Std.U64) ag1 r0) ws0), ar4)
+          ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier op (alloc.vec.Vec.new Std.U64) ag1 r0) ws0), ar4)
         else
-          ok (.Ok (.Step (.Barrier op (alloc.vec.Vec.new Std.U64) ag1 (alloc.vec.Vec.new opt_verify.seg.Loc)) ws0), ar3)) =
-        ok (.Ok (.Step (.Barrier b imm args roots) ws), ar') → b = op := by
+          ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier op (alloc.vec.Vec.new Std.U64) ag1 (alloc.vec.Vec.new opt_verify.seg.Loc)) ws0), ar3)) =
+        ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier b imm args roots) ws), ar') → b = op := by
     intro a1 ms hb0
     split at hb0
     · obtain ⟨_, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0

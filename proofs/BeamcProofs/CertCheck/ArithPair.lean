@@ -212,9 +212,10 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     hq hn at1 link vin hnd pend
     (hnoBs := by
       intro h; rw [h] at ia
-      unfold IsAnyArith BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_BS_START
-        mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL at ia
-      decide)
+      exact absurd ia (by
+        unfold IsAnyArith BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_BS_START
+          mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL
+        decide))
   have hleft := h2.left
   have hsb := h2.hsb
   have hbu := h2.hbu
