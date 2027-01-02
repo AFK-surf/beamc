@@ -34,33 +34,35 @@ private theorem add1_usize {i j : Std.Usize} (h : i + 1#usize = ok j) : j.val = 
 
 /-- Specification of `read_uses` (`smf_step_pure_loop0`, and by `rfl` all even loops). -/
 theorem read_uses_spec
-    {v : alloc.vec.Vec Std.U32} {uses : alloc.vec.Vec ValId}
+    {smf smf' : certcheck_mach.path_check.SmfCur} {uses : alloc.vec.Vec ValId}
     {args args' : alloc.vec.Vec Std.U32} {missing : Bool} {ui : Std.Usize}
     (hlen0 : args.val.length = ui.val)
     (h0 : ∀ (j : Nat) (w : Std.U32), args.val[j]? = some w →
       w ≠ ssa_sym.sym.NONE ∧
-      ∃ (u : ValId), uses.val[j]? = some u ∧ v.val[u.val]? = some w)
-    (h : certcheck_mach.path_check.smf_step_pure_loop0 v uses args missing ui =
-      ok (args', false)) :
+      ∃ (u : ValId), uses.val[j]? = some u ∧ smf.env.val[u.val]? = some w)
+    (h : certcheck_mach.path_check.smf_step_pure_loop0 smf uses args missing ui =
+      ok (smf', args', false)) :
+    smf' = smf ∧
     args'.val.length = uses.val.length ∧
     ∀ (j : Nat) (w : Std.U32), args'.val[j]? = some w →
       w ≠ ssa_sym.sym.NONE ∧
-      ∃ (u : ValId), uses.val[j]? = some u ∧ v.val[u.val]? = some w := by
+      ∃ (u : ValId), uses.val[j]? = some u ∧ smf.env.val[u.val]? = some w := by
   unfold certcheck_mach.path_check.smf_step_pure_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : alloc.vec.Vec Std.U32 × Bool × Std.Usize) =>
-      certcheck_mach.path_check.smf_step_pure_loop0.body v uses x.1 x.2.1 x.2.2)
+      certcheck_mach.path_check.smf_step_pure_loop0.body smf uses x.1 x.2.1 x.2.2)
     (fun x => x.2.1 = false →
       x.1.val.length = x.2.2.val ∧
       ∀ (j : Nat) (w : Std.U32), x.1.val[j]? = some w →
         w ≠ ssa_sym.sym.NONE ∧
-        ∃ (u : ValId), uses.val[j]? = some u ∧ v.val[u.val]? = some w)
-    (fun r => r.2 = false →
-      r.1.val.length = uses.val.length ∧
-      ∀ (j : Nat) (w : Std.U32), r.1.val[j]? = some w →
+        ∃ (u : ValId), uses.val[j]? = some u ∧ smf.env.val[u.val]? = some w)
+    (fun r => r.2.2 = false →
+      r.1 = smf ∧
+      r.2.1.val.length = uses.val.length ∧
+      ∀ (j : Nat) (w : Std.U32), r.2.1.val[j]? = some w →
         w ≠ ssa_sym.sym.NONE ∧
-        ∃ (u : ValId), uses.val[j]? = some u ∧ v.val[u.val]? = some w)
-    ?_ ?_ (args, missing, ui) (args', false) (fun _ => ⟨hlen0, h0⟩) h rfl
+        ∃ (u : ValId), uses.val[j]? = some u ∧ smf.env.val[u.val]? = some w)
+    ?_ ?_ (args, missing, ui) (smf', args', false) (fun _ => ⟨hlen0, h0⟩) h rfl
   · rintro ⟨a1, m1, i1⟩ ⟨a2, m2, i2⟩ hinv step
     unfold certcheck_mach.path_check.smf_step_pure_loop0.body at step
     dsimp only at hinv step ⊢
@@ -151,22 +153,22 @@ private theorem bind_ok_2 {α β γ} {x : Result (α × β)}
 
 /-- Specification of `write_defs` (`smf_step_pure_loop1`, and by `rfl` all odd loops). -/
 theorem write_defs_spec
-    {v v' : alloc.vec.Vec Std.U32} {defs : alloc.vec.Vec (ValId × Std.U32)} {di : Std.Usize}
-    (h : certcheck_mach.path_check.smf_step_pure_loop1 v defs di = ok v') :
-    v'.val.length = v.val.length ∧
-    ∀ (u : Nat) (w : Std.U32), v'.val[u]? = some w →
-      v.val[u]? = some w ∨ ∃ (d : ValId), (d, w) ∈ defs.val ∧ d.val = u := by
+    {smf smf' : certcheck_mach.path_check.SmfCur} {defs : alloc.vec.Vec (ValId × Std.U32)} {di : Std.Usize}
+    (h : certcheck_mach.path_check.smf_step_pure_loop1 smf defs di = ok smf') :
+    smf'.env.val.length = smf.env.val.length ∧
+    ∀ (u : Nat) (w : Std.U32), smf'.env.val[u]? = some w →
+      smf.env.val[u]? = some w ∨ ∃ (d : ValId), (d, w) ∈ defs.val ∧ d.val = u := by
   unfold certcheck_mach.path_check.smf_step_pure_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success
-    (fun (x : alloc.vec.Vec Std.U32 × Std.Usize) =>
+    (fun (x : certcheck_mach.path_check.SmfCur × Std.Usize) =>
       certcheck_mach.path_check.smf_step_pure_loop1.body defs x.1 x.2)
-    (fun x => x.1.val.length = v.val.length ∧
-      ∀ (u : Nat) (w : Std.U32), x.1.val[u]? = some w →
-        v.val[u]? = some w ∨ ∃ (d : ValId), (d, w) ∈ defs.val ∧ d.val = u)
-    (fun r => r.val.length = v.val.length ∧
-      ∀ (u : Nat) (w : Std.U32), r.val[u]? = some w →
-        v.val[u]? = some w ∨ ∃ (d : ValId), (d, w) ∈ defs.val ∧ d.val = u)
-    ?_ ?_ (v, di) v' ⟨rfl, fun _ _ hu => .inl hu⟩ h
+    (fun x => x.1.env.val.length = smf.env.val.length ∧
+      ∀ (u : Nat) (w : Std.U32), x.1.env.val[u]? = some w →
+        smf.env.val[u]? = some w ∨ ∃ (d : ValId), (d, w) ∈ defs.val ∧ d.val = u)
+    (fun r => r.env.val.length = smf.env.val.length ∧
+      ∀ (u : Nat) (w : Std.U32), r.env.val[u]? = some w →
+        smf.env.val[u]? = some w ∨ ∃ (d : ValId), (d, w) ∈ defs.val ∧ d.val = u)
+    ?_ ?_ (smf, di) smf' ⟨rfl, fun _ _ hu => .inl hu⟩ h
   · rintro ⟨v1, i1⟩ ⟨v2, i2⟩ ⟨hlen1, hinv1⟩ step
     unfold certcheck_mach.path_check.smf_step_pure_loop1.body at step
     dsimp only at hlen1 hinv1 step ⊢
@@ -432,16 +434,16 @@ when `regs` is updated at `slot entry dst` with `val` matching `ev (nodeOrig ar 
 theorem RegsAgreeSmf.write_single_def
     {entry : List ValId} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ev : Std.U32 → Option FullVal}
-    {env env' : alloc.vec.Vec Std.U32} {defs : alloc.vec.Vec (ValId × Std.U32)}
+    {smf smf' : certcheck_mach.path_check.SmfCur} {defs : alloc.vec.Vec (ValId × Std.U32)}
     {di : Std.Usize} {dst : ValId} {node : Std.U32} {regs : RegFile} {val : FullVal}
     (hdefs : defs.val = [(dst, node)])
-    (hloop : certcheck_mach.path_check.smf_step_pure_loop1 env defs di = ok env')
-    (hagree : RegsAgreeSmf entry ar ev env.val regs)
-    (hnew : ∀ w, env'.val[dst.val]? = some w → w = node)
+    (hloop : certcheck_mach.path_check.smf_step_pure_loop1 smf defs di = ok smf')
+    (hagree : RegsAgreeSmf entry ar ev smf.env.val regs)
+    (hnew : ∀ w, smf'.env.val[dst.val]? = some w → w = node)
     (hval : nodeOrig ar node ≠ ssa_sym.sym.NONE →
       ∀ v, ev (nodeOrig ar node) = some v → v = val)
     (hslot : ∀ u, slot entry u = slot entry dst → u = dst) :
-    RegsAgreeSmf entry ar ev env'.val (regs.write (slot entry dst) val) := by
+    RegsAgreeSmf entry ar ev smf'.env.val (regs.write (slot entry dst) val) := by
   have ⟨_, hspec⟩ := write_defs_spec hloop
   intro u w hw hne v hv
   by_cases hud : u = dst
@@ -613,20 +615,20 @@ theorem RegsAgreeSmf.write_params
 
 /-- When `defs = [(dst, node)]` and `dst < env.len`, `write_defs` (`loop1`) sets `env'[dst] = node`. -/
 theorem write_single_def_hit
-    {env env' : alloc.vec.Vec Std.U32} {defs : alloc.vec.Vec (ValId × Std.U32)}
+    {smf smf' : certcheck_mach.path_check.SmfCur} {defs : alloc.vec.Vec (ValId × Std.U32)}
     {dst : ValId} {node : Std.U32}
     (hdefs : defs.val = [(dst, node)])
-    (hlt : dst.val < env.val.length)
-    (hloop : certcheck_mach.path_check.smf_step_pure_loop1 env defs 0#usize = ok env') :
-    ∀ w, env'.val[dst.val]? = some w → w = node := by
+    (hlt : dst.val < smf.env.val.length)
+    (hloop : certcheck_mach.path_check.smf_step_pure_loop1 smf defs 0#usize = ok smf') :
+    ∀ w, smf'.env.val[dst.val]? = some w → w = node := by
   unfold certcheck_mach.path_check.smf_step_pure_loop1 at hloop
   refine BeamcProofs.Opt.Escape.loop_success
-    (fun (x : alloc.vec.Vec Std.U32 × Std.Usize) =>
+    (fun (x : certcheck_mach.path_check.SmfCur × Std.Usize) =>
       certcheck_mach.path_check.smf_step_pure_loop1.body defs x.1 x.2)
-    (fun x => x.1.val.length = env.val.length ∧
-      (x.2.val ≥ 1 → ∀ w, x.1.val[dst.val]? = some w → w = node))
-    (fun r => ∀ w, r.val[dst.val]? = some w → w = node)
-    ?_ ?_ (env, 0#usize) env' ⟨rfl, fun h => by simp at h⟩ hloop
+    (fun x => x.1.env.val.length = smf.env.val.length ∧
+      (x.2.val ≥ 1 → ∀ w, x.1.env.val[dst.val]? = some w → w = node))
+    (fun r => ∀ w, r.env.val[dst.val]? = some w → w = node)
+    ?_ ?_ (smf, 0#usize) smf' ⟨rfl, fun h => by simp at h⟩ hloop
   · rintro ⟨v1, i1⟩ ⟨v2, i2⟩ ⟨hlen1, hinv1⟩ step
     unfold certcheck_mach.path_check.smf_step_pure_loop1.body at step
     dsimp only at hlen1 hinv1 step ⊢
@@ -944,16 +946,16 @@ theorem EnvDenoteSmf.clear_entry {f : SsaFunction} {entry : List ValId}
 theorem EnvDenoteSmf.write_single_def {f : SsaFunction} {entry : List ValId}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {E : BeamcProofs.SsaSym.Env}
-    {env env' : alloc.vec.Vec Std.U32} {defs : alloc.vec.Vec (ValId × Std.U32)}
+    {smf smf' : certcheck_mach.path_check.SmfCur} {defs : alloc.vec.Vec (ValId × Std.U32)}
     {di : Std.Usize} {dst : ValId} {node : Std.U32} {regs : RegFile} {val : FullVal}
     (hdefs : defs.val = [(dst, node)])
-    (hloop : certcheck_mach.path_check.smf_step_pure_loop1 env defs di = ok env')
-    (hagree : EnvDenoteSmf f entry ar E env.val regs)
-    (hnew : ∀ w, env'.val[dst.val]? = some w → w = node)
+    (hloop : certcheck_mach.path_check.smf_step_pure_loop1 smf defs di = ok smf')
+    (hagree : EnvDenoteSmf f entry ar E smf.env.val regs)
+    (hnew : ∀ w, smf'.env.val[dst.val]? = some w → w = node)
     (hnode_lt : node.val < ar.nodes.val.length)
     (hval : denote (absArena ar) E node.val = some val)
     (hslot : ∀ u, slot entry u = slot entry dst → u = dst) :
-    EnvDenoteSmf f entry ar E env'.val (regs.write (slot entry dst) val) := by
+    EnvDenoteSmf f entry ar E smf'.env.val (regs.write (slot entry dst) val) := by
   have ⟨_, hspec⟩ := write_defs_spec hloop
   intro u w hw hwne
   by_cases hud : u = dst
@@ -1284,17 +1286,17 @@ theorem smf_take_branch_idxInBlock
 /-- Loop induction for `advance_smf_after_branch_loop0` carrying `SmfDenoteAt` and exposing the
 exact instruction / jump / branch step evidence. -/
 private theorem loop1_env_len
-    {v v' : alloc.vec.Vec Std.U32}
+    {smf smf' : certcheck_mach.path_check.SmfCur}
     {defs : alloc.vec.Vec (BeamcCore.Opt.ssa.ValId × Std.U32)} {di : Std.Usize}
-    (h : certcheck_mach.path_check.smf_step_pure_loop1 v defs di = ok v') :
-    v'.val.length = v.val.length := by
+    (h : certcheck_mach.path_check.smf_step_pure_loop1 smf defs di = ok smf') :
+    smf'.env.val.length = smf.env.val.length := by
   unfold certcheck_mach.path_check.smf_step_pure_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success
-    (fun (x : alloc.vec.Vec Std.U32 × Std.Usize) =>
+    (fun (x : certcheck_mach.path_check.SmfCur × Std.Usize) =>
       certcheck_mach.path_check.smf_step_pure_loop1.body defs x.1 x.2)
-    (fun x => x.1.val.length = v.val.length)
-    (fun r => r.val.length = v.val.length)
-    ?_ ?_ (v, di) v' rfl h
+    (fun x => x.1.env.val.length = smf.env.val.length)
+    (fun r => r.env.val.length = smf.env.val.length)
+    ?_ ?_ (smf, di) smf' rfl h
   · rintro ⟨e1, i1⟩ ⟨e2, i2⟩ he step
     unfold certcheck_mach.path_check.smf_step_pure_loop1.body at step
     dsimp only at he step ⊢
