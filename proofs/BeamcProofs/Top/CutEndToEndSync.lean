@@ -13501,7 +13501,7 @@ theorem fullBeam_exec_stuck_drain
     dsimp only [FullBeam.exec, FullMachine.tryEnd, FullMachine.popHandler] at hstuck ⊢
     cases h : s.frame.handlers with
     | nil => simp [h] at hstuck ⊢
-    | cons hd tl => simp only [h] at hstuck ⊢; split at hstuck ⊢ <;> simp_all
+    | cons hd tl => simp only [h] at hstuck ⊢; split at hstuck <;> simp_all
   | tryCase _ =>
     dsimp only [FullBeam.exec, FullMachine.tryCase] at hstuck ⊢
     cases h : s.frame.caught with
@@ -13509,7 +13509,7 @@ theorem fullBeam_exec_stuck_drain
     | some p =>
       rcases p with ⟨hd, exc⟩
       simp only [show (drainState s pending w').frame.caught = s.frame.caught from rfl, h] at hstuck ⊢
-      split at hstuck ⊢ <;> simp_all
+      split at hstuck <;> simp_all
   | tryCaseEnd arg =>
     dsimp only [FullBeam.exec] at hstuck ⊢
     cases harg : arg.read s.frame.regs with
@@ -13534,11 +13534,11 @@ theorem fullBeam_exec_stuck_drain
                  show (drainState s pending w').frame.handlers = s.frame.handlers from rfl] at hstuck ⊢
       cases hh : s.frame.handlers with
       | nil => simp [hh] at hstuck ⊢
-      | cons hd tl => simp only [hh] at hstuck ⊢; split at hstuck ⊢ <;> simp_all
+      | cons hd tl => simp only [hh] at hstuck ⊢; split at hstuck <;> simp_all
     | some p =>
       rcases p with ⟨hd, exc⟩
       simp only [show (drainState s pending w').frame.caught = s.frame.caught from rfl, h] at hstuck ⊢
-      split at hstuck ⊢ <;> simp_all
+      split at hstuck <;> simp_all
   | raise cls reason stacktrace =>
     dsimp only [FullBeam.exec] at hstuck ⊢
     cases hr : reason.read s.frame.regs with
