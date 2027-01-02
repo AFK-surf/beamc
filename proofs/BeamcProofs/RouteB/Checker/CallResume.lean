@@ -635,9 +635,10 @@ theorem notBsStart_from {W : SegCalls} {ci : Usize} {steps : List opt_verify.seg
     subst h1
     rw [hr] at e
     rcases ops with ⟨f, n, h⟩ | ⟨sym, n, h⟩ <;> rw [h] at e
-    · rcases BeamcProofs.CertCheck.SegprodTrace.step_func_bar e with rfl | rfl | rfl <;>
-        exact absurd hb (by unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_CALL_DIRECT
-          mach_verify.segprod.B_CALL_BIF mach_verify.segprod.B_CALL_APPLY; decide)
+    · rcases BeamcProofs.CertCheck.SegprodTrace.step_func_bar e with rfl | rfl | rfl
+      · exact absurd hb (by unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_CALL_DIRECT; decide)
+      · exact absurd hb (by unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_CALL_BIF; decide)
+      · exact absurd hb (by unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_CALL_APPLY; decide)
     · by_cases hrm : BeamcProofs.CertCheck.SegprodBifCmp.RowSym' sym
       · have hrc := BeamcProofs.CertCheck.SegprodBifCmp.one_op_callRt_row' hrm e
         obtain ⟨nt, r, _, hrow, -, -, -, -, hres⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok hrc
@@ -689,9 +690,10 @@ theorem notBsStart_from {W : SegCalls} {ci : Usize} {steps : List opt_verify.seg
   | @inCall lo b' hb' same pre =>
     have s := same.1; rw [hk] at s
     have q := (neB.new j b' lo hb').2; rw [s] at q
-    rcases q with q | q | q <;>
-      exact absurd (q ▸ hb) (by unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_CALL_BIF
-        mach_verify.segprod.B_TAIL_APPLY mach_verify.segprod.B_TAIL_FUN; decide)
+    rcases q with q | q | q
+    · exact absurd (q ▸ hb) (by unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_CALL_BIF; decide)
+    · exact absurd (q ▸ hb) (by unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_TAIL_APPLY; decide)
+    · exact absurd (q ▸ hb) (by unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_TAIL_FUN; decide)
 
 /-- **At a call that is no arithmetic one no accepted run of the step stops at an arithmetic barrier** (`arith_from`). -/
 theorem noArithAt_of {g : Nat} (T : TableOf P g) {c : Nat} {π' : Nat → Nat} {i : Nat} {pi0 ci0 : Usize}
