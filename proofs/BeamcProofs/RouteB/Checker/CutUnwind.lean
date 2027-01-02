@@ -329,10 +329,10 @@ def StepAt (P : WProg World) (g pc : Nat) : Prop :=
 /-- The code checks a call's exception itself (`own_check_at`): `CmpRI cret, NV; Jcc Eq l` jumping to non-prop `l`. -/
 def LocalCheck (P : WProg World) (g pc : Nat) : Prop :=
   ∃ (q : Std.Usize) (l : Std.U32), q.val = pc ∧
-    BeamcCore.CertCheck.mach_verify.segprod.own_check_at (alloc.vec.Vec.deref (P.W g).mf.ops) (P.W g).p0.ri.cret q =
-      ok true ∧
+    BeamcCore.CertCheck.mach_verify.segprod.own_check_at (Aeneas.Std.alloc.vec.Vec.deref (P.W g).mf.ops) (P.W g).p0.ri.cret q =
+      Aeneas.Result.ok true ∧
     (P.W g).mf.ops.val[pc + 2]? = some (.Jcc .Eq l) ∧
-    BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ ok true
+    BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ Aeneas.Result.ok true
 
 /-- Either `LocalCheck` or a `Label` before `CmpRI cret, TERM_THE_NON_VALUE; Jcc Eq, l` (where `prop_block l ≠ ok true`,
 as in `resolver_handler_call_at`'s cold trampoline return target `l_chk`). -/
@@ -344,7 +344,7 @@ def LocalCheckOrLabel (P : WProg World) (g pc : Nat) : Prop :=
       Std.IScalar.hcast .U64 (Std.IScalar.cast .I64 imm) =
         BeamcCore.CertCheck.abi.TERM_THE_NON_VALUE ∧
       (P.W g).mf.ops.val[pc + 3]? = some (.Jcc .Eq l) ∧
-      BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ ok true
+      BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ Aeneas.Result.ok true
 
 /-- **The op after a call, as the producer reads it** (N2, beside `PropSite`): it has a step for the check's `CmpRI` at
 `a`, and goes over the `Jcc Eq` after it without one (the fold). -/
@@ -653,7 +653,9 @@ theorem unwStep_of_gen (P : WProg World) (mabi : MachEv.Abi)
     {σt' : MachEv.State World} (hL : L ∈ P.ulens) (hj : j < L) (hu : P.unw L j σs σt)
     (hs : (semM P mabi).tgtStep σt ev σt')
     (hlast_nil : j + 1 = L → ∀ pre e g, σt.frames = [] →
-      RaiseFrom.RaisesFrom P.runtime P.code σs pre e g → g.stack = []) :
+      RaiseFrom.RaisesFrom P.runtime P.code σs pre e g → g.stack = [])
+    (hno_lc : j + 1 = L → ∀ fr rest, σt.frames = fr :: rest →
+      ¬ LocalCheckOrLabel P fr.func (fr.retOp - 1)) :
     (j + 1 < L → (semM P mabi).erase ev = [] ∧ P.unw L (j + 1) σs σt' ∧ wdepth σt' ≤ wdepth σt) ∧
     (j + 1 = L → ∃ σs' evs,
       ((semM P mabi).SrcPlus σs evs σs' ∨ (σs' = σs ∧ evs = [] ∧ wdepth σt' < wdepth σt)) ∧
@@ -810,7 +812,7 @@ theorem unwStep_of_gen (P : WProg World) (mabi : MachEv.Abi)
     rcases hr with ⟨fr, rest, m', hfrs, hpost, rfl⟩ | ⟨hfrs, rfl⟩
     · -- into the caller's propagation code
       obtain ⟨L', hL', ⟨ops', pcs', hf', hpc', hlen', h0, a, imm, hcmp, himm⟩, -⟩ :=
-        hfr fr (by rw [hfrs]; exact List.mem_cons_self ..)
+        (hfr fr (by rw [hfrs]; exact List.mem_cons_self ..)).resolve_left (hno_lc hj1 fr rest hfrs)
       obtain ⟨_, hkeep, hmem, hpcm, _⟩ := hpost
       have hpos' : 0 < pcs'.length := hpc'.1
       have h00 : pcs'[0] = fr.retOp := by

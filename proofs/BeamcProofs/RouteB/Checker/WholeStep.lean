@@ -905,7 +905,7 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     exact rfl
   refine ⟨fun hj1 => ?_, fun hj1 => ?_⟩
   · have hmid := (unwStep_of_gen P mabi S.unw S.arch hL hj hu hstep
-      (fun h => absurd h (by omega))).1 hj1
+      (fun h => absurd h (by omega)) (fun h => absurd h (by omega))).1 hj1
     rw [← hk1, ← hev'] at hmid
     refine ⟨hmid.1, ⟨hmid.2.1, by rw [hk1]; exact hp.next hin, ?_⟩, hmid.2.2⟩
     obtain ⟨n, x⟩ := k
@@ -952,7 +952,12 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
         have hlast := (unwStep_of_gen P mabi S.unw S.arch hL hj hu hstep (fun _ _ _ _ hfrs _ => by
           have hf := RetMach.top_frame st
           rw [hf] at hfrs
-          cases hfrs)).2 hj1
+          cases hfrs) (fun _ fr' rest' hfrs hlc => by
+            have hf := RetMach.top_frame st
+            rw [hf] at hfrs
+            injection hfrs with hfr_eq
+            subst hfr_eq
+            exact absurd hlc (fr (by simp [hch])))).2 hj1
         rw [← hk1, ← hev'] at hlast
         obtain ⟨σs', evs, hmv, hend⟩ := hlast
         refine ⟨σs', evs, hmv.imp (srcPlus_W R) id, ?_⟩
