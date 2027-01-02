@@ -138,7 +138,7 @@ theorem step_func_bar {func k : U32}
     simp only [ge_iff_le, not_lt] at hd ⊢
     scalar_tac
 
-private theorem bs_call_bar_op {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+theorem bs_call_bar_op {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64} {op b : Std.U32}
     {collects : Bool} {imm : alloc.vec.Vec Std.U64} {args : alloc.vec.Vec Std.U32}
     {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
