@@ -3355,7 +3355,6 @@ theorem bind_params_src_projs {f : BeamcCore.Opt.ssa.SsaFunction}
         obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         have e := ControlFlow.cont.inj (Result.ok_injective step)
         rw [← e]; exact inv
       · cases Result.ok_injective step
@@ -3367,7 +3366,6 @@ theorem bind_params_src_projs {f : BeamcCore.Opt.ssa.SsaFunction}
         obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         cases Result.ok_injective step
       · have e := ControlFlow.done.inj (Result.ok_injective step)
         rw [← e]; exact inv
