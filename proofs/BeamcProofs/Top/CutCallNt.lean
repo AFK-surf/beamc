@@ -203,22 +203,19 @@ private theorem propBlock_ne_of_notProp {p : mach_verify.segprod.Prod} {mf : Bea
   have ei5 : i5 = i2 := Result.ok_injective (hi5.symm.trans hi2)
   subst ei5
   have ei6 : i6 = i3 := Result.ok_injective (hi6.symm.trans hi3)
-  subst ei6
-  have hlpos : p.label_pos.val[l.val]? = some i3 := by
+  have hlpos : p.label_pos.val[l.val]? = some i6 := by
     apply hpos
-    obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi3
+    obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi6
     rw [← ei2, List.getElem?_eq_getElem lt, eq]
   unfold mach_verify.segprod.prop_block at hp
+  obtain ⟨j0, hj0, hp⟩ := (bind_eq_ok _ _ _).mp hp
+  have ej0 : j0.val = l.val := by
+    have e := Result.ok_injective (show lift (UScalar.cast .Usize l) = ok j0 from hj0)
+    rw [← e, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]
   obtain ⟨at_, hat, hp⟩ := (bind_eq_ok _ _ _).mp hp
-  have hat_eq : at_ = i3 := by
-    unfold mach_verify.segprod.label_at at hat
-    obtain ⟨j0, hj0, hat⟩ := (bind_eq_ok _ _ _).mp hat
-    have ej0 : j0.val = l.val := by
-      have e := Result.ok_injective (show lift (UScalar.cast .Usize l) = ok j0 from hj0)
-      rw [← e, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]
+  have hat_eq : at_ = i6 := by
     dsimp only at hat
     split at hat
-    · simp at hat; rw [hat] at hp; unfold opt_verify.seg.NOPOS at hp; simp at hp
     · obtain ⟨j2, hj2, hat⟩ := (bind_eq_ok _ _ _).mp hat
       have ej2 : j2.val = l.val := by
         have e := Result.ok_injective (show lift (UScalar.cast .Usize l) = ok j2 from hj2)
@@ -226,6 +223,11 @@ private theorem propBlock_ne_of_notProp {p : mach_verify.segprod.Prod} {mf : Bea
       obtain ⟨lt, eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hat
       have e : p.label_pos.val[l.val]? = some at_ := by rw [← ej2, List.getElem?_eq_getElem lt, eq]
       rw [hlpos] at e; exact (Option.some.inj e).symm
+    · rename_i hge
+      exfalso
+      have hlt := (List.getElem?_eq_some_iff.mp hlpos).1
+      simp only [alloc.vec.Vec.len] at hge
+      omega
   subst hat_eq
   dsimp only at hp
   split at hp
@@ -233,10 +235,10 @@ private theorem propBlock_ne_of_notProp {p : mach_verify.segprod.Prod} {mf : Bea
   obtain ⟨j1, hj1, hp⟩ := (bind_eq_ok _ _ _).mp hp
   have ej1 : j1 = i7 := Result.ok_injective (hj1.symm.trans hi7)
   subst ej1
+  unfold mach_verify.segprod.prop_from at hp
   obtain ⟨m', hm', hp⟩ := (bind_eq_ok _ _ _).mp hp
   have em' : m' = m := Result.ok_injective (hm'.symm.trans hm)
   subst em'
-  dsimp only at hp
   split at hp
   · simp at hp
   obtain ⟨mo', hmo', hp⟩ := (bind_eq_ok _ _ _).mp hp
@@ -320,9 +322,8 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
         ∃ c : Usize, a + b = ok c ∧ c.val = a.val + b.val := fun a b hab => by
       obtain ⟨c, hc, hv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1 (Usize.add_spec hab)
       exact ⟨c, hc, by simpa using hv⟩
-    have hq3_max : q.val + 3 ≤ Usize.max := by
-      have hmax := mf.ops.property
-      omega
+    have hq3_max : q.val + 3 ≤ Usize.max :=
+      Nat.le_trans (Nat.le_of_lt hq3_ok) mf.ops.property
     obtain ⟨q1, -, hq1v⟩ := add_ex' q 1#usize (by have : (1#usize : Usize).val = 1 := rfl; omega)
     obtain ⟨q2, hi1, hq2v⟩ := add_ex' q1 1#usize (by have : (1#usize : Usize).val = 1 := rfl; omega)
     obtain ⟨q3, hi2, hq3v⟩ := add_ex' q1 2#usize (by have : (2#usize : Usize).val = 2 := rfl; omega)
@@ -367,12 +368,13 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
         exact (Option.some.inj h1).symm.trans hcret_eq
       rw [← hr0_eq, hcmp]
       simp only [bind_ok, ↓reduceIte]
-      simp [mach_verify.segprod.eq_target, opt_verify.seg.NONE]
-      intro hnone
-      have := hnp
-      unfold mach_verify.segprod.not_prop at this
-      rw [hnone] at this
-      simp at this
+      have hne_tgt : target ≠ opt_verify.seg.NONE := by
+        intro hnone
+        have := hnp
+        unfold mach_verify.segprod.not_prop at this
+        rw [hnone] at this
+        simp at this
+      simp [mach_verify.segprod.eq_target, opt_verify.seg.NONE, hne_tgt]
     · change mach_verify.segprod.prop_block (W g).p0 (W g).mf target ≠ ok true
       rw [em]
       exact propBlock_ne_of_notProp (by rwa [hcret_val]) hpos_tbl
