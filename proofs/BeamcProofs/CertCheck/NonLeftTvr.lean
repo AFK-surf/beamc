@@ -36,4 +36,29 @@ theorem nonLeftTvr_of_srcPart {X : CutCtx World} {c : Nat} {σs : State World} {
       · exact absurd hwS ((hnd w.val .Term x hdead hvn).2 v)
   · exact (hnl ⟨bu.val, sb, hsb, hterm, hpc⟩).elim
 
+/-- At `StartRun`, every `.Val v` node in `st.terms` satisfies `envOf = NONE ∧ readable = true`
+(when `StartRead` covers all `st.terms`), so `TermsInEnv` holds at the start of every path. -/
+theorem termsInEnv_start {X : CutCtx World} {pi : Std.Usize} {c : Nat}
+    {ar0 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 w1 : Std.U64}
+    {st : certcheck_mach.MState} {env : alloc.vec.Vec Std.U32} {rd : alloc.vec.Vec Bool}
+    {lits : certcheck_word.Lits} {ps0 : certcheck_mach.path_check.P}
+    (hsr : StartRun X.f X.cert X.abi X.bifs c ar0 w0 w1 ar3 st env rd lits)
+    (hps_env : ps0.env = env) (hps_rd : ps0.readable = rd)
+    (hread_of : ∀ w v, w ∈ st.terms.val → ar3.nodes.val[w.val]? = some (.Val v) →
+      rd.val[v.val]? = some true ∧ v.val < X.f.val_types.val.length) :
+    TermsInEnv X pi ar3 st ps0 := by
+  intro _ _ w v hw hwv
+  obtain ⟨hread, hlt_v⟩ := hread_of w v hw hwv
+  have hspec_e := alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
+    (alloc.vec.Vec.len X.f.val_types) ssa_sym.sym.NONE rfl
+  rw [StartRun.env_eq hsr] at hspec_e
+  have hcontent : env.val = List.replicate X.f.val_types.val.length ssa_sym.sym.NONE := by
+    simpa [List.resize] using (WP.spec_ok env).mp hspec_e
+  refine .inr ⟨?_, by rwa [hps_rd]⟩
+  unfold BeamcProofs.SsaSym.Ext.envOf
+  rw [hps_env]
+  change (env.val.map (·.val))[v.val]? = some BeamcProofs.SsaSym.NONE
+  rw [hcontent, List.map_replicate, List.getElem?_replicate, ite_eq_left hlt_v]
+  simp [BeamcProofs.SsaSym.NONE, ssa_sym.sym.NONE]; decide
+
 end BeamcProofs.CertCheck.CutWalk
