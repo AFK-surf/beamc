@@ -122,7 +122,7 @@ theorem stepAt_call (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat} 
     · exact absurd h (hl.2.1 f n)
     · rcases hl.2.2.2.2.2 _ _ h with h | h <;> cases h
     · rcases hl.2.2.2.2.2 _ _ h with h | h <;> cases h
-  · rcases h with h | h
+  · rcases h with h | h | h
     · obtain ⟨-, op', ho, h⟩ := window_op hP hin h
       obtain rfl := Option.some.inj (ho.symm.trans hop)
       rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;>
@@ -229,6 +229,10 @@ theorem stepAt_call (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat} 
       have h' := Option.some.inj (ho'.symm.trans hop)
       rcases hk' with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;>
         (rcases hc with ⟨_, _, hc'⟩ | ⟨_, hc'⟩ | ⟨_, hc'⟩ <;> cases h.symm.trans (h'.trans hc'))
+    · obtain ⟨-, -, -, -, -, -, -, ho', -⟩ := h
+      exfalso
+      have h' := Option.some.inj (ho'.symm.trans hop)
+      rcases hc with ⟨_, _, hc'⟩ | ⟨_, hc'⟩ | ⟨_, hc'⟩ <;> cases h'.trans hc'
 
 /-- **Where the machine is in a function with a runtime call that may raise, every frame is at its propagation site**
 (`RaiseSite.callers`; `RtcallClause`'s, for a direct builtin and a resolver). The call is anywhere in the
