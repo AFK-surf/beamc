@@ -164,7 +164,7 @@ theorem call_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fr
   have hfi : (R.T.st i).func = g := by rw [hsi]; exact hf
   have hpi : (R.T.st i).m.pc = c.pos.val := by rw [hsi]; rfl
   refine b_after hg hs ((T.inv ci hs).lt hc) hc run hki hfi hpi
-    (fun l h => by rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases h.symm.trans e) out pass ?_ ?_ ?_
+    (fun l h => by rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases h.symm.trans e) out pass ?_ ?_
   · rintro sb ⟨cd, l, h, -⟩
     unfold opOf at h
     rw [hfi, hpi, hopc] at h
@@ -173,33 +173,6 @@ theorem call_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fr
     rw [hfi, hpi, hcal] at h
     cases h
     exact nres hr
-  · rintro ⟨q, cal', l', hpq, -, -, hrh, hop1, -⟩
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨imm_c, hcmp1, -⟩, -, -, -⟩ :=
-      BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
-    obtain ⟨-, hres'⟩ := BeamcProofs.Sim.F0.step_call' (by rw [hfi, hpi]; exact hcal) (R.T.step i hik)
-    obtain ⟨hr', -⟩ := hres'
-    cases hrm : (P.tbl.row cal).resumes <;> rw [hrm] at hr'
-    · obtain ⟨hpc', hfn', -⟩ := hr'
-      have hq5 : (R.T.st i).m.pc = q.val + 5 := by omega
-      have hci' : P.tbl.calleeAt P.prog (R.T.st (i + 1)).func (q.val + 5) = some cal := by
-        rw [hfn', ← hq5, hfi, hpi]; exact hcal
-      unfold MachEv.AbiTable.calleeAt at hci'
-      rw [hfn', hfi] at hcmp1 hci'
-      simp [MachEv.Prog.opAt, T.code, hcmp1] at hci'
-    · obtain ⟨hpc', -⟩ := hr'; rw [hpc'] at hpq; omega
-    · obtain ⟨hpc', hfn', -⟩ := hr'
-      rcases hpc' with hpc' | hpc'
-      · have hq5 : (R.T.st i).m.pc = q.val + 5 := by omega
-        have hci' : P.tbl.calleeAt P.prog (R.T.st (i + 1)).func (q.val + 5) = some cal := by
-          rw [hfn', ← hq5, hfi, hpi]; exact hcal
-        unfold MachEv.AbiTable.calleeAt at hci'
-        rw [hfn', hfi] at hcmp1 hci'
-        simp [MachEv.Prog.opAt, T.code, hcmp1] at hci'
-      · have hci' : P.tbl.calleeAt P.prog (R.T.st (i + 1)).func (R.T.st (i + 1)).m.pc = some cal := by
-          rw [hfn', hpc', hfi, hpi]; exact hcal
-        unfold MachEv.AbiTable.calleeAt at hci'
-        unfold opOf at hop1
-        simp [hop1] at hci'
 
 /-- **A runtime call that resumes at the next op keeps the depth** over its macro step. -/
 theorem depth_row {R : WRun P mabi} {k i q : Nat} {e : Nat × Nat} {c : MachEv.Callee} {tr : Trace}
