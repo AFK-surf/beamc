@@ -1467,9 +1467,9 @@ theorem blkRun_readable_eq {f : BeamcCore.Opt.ssa.SsaFunction}
     have hlt_k : kM.val < kF.val := by
       have := UScalar.add_equiv kM 1#usize
       rw [hk1] at this; simp at this; omega
-    have hmono : ∀ a b, Relation.ReflTransGen (ContStep (blkBody f px b fr n)) a b →
-        a.2.2.2.1.val ≤ b.2.2.2.1.val := by
-      intro a b hab
+    have hmono : ∀ x0 x1, Relation.ReflTransGen (ContStep (blkBody f px b fr n)) x0 x1 →
+        x0.2.2.2.1.val ≤ x1.2.2.2.1.val := by
+      intro x0 x1 hab
       induction hab with
       | refl => exact Nat.le_refl _
       | @tail x y _ hxy ihy =>
