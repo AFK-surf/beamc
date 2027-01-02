@@ -515,35 +515,29 @@ private theorem terms_val_of_applyGc (R : Reads) {ar arF : BeamcCore.Opt.ssa_sym
     rcases hfin with ⟨_, rfl⟩ | ⟨-, -, _, _, hg, -, rfl⟩
     · exact hw
     · have hs := (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).1
-      rwa [(BeamcProofs.CertCheck.TagsWalk.step_facts hs).2.2.1] at hw
-  have hval2 : ar2.nodes.val[w.val]? = some (.Val v) := by
+      rwa [hs.2.2.2.2.2.2.2.1] at hw
+  have hval_pre : ∀ {k}, ar2.nodes.val[w.val]? = some (.Fresh k) → False := fun hfr => by
     rcases hfin with ⟨rfl, _⟩ | ⟨-, -, _, _, hg, -, rfl⟩
-    · exact hval
+    · rw [hfr] at hval; cases hval
     · have hs := (BeamcProofs.CertCheck.Rebuild.reg_get_holds hg).1
-      cases hq : ar2.nodes.val[w.val]? with
-      | some nd =>
-        have := BeamcProofs.CertCheck.AddSound.prefix_getElem? hs.1.1 hq
-        rw [hval] at this; cases this; rfl
-      | none =>
-        rw [List.getElem?_eq_none_iff] at hq
-        have hlt := (bm1.1 w (by simpa [hst2, BeamcProofs.Ssa.deref_val] using hw2)).1
-        exact absurd hlt (by omega)
-  rw [hst2] at hw2; dsimp only at hw2
+      have := BeamcProofs.CertCheck.AddSound.prefix_getElem? hs.1.1 hfr
+      rw [hval] at this; cases this
+  rw [hst2] at hw2
   rcases hT w hw2 with ⟨h1, -⟩ | ⟨ep', ww, tag, sz, hep', hm, -⟩
-  · rwa [← eh1.2.2.1] at h1
+  · rwa [← ch.1.2.2.2.2.2.2.2.1] at h1
   · exfalso
     obtain ⟨-, nw, hnw, hall⟩ := recd
     rw [hnw] at hm
     rcases List.mem_append.mp hm with hold | hnew
     · have hle := hMv (ep', ww, w) (by rw [← eh1.2.1]; exact hold)
-      dsimp only at hle; rw [hep1] at hep'; omega
+      rw [hep1] at hep'; omega
     · rcases hall (ep', ww, w) hnew with hnm | hsm
       · obtain ⟨-, hne, j, hj, hj', h1, h2, -⟩ := hnm
         have hr := hreg j hj hj'
         rcases hr.2 with ⟨heq, -⟩ | hr2
         · exact hne (h1.symm.trans (heq.symm.trans h2))
-        · dsimp only at h2; rw [← h2] at hval2
-          have hfr := (hr2 hno2).2; rw [hfr] at hval2; cases hval2
+        · dsimp only at h2; rw [← h2] at hval_pre
+          exact hval_pre (hr2 hno2).2
       · obtain ⟨-, -, -, hge, u, hu, -, hmem⟩ := hsm
         rcases hcar _ hmem with hc1 | hc2 | hc3 | ⟨-, -, -, -, hfr⟩
         · obtain ⟨e', he', heq, -⟩ := hc1.2.2.1 hno1
@@ -557,7 +551,42 @@ private theorem terms_val_of_applyGc (R : Reads) {ar arF : BeamcCore.Opt.ssa_sym
         · obtain ⟨e', he', heq⟩ := hc3.2.2.2.1 hno1
           have hlt := (bm1 e' he').2; rw [heq] at hlt
           exact absurd (Nat.lt_of_lt_of_le hlt (hge hno2)) (Nat.lt_irrefl _)
-        · have hf := (hfr hno2).2.2; rw [hf] at hval2; cases hval2
+        · exact hval_pre (hfr hno2).2.2
+
+private theorem iter_gc_apply (s : opt_verify.seg.Segment) (choices : Slice Std.U32)
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
+    {cur cur' : certcheck_mach.Cursor} {ev : certcheck_mach.Ev} {k : Std.U32}
+    (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
+      ok (ControlFlow.cont (ar', st', cur', .Gc k, false))) :
+    ∃ roots kept room en, certcheck_mach.apply_gc ar st roots kept room en = ok (true, ar', st') := by
+  unfold certcheck_mach.next_event_loop.body at h
+  simp only [↓reduceIte, lift, bind_ok] at h
+  split at h
+  · have e := Result.ok_injective h; simp at e
+  split at h
+  · have e := Result.ok_injective h; simp at e
+  obtain ⟨stp, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases stp.kind with
+  | Gc sp ro ke rm =>
+    dsimp only at h
+    obtain ⟨⟨b, a1, s1⟩, happ, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', .Gc k, false)) at h
+    split at h
+    · simp at h
+    · have e := Result.ok_injective h
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, -, -, -⟩ := e
+      rename_i hb
+      have hb' : b = true := by simpa using hb
+      rw [hb'] at happ
+      exact ⟨_, _, _, _, happ⟩
+  | _ =>
+    dsimp only at h
+    all_goals
+      repeat' first
+        | (obtain ⟨_, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h)
+        | (split at h)
+        | (have e := Result.ok_injective h; simp at e)
 
 private theorem terms_val_of_iter_gc (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -575,14 +604,8 @@ private theorem terms_val_of_iter_gc (R : Reads) {s : opt_verify.seg.Segment} {c
   obtain ⟨ay, sy, cy, ey, ry⟩ := y
   simp only at hr hMvY bm ⊢
   subst hr
-  rcases hs : s.steps.val[cy.step.val]? with _ | stp
-  · have he := (BeamcProofs.CertCheck.CutWalk.iter_nostep hi hs).2
-    rwa [he] at hw
-  · rcases BeamcProofs.CertCheck.TagsWalk.iter_facts R s choices stp hi hs
-        (fun _ _ h => by cases h) with ⟨-, ⟨hfk, -⟩ | ⟨roots, kept, room, en, -, happ⟩⟩ | ⟨-, _, _, _, hbad, _⟩
-    · rwa [hfk.1] at hw
-    · exact terms_val_of_applyGc R happ hMvY bm hno2 hw hval
-    · cases hbad
+  obtain ⟨roots, kept, room, en, happ⟩ := iter_gc_apply s choices hi
+  exact terms_val_of_applyGc R happ hMvY bm hno2 hw hval
 
 private theorem finishBarrierLoop2_grow {ws : alloc.vec.Vec opt_verify.seg.Write}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
