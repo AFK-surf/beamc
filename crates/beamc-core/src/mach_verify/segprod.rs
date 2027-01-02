@@ -1958,7 +1958,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             // The resolver's failure check (E2-APPLYMFA-RESTATE) is part of the call its barrier
             // stands for, as the folded `Jcc` and the `CallInd` are: no step. The barrier leaves
             // the flags unknown (`call_clobbers`), as the machine does after the `CallInd`.
-            if after_packed_resolver(mf, pos) && resolver_call_at(p, mf, pos - 1) {
+            if after_packed_resolver(mf, pos) && (resolver_call_at(p, mf, pos - 1) || resolver_handler_call_at(p, mf, pos - 1)) {
                 return Ok(Op::Goto(pos + 1));
             }
             let x = reg(p, ar, *a, s);
@@ -2189,6 +2189,9 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             if arith_check(&mf.ops, p.ri.cret, pos) {
                 return past_check(p, mf, pos, *label);
             }
+            if pos >= 2 && p.resolver_pos == pos - 2 && resolver_handler_call_at(p, mf, pos - 2) {
+                return Ok(Op::Goto(pos + 1));
+            }
             jcc(p, mf, ar, pos, s, *cond, *label, on_path, first, prev, sub)
         }
         // T10.
@@ -2268,6 +2271,8 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         MachOp::CallRt { sym: RtSym::ApplyMfa, .. } => {
             if resolver_call_at(p, mf, pos) {
                 apply_call(p, mf, ar, pos, s, B_CALL_APPLY, 2)
+            } else if resolver_handler_call_at(p, mf, pos) {
+                apply_handler_call(p, mf, ar, pos, s, B_CALL_APPLY, 2)
             } else {
                 apply_tail(p, mf, ar, pos, s, first, prev, B_TAIL_APPLY, 2)
             }
@@ -2417,6 +2422,112 @@ fn apply_call(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s
     Ok(Op::Step(StepKind::Barrier { op, imm: Vec::new(), args, roots }, ws))
 }
 
+/// `CallRt ApplyMfa` at `pos` inside a `try/catch` handler: the resolver's failure jump branches
+/// to a cold trampoline `l_rerr: MovRI cret, TERM_THE_NON_VALUE; Jmp l_chk` that converges at
+/// `Label(l_chk)` right before the `CallInd`'s `CmpRI cret, THE_NON_VALUE; Jcc Eq, h1` check
+/// into the non-propagation handler label `h1`.
+fn resolver_handler_call_at(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool {
+    if pos + 6 >= mf.ops.len() {
+        return false;
+    }
+    let cmp0_ok = match mf.ops[pos + 1] {
+        MachOp::CmpRI { a, imm } => a == p.ri.cret && imm == 0,
+        _ => false,
+    };
+    let l_rerr = match mf.ops[pos + 2] {
+        MachOp::Jcc { cond: Cond::Eq, label } => label,
+        _ => NONE,
+    };
+    let call_ok = match mf.ops[pos + 3] {
+        MachOp::CallInd { reg, .. } => reg == p.ri.cret,
+        _ => false,
+    };
+    let l_chk = match mf.ops[pos + 4] {
+        MachOp::Label(label) => label,
+        _ => NONE,
+    };
+    let cmp1_ok = match mf.ops[pos + 5] {
+        MachOp::CmpRI { a, imm } => a == p.ri.cret && (imm as i64 as u64) == TERM_THE_NON_VALUE,
+        _ => false,
+    };
+    let h1 = match mf.ops[pos + 6] {
+        MachOp::Jcc { cond: Cond::Eq, label } => label,
+        _ => NONE,
+    };
+    let tramp_ok = if l_rerr != NONE && l_chk != NONE && (l_rerr as usize) < p.label_pos.len() {
+        let at = p.label_pos[l_rerr as usize];
+        if at != NOPOS && at + 2 < mf.ops.len() {
+            let mov_ok = match mf.ops[at + 1] {
+                MachOp::MovRI { dst, imm } => dst == p.ri.rets[0] && imm == TERM_THE_NON_VALUE,
+                _ => false,
+            };
+            let jmp_ok = match mf.ops[at + 2] {
+                MachOp::Jmp { label } => label == l_chk,
+                _ => false,
+            };
+            mov_ok && jmp_ok
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    let not_stub = match stub_at(p, mf, h1) {
+        None => true,
+        Some(_) => false,
+    };
+    let rerr_not_stub = match stub_at(p, mf, l_rerr) {
+        None => true,
+        Some(_) => false,
+    };
+    let h1_is_cut = cut_of(p, h1) != NONE;
+    let rerr_not_cut = cut_of(p, l_rerr) == NONE;
+    let chk_not_cut = cut_of(p, l_chk) == NONE;
+    cmp0_ok
+        && call_ok
+        && cmp1_ok
+        && tramp_ok
+        && h1 != NONE
+        && h1_is_cut
+        && rerr_not_cut
+        && chk_not_cut
+        && !prop_block(p, mf, h1)
+        && not_stub
+        && rerr_not_stub
+}
+
+/// Emits one `B_CALL_APPLY` barrier with `imm = [1]` (handler-edge mode) for a `try/catch`
+/// `ApplyMfa` call sequence, recording `resolver_pos` so the following `CmpRI 0`, `Jcc Eq`, and
+/// `CallInd` are absorbed individually as `Goto(pos + 1)` (preserving `goto_op` / `goto_next`).
+#[allow(clippy::too_many_arguments)]
+fn apply_handler_call(
+    p: &mut Prod,
+    mf: &PhysMachFunction,
+    ar: &mut Arena,
+    pos: usize,
+    s: i64,
+    op: u32,
+    lead: usize,
+) -> Result<Op, u16> {
+    let n = match count_before(mf, pos, p.ri.args[lead + 1]) {
+        Some(k) => k,
+        None => return Err(ERR_CALLRT),
+    };
+    if n > CTX_X_REG_COUNT as u64 {
+        return Err(ERR_CALLRT);
+    }
+    if !same_safepoint(mf, call_safepoint(mf, pos), call_safepoint(mf, pos + 3)) {
+        return Err(ERR_APPLY_ROOTS);
+    }
+    let args = apply_words(p, ar, lead, n as u32, s)?;
+    p.resolved = None;
+    p.resolver_pos = pos;
+    let r0 = p.ri.rets[0] as u32;
+    let ws = call_clobbers(p, ar, &[r0]);
+    let roots = call_roots(p, mf, ar, pos, s);
+    Ok(Op::Step(StepKind::Barrier { op, imm: one(1), args, roots }, ws))
+}
+
 /// The words a dynamic call reads: its target's `lead` words (`m`, `f`, or the fun), and the X registers
 /// of its `n` arguments.
 fn apply_words(p: &Prod, ar: &mut Arena, lead: usize, n: u32, s: i64) -> Result<Vec<u32>, u16> {
@@ -2518,7 +2629,7 @@ fn resolver_call_at(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool {
 /// nothing in between.
 fn call_ind(p: &mut Prod, mf: &PhysMachFunction, pos: usize, reg: u8) -> Result<Op, u16> {
     let at = p.resolver_pos;
-    if reg != p.ri.cret || at == NOPOS || pos < 3 || at != pos - 3 || !resolver_call_at(p, mf, at) {
+    if reg != p.ri.cret || at == NOPOS || pos < 3 || at != pos - 3 || (!resolver_call_at(p, mf, at) && !resolver_handler_call_at(p, mf, at)) {
         return Err(ERR_CALLIND_UNRESOLVED);
     }
     p.resolved = None;
@@ -3168,9 +3279,9 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
     link(p, first, *prev, b);
     let c = cut_of(p, label);
     if c != NONE {
-        let e = push_edge(p, mf, c, s)?;
+        let then_id = push_edge(p, mf, c, s)?;
         if let StepKind::Branch { then_step, .. } = &mut p.steps[b as usize].kind {
-            *then_step = e;
+            *then_step = then_id;
         }
     } else {
         sub.push(Task { pos: tp, sp: s, start: NOPOS, on_path: on_path.clone(), fix_step: b, fix_then: true });
@@ -3515,7 +3626,75 @@ fn returned_as_is(ops: &[MachOp], frame: u32, at: usize) -> bool {
 /// The function sees the exception of the call at `at`: the folded check follows (`check_follows`), or
 /// its own (`own_checked`).
 fn exc_checked(ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, frame: u32, k: u64, at: usize) -> bool {
-    check_follows(ops, labels, nblocks, cret, frame, k, at) || own_checked(ops, labels, cret, at) || arith_checked(ops, labels, nblocks, cret, frame, at)
+    check_follows(ops, labels, nblocks, cret, frame, k, at)
+        || own_checked(ops, labels, cret, at)
+        || arith_checked(ops, labels, nblocks, cret, frame, at)
+        || handler_checked(ops, labels, nblocks, cret, at)
+}
+
+fn is_apply_mfa(op: &MachOp) -> bool {
+    matches!(op, MachOp::CallRt { sym: RtSym::ApplyMfa, .. })
+}
+
+fn is_call_ind_of(op: &MachOp, r: u8) -> bool {
+    match op {
+        MachOp::CallInd { reg, .. } => *reg == r,
+        _ => false,
+    }
+}
+
+fn label_of(op: &MachOp) -> u32 {
+    match op {
+        MachOp::Label(l) => *l,
+        _ => NONE,
+    }
+}
+
+/// `CallRt ApplyMfa` at `pos` inside a `try/catch` handler: the cold trampoline redirects resolver
+/// failure (`0`) to `l_rerr: MovRI cret, THE_NON_VALUE; Jmp l_chk` and both paths converge at
+/// `Label(l_chk); CmpRI cret, THE_NON_VALUE; Jcc Eq, h1` into a non-propagation label `h1`.
+fn handler_tramp_at(ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, pos: usize) -> bool {
+    if pos + 6 >= ops.len() {
+        return false;
+    }
+    if !is_apply_mfa(&ops[pos])
+        || !is_cmp_value(&ops[pos + 1], cret, 0)
+        || !is_call_ind_of(&ops[pos + 3], cret)
+        || !is_cmp_value(&ops[pos + 5], cret, TERM_THE_NON_VALUE)
+    {
+        return false;
+    }
+    let l_rerr = eq_target(&ops[pos + 2]);
+    let l_chk = label_of(&ops[pos + 4]);
+    let h1 = eq_target(&ops[pos + 6]);
+    if l_rerr == NONE
+        || l_chk == NONE
+        || h1 == NONE
+        || (l_rerr as usize) < nblocks
+        || (l_chk as usize) < nblocks
+        || (l_rerr as usize) >= labels.len()
+    {
+        return false;
+    }
+    let lr = labels[l_rerr as usize];
+    if lr == NOPOS || lr + 2 >= ops.len() {
+        return false;
+    }
+    is_mov_value(&ops[lr + 1], cret, TERM_THE_NON_VALUE)
+        && jmp_target(&ops[lr + 2]) == l_chk
+        && not_prop(ops, labels, cret, h1)
+}
+
+/// Either `CallRt ApplyMfa` at `at` or its paired `CallInd cret` at `at` (with `ApplyMfa` at `at - 3`)
+/// is checked by the `try/catch` cold trampoline.
+fn handler_checked(ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, at: usize) -> bool {
+    if handler_tramp_at(ops, labels, nblocks, cret, at) {
+        true
+    } else if at >= 3 && is_call_ind_of(&ops[at], cret) {
+        handler_tramp_at(ops, labels, nblocks, cret, at - 3)
+    } else {
+        false
+    }
 }
 
 /// The call at `at` is a term `+` / `-` whose folded check follows the reloads (`restored_check`). What
@@ -5385,6 +5564,66 @@ mod tests {
         assert!(matches!(run(&call(unknown, ri.cret, 1)), Err(ERR_CALLRT)));
         assert!(matches!(run(&call(n(1), 1, 1)), Err(ERR_CALLRT)));
         assert!(matches!(run(&call(n(1), ri.cret, 2)), Err(ERR_APPLY_ROOTS)));
+    }
+
+    #[test]
+    fn dynamic_apply_handler_call() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let nv = TERM_THE_NON_VALUE;
+        let ops = alloc::vec![
+            MachOp::FrameEnter { frame: 32 },
+            MachOp::MovRI { dst: ri.args[3], imm: 1 },
+            MachOp::CallRt { sym: RtSym::ApplyMfa, safepoint: 0 },
+            MachOp::CmpRI { a: ri.cret, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 2 },
+            MachOp::CallInd { reg: ri.cret, safepoint: 1 },
+            MachOp::Label(3),
+            MachOp::CmpRI { a: ri.cret, imm: nv as i32 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::MovRI { dst: ri.cret, imm: 0 },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+            MachOp::Label(2),
+            MachOp::MovRI { dst: ri.rets[0], imm: nv },
+            MachOp::Jmp { label: 3 },
+        ];
+        let slot = || MachSafepoint { line: 0, roots: Vec::new() };
+        let m = mf(ops, 32, 1, alloc::vec![slot(), slot()]);
+        let mut ar_nocut = Arena::new();
+        assert_eq!(produce(&mut ar_nocut, &m, Target::LinuxX86_64, 1, &[], &[]).err(), Some(ERR_CALLRT));
+        let mut ar = Arena::new();
+        let out = produce(&mut ar, &m, Target::LinuxX86_64, 2, &[(1, 1)], &[]).unwrap();
+        let seg = &out.segs[0];
+        let bars: Vec<&StepKind> = seg.steps.iter().map(|x| &x.kind).filter(|k| matches!(k, StepKind::Barrier { .. })).collect();
+        assert_eq!(bars.len(), 1);
+        match bars[0] {
+            StepKind::Barrier { op, imm, args, .. } => {
+                assert_eq!((*op, imm.as_slice(), args.len()), (B_CALL_APPLY, &[1u64][..], 3));
+            }
+            _ => panic!("no barrier"),
+        }
+        let br_then = seg
+            .steps
+            .iter()
+            .find_map(|x| match x.kind {
+                StepKind::Branch { then_step, .. } => Some(then_step),
+                _ => None,
+            })
+            .expect("handler branch");
+        assert!(matches!(seg.steps[br_then as usize].kind, StepKind::End));
+        // Both CallRt ApplyMfa and CallInd must pass CALL-PROP-CHECK (`calls_checked`).
+        assert_eq!(refused(alloc::vec![m.ops.clone()]), None);
+        // Breaking the trampoline (wrong MovRI immediate) must be refused.
+        let mut bad_imm = m.ops.clone();
+        bad_imm[16] = MachOp::MovRI { dst: ri.rets[0], imm: 0 };
+        assert_eq!(refused(alloc::vec![bad_imm]), Some(0));
+        // Pointing h1 to a propagation block (`MovRI cret, nv`) must be refused.
+        let mut bad_prop = m.ops.clone();
+        bad_prop[12] = MachOp::MovRI { dst: ri.cret, imm: nv };
+        assert_eq!(refused(alloc::vec![bad_prop]), Some(0));
     }
 
     #[test]

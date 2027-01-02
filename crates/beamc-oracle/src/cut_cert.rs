@@ -574,6 +574,7 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, atoms: &[String], p: &mut SrcPath, 
                         ins,
                         SsaInstr::CallBif { exc: Some(_), .. }
                             | SsaInstr::CallDirect { exc: Some(_), .. }
+                            | SsaInstr::CallApply { exc: Some(_), .. }
                             | SsaInstr::Prim { fail: Some(_), .. }
                     ) {
                         // Whether the call raised (checker `exc_decide`): the literal of its own
