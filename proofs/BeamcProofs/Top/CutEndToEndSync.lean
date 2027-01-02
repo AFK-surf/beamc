@@ -5799,26 +5799,16 @@ theorem stopMatch_drain_of_commute
   cases hs : LiftGuard.sourceStep runtime folded s <;>
     cases ht : LiftSsaExt.step runtime lifted atEnd <;>
     rw [hs, ht] at hmatch
-  · exact hmatch
-  · rw [hstuckS hs, hstuckT ht]; trivial
-  · exact hmatch
-  · exact hmatch
-  · exact hmatch
-  · rw [hdoneS _ _ hs, hdoneT _ _ ht]; exact hmatch
-  · exact hmatch
-  · exact hmatch
-  · exact hmatch
-  · exact hmatch
-  · rw [hblockS _ _ hs, hblockT _ _ ht]
-    obtain ⟨heq, hp⟩ := hmatch
-    obtain ⟨hnw, hnb, hswp, hsww⟩ := hblockPair hp
-    obtain ⟨_, _, hpd⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered hp hnw hnb
-    have hsyncSW : SyncStep runtime _ commutes drainPrefix _ pending w' := by rwa [hswp, hsww]
-    exact ⟨heq, hpd pending w' hsyncSW⟩
-  · exact hmatch
-  · exact hmatch
-  · exact hmatch
-  · exact hmatch
-  · exact hmatch
+  all_goals
+    first
+    | exact hmatch.elim
+    | (rw [hstuckS hs, hstuckT ht]; trivial)
+    | (rw [hdoneS _ _ hs, hdoneT _ _ ht]; exact hmatch)
+    | (rw [hblockS _ _ hs, hblockT _ _ ht]
+       obtain ⟨heq, hp⟩ := hmatch
+       obtain ⟨hnw, hnb, hswp, hsww⟩ := hblockPair hp
+       obtain ⟨_, _, hpd⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered hp hnw hnb
+       have hsyncSW : SyncStep runtime _ commutes drainPrefix _ pending w' := by rwa [hswp, hsww]
+       exact ⟨heq, hpd pending w' hsyncSW⟩)
 
 end BeamcProofs.Top.CutEndToEndSync
