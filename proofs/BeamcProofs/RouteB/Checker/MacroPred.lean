@@ -270,8 +270,8 @@ theorem after_tail (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.fr
   · obtain ⟨i, rfl, f0, p0, ne⟩ := resolver_back h0 hz (hin.le (Nat.le_succ k))
       (edge_running (τ.step k hin)) hf hp (by simp [MachEv.AbiTable.calleeAt, o3])
       (fun _ h => by rw [o3] at h; cases h) o1 o2 hcal
-    refine .inr (.inr (.inl ⟨i, ⟨⟨⟨c, by rw [f0, p0]; exact hcal, hc⟩, q, p0, .inr (by rw [f0]; exact ht)⟩, ?_⟩,
-      .inl rfl⟩))
+    refine .inr (.inr (.inl (.inl ⟨i, ⟨⟨⟨c, by rw [f0, p0]; exact hcal, hc⟩, q, p0, .inr (by rw [f0]; exact ht)⟩, ?_⟩,
+      .inl rfl⟩)))
     rw [hP.cret] at ne
     simpa using ne
   · have o : opOf P (τ.st k) = some (.TailJmpInd (P.W g).p0.ri.cret) := by
