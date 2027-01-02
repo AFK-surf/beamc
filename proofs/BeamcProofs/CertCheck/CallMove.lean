@@ -1353,6 +1353,39 @@ private theorem prim_bo_row_taken_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Aren
     · replace h := BeamcProofs.SsaSym.Ext.iteB_t hov2 h; simp at h
   · replace h := BeamcProofs.SsaSym.Ext.iteB_t hc h; simp at h
 
+/-- A `blkBody` step only grows the arena when its output has not overflowed and fits below `NONE`. -/
+private theorem blkBody_step_prefix {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize} {fr : Std.U32} {n : Std.Usize}
+    {a c : BeamcProofs.CertCheck.CutWalk.BSt}
+    (h : BeamcProofs.CertCheck.CutWalk.ContStep
+      (BeamcProofs.CertCheck.CutWalk.blkBody f px b fr n) a c)
+    (hno : c.1.overflow = false)
+    (hbd : c.1.nodes.val.length < BeamcProofs.SsaSym.NONE) :
+    a.1.nodes.val <+: c.1.nodes.val := by
+  obtain ⟨_, -, _, _, ar1, ps1, w1, _, _, _, -, hrow, -, -, -, heq⟩ :=
+    BeamcProofs.CertCheck.CutWalk.blk_cont h
+  simp only [Prod.mk.injEq] at heq
+  obtain ⟨rfl, -, -, -, -⟩ := heq
+  have hfr := BeamcProofs.RouteB.Checker.SrcFrame.gt_src_row _ hrow
+  have hbd' : (BeamcProofs.SsaSym.Ext.absArena c.1).length < BeamcProofs.SsaSym.NONE := by
+    simpa [BeamcProofs.SsaSym.Ext.absArena] using hbd
+  exact BeamcProofs.SsaSym.Ext.ext_prefix (hfr.2 hno hbd')
+
+/-- A `src_term` edge exit only grows the arena when its output has not overflowed and fits below `NONE`. -/
+private theorem src_term_edge_prefix {ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps1 ps3 : certcheck_mach.path_check.P} {b : Std.Usize} {i2 : Std.U32}
+    {w1 w2 : Std.U64} {t : Std.U32} {a : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 =
+      ok (.Edge t a, ar2, ps3, w2))
+    (hno : ar2.overflow = false)
+    (hbd : ar2.nodes.val.length < BeamcProofs.SsaSym.NONE) :
+    ar1.nodes.val <+: ar2.nodes.val := by
+  have hfr := BeamcProofs.RouteB.Checker.SrcFrame.gt_src_term _ h
+  have hbd' : (BeamcProofs.SsaSym.Ext.absArena ar2).length < BeamcProofs.SsaSym.NONE := by
+    simpa [BeamcProofs.SsaSym.Ext.absArena] using hbd
+  exact BeamcProofs.SsaSym.Ext.ext_prefix (hfr.2 hno hbd')
+
 /-- **One path's `EventPrem` when the paired call has returned** (`back`): `srcPart_barrier_back` gives the source's
 half, whatever the valuation. `pwE`: the run's prophecy is the one read off the target's run. -/
 theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat X)
