@@ -433,7 +433,7 @@ theorem lead_first (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv
       exact leadCall_of F.code hop hfi hpi (I.ok _ _ h0)
   · by_cases htr : ∃ r, i = r + 2 ∧ TrampRaised P st r
     · obtain ⟨r, rfl, htr⟩ := htr
-      exact hw (window_stays (.inr ⟨r, by omega, by omega, htr⟩) (by omega) hlt no)
+      exact (hw (window_stays (.inr ⟨r, by omega, by omega, htr⟩) (by omega) hlt no)).elim
     · exact (no (i + 1) (by omega) hlt (b_of_unwind hu htr)).elim
 
 /-- **At a cut point, past the empty steps**, the walk's step is a path's first one, whose call is not the cut's
