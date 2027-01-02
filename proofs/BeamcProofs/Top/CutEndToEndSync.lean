@@ -7317,4 +7317,23 @@ theorem canSyncOfSyncWeak_of_drain_cases_resumable
       pair_resumableSyncOf_drain prefixSteps quiet covered hp (hpairNoWait hp) (hpairNoBoot hp)
     exact ⟨hpd pending w' (by rwa [hap, haw]), hbp, hbw⟩
 
+/-- Any quiet `k`-step prefix `pre` from `a` cannot be strictly longer than a non-quiet `n`-step
+segment `raw` from the same deterministic state `a`, discharging `hkn` in
+`relR_pre_resumableSyncOf_of_nonquiet_next` and `canSyncOfSyncWeak_of_drain_cases_resumable`. -/
+theorem le_of_quiet_prefix_nonquiet_segment
+    {step : FullMachine.State World → TracedStep (FullMachine.State World)}
+    {a b c : FullMachine.State World} {k n : Nat} {pre raw : Trace}
+    (hpre : Opt.FullPassSound.Segment step a k pre b)
+    (hq : eraseInternalEvents pre = [])
+    (hseg : Opt.FullPassSound.Segment step a n raw c)
+    (hne : eraseInternalEvents raw ≠ []) :
+    k ≤ n := by
+  by_contra hlt
+  have hnk : n ≤ k := Nat.le_of_not_ge hlt
+  obtain ⟨pre', _, post', hbef, _, heq⟩ := segment_split' hpre hnk
+  obtain ⟨hr, _⟩ := segment_unique' hseg hbef
+  subst hr
+  rw [heq, eraseInternalEvents_append] at hq
+  exact hne (List.append_eq_nil_iff.mp hq).1
+
 end BeamcProofs.Top.CutEndToEndSync
