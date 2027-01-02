@@ -1105,4 +1105,61 @@ theorem envDenote_bsStart_next {ar ar' : BeamcProofs.SsaSym.Arena} {E : BeamcPro
     rw [hwr w hwd]
     exact e5 w j (keep ▸ hw) nj
 
+/-- `bs_start_bo_row` returning `.Next` (`takes = false`) only advances `next_dec`
+(leaving `env`, `readable`, `bars`, `next_bar`, `next_pair`, `lit_at`, `decided` unchanged)
+and never overflows `ar'`. -/
+theorem bsStart_bo_row_next_facts {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps' : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {defs : Slice (BeamcCore.Opt.ssa.ValId × U32)} {res : Slice U32}
+    {handler : U32} {w w' : U64}
+    (h : certcheck_mach.path_check.bs_start_bo_row ar ps px defs res handler false w =
+      ok (.Next, ar', ps', w')) :
+    ar'.overflow = false ∧
+    BeamcProofs.SsaSym.Ext.envOf ps' = BeamcProofs.SsaSym.Ext.envOf ps ∧
+    ps'.readable = ps.readable ∧
+    ps'.bars = ps.bars ∧
+    ps'.next_bar = ps.next_bar ∧
+    ps'.next_pair = ps.next_pair ∧
+    ps'.lit_at = ps.lit_at ∧
+    ps'.decided = ps.decided ∧
+    (∃ n, ps' = { ps with next_dec := n }) := by
+  have bad : ∀ {c : U8} {b : BeamcCore.Opt.ssa_sym.sym.Arena} {p : certcheck_mach.path_check.P} {d : U64},
+      ok (.Bad c, b, p, d) ≠ ok (.Next, ar', ps', w') := fun e => by
+    have e := Result.ok_injective e; simp at e
+  unfold certcheck_mach.path_check.bs_start_bo_row at h
+  dsimp only at h
+  by_cases hlen : (res.len != 1#usize) = true
+  · rw [if_pos hlen] at h; exact absurd h bad
+  rw [if_neg hlen] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, ar2⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hov2 : ar2.overflow = true
+  · rw [if_pos hov2] at h; exact absurd h bad
+  rw [if_neg hov2] at h
+  obtain ⟨⟨o, ps1⟩, hnd, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none => exact absurd h bad
+  | some x =>
+    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b with
+    | false => exact absurd h bad
+    | true =>
+      obtain ⟨⟨just, ar3, w1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      by_cases hov3 : ar3.overflow = true
+      · rw [if_pos hov3] at h; exact absurd h bad
+      rw [if_neg hov3] at h
+      cases just with
+      | false => exact absurd h bad
+      | true =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, rfl, rfl, rfl⟩ := e
+        obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
+        exact ⟨by simpa using hov3, rfl, rfl, rfl, rfl, rfl, rfl, rfl, n, rfl⟩
+
 end BeamcProofs.RouteB.Checker.RtOutBs
