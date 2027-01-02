@@ -2907,7 +2907,8 @@ theorem notStartRd_of_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             split at hbo
             · simp at hbo
             · split at hbo
-              · obtain ⟨b1, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+              · obtain ⟨_, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+                obtain ⟨b1, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
                 rw [ite_eq_iff] at hbo
                 rcases hbo with ⟨_, hbo⟩ | ⟨_, hbo⟩
                 · obtain ⟨ps3, hcd, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
@@ -3004,8 +3005,9 @@ theorem src_block_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             simp at e
           replace hterm := BeamcProofs.SsaSym.Ext.iteB_f hb1 hterm
           obtain ⟨ts, hts, hterm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hterm
-          simp only [ssa_sym.ssa.term_sym, Result.ok.injEq] at hts
-          subst hts; dsimp only at hterm
+          simp only [ssa_sym.ssa.term_sym] at hts
+          obtain ⟨vts, -, hts⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hts
+          ok_inj hts; subst hts; dsimp only at hterm
           split at hterm
           · ok_inj hterm
             simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hterm.2.2.1] using hps1
