@@ -250,7 +250,7 @@ theorem bsStart_factsKept (R0 : BeamcProofs.SsaSym.W.Reads)
     (hte : certcheck_mach.path_check.tgt_event ar seg st psT cur
       (.Barrier step mach_verify.segprod.B_BS_START imm args) =
         ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
-    (hsrt : BeamcProofs.CertCheck.BarrierSorted.Sorted st.regs.val) :
+    (hsrt : BeamcProofs.CertCheck.RegFile.Sorted st.regs.val) :
     BeamcProofs.CertCheck.FactDefs.FactsKept st st2 := by
   obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
   obtain ⟨st1', hfin, cs', hcs'⟩ := bp.2.2.2.1
