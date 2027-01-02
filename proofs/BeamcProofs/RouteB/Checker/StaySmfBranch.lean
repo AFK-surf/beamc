@@ -768,7 +768,7 @@ private theorem smf_bind_barrier_many_preserves
   obtain ⟨⟨v, i, i1, i2, i3, b, v1⟩, hlp, h⟩ := h
   obtain ⟨hbi, hidx, hdn, henv⟩ := smf_bind_barrier_many_loop0_preserves hlp
   subst hbi; subst hidx; subst hdn; subst henv
-  simp only [] at h
+  dsimp at h
   rw [ite_eq_iff] at h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
   · have hr := Result.ok_injective h; obtain ⟨-, rfl⟩ := Prod.mk.inj hr; exact ⟨rfl, rfl, rfl, rfl⟩
   · rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, -, h⟩ := h
@@ -792,7 +792,7 @@ private theorem smf_bind_barrier_one_preserves
   obtain ⟨⟨v, i, i1, i2, i3, b, v1⟩, hlp, h⟩ := h
   obtain ⟨hbi, hidx, hdn, henv⟩ := smf_bind_barrier_one_loop_preserves hlp
   subst hbi; subst hidx; subst hdn; subst henv
-  simp only [] at h
+  dsimp at h
   rw [ite_eq_iff] at h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
   · have hr := Result.ok_injective h; obtain ⟨-, rfl⟩ := Prod.mk.inj hr; exact ⟨rfl, rfl, rfl, rfl⟩
   · rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, -, h⟩ := h
@@ -839,12 +839,15 @@ private theorem smf_step_instr_preserves
           (sm0.idx = smf.idx ∨ sm0.idx.val = smf.idx.val + 1) ∧
           (r0 = 3#u8 → sm0.idx = smf.idx) := by
       intro r2 sm2 ⟨hbi, hidx, hdn, hlen⟩ h1
-      rw [ite_eq_iff] at h1; rcases h1 with ⟨_, h1⟩ | ⟨_, h1⟩
+      rw [ite_eq_iff] at h1; rcases h1 with ⟨hr2, h1⟩ | ⟨_, h1⟩
       · rw [BeamcProofs.Ssa.bind_eq_ok] at h1; obtain ⟨i, hi, h1⟩ := h1
-        have hr := Result.ok_injective h1; obtain ⟨rfl, rfl⟩ := Prod.mk.inj hr
+        have hr := Result.ok_injective h1; obtain ⟨hr0, rfl⟩ := Prod.mk.inj hr
         have e := UScalar.add_equiv sm2.idx 1#usize; rw [hi] at e
-        exact ⟨hbi, hdn, hlen, Or.inr (by have := e.2.1; simp only [hidx] at this ⊢; omega),
-          fun h3 => by cases h3⟩
+        have hival : i.val = smf.idx.val + 1 := by
+          have := e.2.1; rw [hidx] at this; simpa using this
+        exact ⟨hbi, hdn, hlen, Or.inr hival, fun h3 => by
+          have : (0#u8 : Std.U8) = 3#u8 := hr2.symm.trans (hr0.trans h3)
+          exact absurd this (by decide)⟩
       · have hr := Result.ok_injective h1; obtain ⟨-, rfl⟩ := Prod.mk.inj hr
         exact ⟨hbi, hdn, hlen, Or.inl hidx, fun _ => hidx⟩
     cases ins <;>
@@ -852,21 +855,18 @@ private theorem smf_step_instr_preserves
       | (have hr := Result.ok_injective ht; obtain ⟨-, rfl⟩ := Prod.mk.inj hr;
          exact ⟨rfl, rfl, rfl, Or.inl rfl, fun _ => rfl⟩)
       | (rw [BeamcProofs.Ssa.bind_eq_ok] at ht; obtain ⟨i, hi, ht⟩ := ht;
-         have hr := Result.ok_injective ht; obtain ⟨rfl, rfl⟩ := Prod.mk.inj hr;
+         have hr := Result.ok_injective ht; obtain ⟨hr0, rfl⟩ := Prod.mk.inj hr;
          have e := UScalar.add_equiv smf.idx 1#usize; rw [hi] at e;
-         exact ⟨rfl, rfl, rfl, Or.inr (by simpa using e.2.1), fun h3 => by cases h3⟩)
-      | (simp only [] at ht
-         rw [ite_eq_iff] at ht; rcases ht with ⟨_, ht⟩ | ⟨_, ht⟩
+         exact ⟨rfl, rfl, rfl, Or.inr (by simpa using e.2.1), fun h3 =>
+           absurd (hr0.trans h3) (by decide)⟩)
+      | (rw [ite_eq_iff] at ht; rcases ht with ⟨_, ht⟩ | ⟨_, ht⟩
          · have hr := Result.ok_injective ht; obtain ⟨-, rfl⟩ := Prod.mk.inj hr;
            exact ⟨rfl, rfl, rfl, Or.inl rfl, fun _ => rfl⟩
-         · obtain ⟨r2, sm2, hbind, ht⟩ := bind_ok_2 ht
-           exact hcall (smf_bind_barrier_many_preserves hbind) ht)
-      | (simp only [] at ht
-         rw [ite_eq_iff] at ht; rcases ht with ⟨_, ht⟩ | ⟨_, ht⟩
-         · have hr := Result.ok_injective ht; obtain ⟨-, rfl⟩ := Prod.mk.inj hr;
-           exact ⟨rfl, rfl, rfl, Or.inl rfl, fun _ => rfl⟩
-         · obtain ⟨r2, sm2, hbind, ht⟩ := bind_ok_2 ht
-           exact hcall (smf_bind_barrier_one_preserves hbind) ht)
+         · first
+           | (dsimp at ht; obtain ⟨r2, sm2, hbind, ht⟩ := bind_ok_2 ht
+              exact hcall (smf_bind_barrier_many_preserves hbind) ht)
+           | (obtain ⟨r2, sm2, hbind, ht⟩ := bind_ok_2 ht
+              exact hcall (smf_bind_barrier_one_preserves hbind) ht))
   unfold certcheck_mach.path_check.smf_step_instr at h
   rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, -, h⟩ := h
   obtain ⟨r0, sm0, ht, h⟩ := bind_ok_2 h
