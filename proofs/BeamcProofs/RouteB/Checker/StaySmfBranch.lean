@@ -768,6 +768,7 @@ private theorem smf_bind_barrier_many_preserves
   obtain ⟨⟨v, i, i1, i2, i3, b, v1⟩, hlp, h⟩ := h
   obtain ⟨hbi, hidx, hdn, henv⟩ := smf_bind_barrier_many_loop0_preserves hlp
   subst hbi; subst hidx; subst hdn; subst henv
+  dsimp only at h
   rw [ite_eq_iff] at h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
   · have hr := Result.ok_injective h; obtain ⟨-, rfl⟩ := Prod.mk.inj hr; exact ⟨rfl, rfl, rfl, rfl⟩
   · rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, -, h⟩ := h
@@ -791,6 +792,7 @@ private theorem smf_bind_barrier_one_preserves
   obtain ⟨⟨v, i, i1, i2, i3, b, v1⟩, hlp, h⟩ := h
   obtain ⟨hbi, hidx, hdn, henv⟩ := smf_bind_barrier_one_loop_preserves hlp
   subst hbi; subst hidx; subst hdn; subst henv
+  dsimp only at h
   rw [ite_eq_iff] at h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
   · have hr := Result.ok_injective h; obtain ⟨-, rfl⟩ := Prod.mk.inj hr; exact ⟨rfl, rfl, rfl, rfl⟩
   · rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, -, h⟩ := h
@@ -824,38 +826,44 @@ private theorem smf_step_instr_preserves
   have htry : ∀ {r0 : Std.U8} {sm0 : certcheck_mach.path_check.SmfCur},
       certcheck_mach.path_check.smf_try_call ps smf ins = ok (r0, sm0) →
       sm0.bi = smf.bi ∧ sm0.done = smf.done ∧ sm0.env.val.length = smf.env.val.length ∧
-        (sm0.idx = smf.idx ∨ sm0.idx.val = smf.idx.val + 1) := by
+        (sm0.idx = smf.idx ∨ sm0.idx.val = smf.idx.val + 1) ∧
+        (r0 = 3#u8 → sm0.idx = smf.idx) := by
     intro r0 sm0 ht
     unfold certcheck_mach.path_check.smf_try_call at ht
     cases ins <;>
       first
       | (have hr := Result.ok_injective ht; obtain ⟨-, rfl⟩ := Prod.mk.inj hr;
-         exact ⟨rfl, rfl, rfl, Or.inl rfl⟩)
+         exact ⟨rfl, rfl, rfl, Or.inl rfl, fun _ => rfl⟩)
       | (rw [BeamcProofs.Ssa.bind_eq_ok] at ht; obtain ⟨i, hi, ht⟩ := ht;
-         have hr := Result.ok_injective ht; obtain ⟨-, rfl⟩ := Prod.mk.inj hr;
+         have hr := Result.ok_injective ht; obtain ⟨rfl, rfl⟩ := Prod.mk.inj hr;
          have e := UScalar.add_equiv smf.idx 1#usize; rw [hi] at e;
-         exact ⟨rfl, rfl, rfl, Or.inr (by simpa using e.2.1)⟩)
-      | (rw [ite_eq_iff] at ht; rcases ht with ⟨_, ht⟩ | ⟨_, ht⟩
+         exact ⟨rfl, rfl, rfl, Or.inr (by simpa using e.2.1), fun h3 => by cases h3⟩)
+      | (dsimp only at ht
+         rw [ite_eq_iff] at ht; rcases ht with ⟨_, ht⟩ | ⟨_, ht⟩
          · have hr := Result.ok_injective ht; obtain ⟨-, rfl⟩ := Prod.mk.inj hr;
-           exact ⟨rfl, rfl, rfl, Or.inl rfl⟩
+           exact ⟨rfl, rfl, rfl, Or.inl rfl, fun _ => rfl⟩
          · obtain ⟨r2, sm2, hbind, ht⟩ := bind_ok_2 ht
            have ⟨hbi, hidx, hdn, hlen⟩ :=
              by first | exact smf_bind_barrier_many_preserves hbind | exact smf_bind_barrier_one_preserves hbind
-           rw [ite_eq_iff] at ht; rcases ht with ⟨_, ht⟩ | ⟨_, ht⟩
+           rw [ite_eq_iff] at ht; rcases ht with ⟨hr0, ht⟩ | ⟨_, ht⟩
            · rw [BeamcProofs.Ssa.bind_eq_ok] at ht; obtain ⟨i, hi, ht⟩ := ht
-             have hr := Result.ok_injective ht; obtain ⟨-, rfl⟩ := Prod.mk.inj hr
+             have hr := Result.ok_injective ht; obtain ⟨rfl, rfl⟩ := Prod.mk.inj hr
              have e := UScalar.add_equiv sm2.idx 1#usize; rw [hi] at e
-             exact ⟨hbi, hdn, hlen, Or.inr (by have := e.2.1; simp only [hidx] at this ⊢; omega)⟩
+             exact ⟨hbi, hdn, hlen,
+               Or.inr (by have := e.2.1; simp only [hidx] at this ⊢; omega),
+               fun h3 => by cases h3⟩
            · have hr := Result.ok_injective ht; obtain ⟨-, rfl⟩ := Prod.mk.inj hr
-             exact ⟨hbi, hdn, hlen, Or.inl hidx⟩)
+             exact ⟨hbi, hdn, hlen, Or.inl hidx, fun _ => hidx⟩)
   unfold certcheck_mach.path_check.smf_step_instr at h
   rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, -, h⟩ := h
   obtain ⟨r0, sm0, ht, h⟩ := bind_ok_2 h
-  have ⟨hbi0, hdn0, hlen0, hidx0⟩ := htry ht
-  rw [ite_eq_iff] at h; rcases h with ⟨_, h⟩ | ⟨_, h⟩
+  have ⟨hbi0, hdn0, hlen0, hidx0, hr3⟩ := htry ht
+  rw [ite_eq_iff] at h; rcases h with ⟨_, h⟩ | ⟨hne3, h⟩
   · have hr := Result.ok_injective h; obtain ⟨-, -, -, rfl⟩ := Prod.mk.inj hr
     exact ⟨hbi0, hdn0, hlen0, hidx0⟩
-  · obtain ⟨r2, ar2, sm2, hp, h⟩ := bind_ok_3 h
+  · have hr0_eq : r0 = 3#u8 := by simpa using hne3
+    have hidx0_eq : sm0.idx = smf.idx := hr3 hr0_eq
+    obtain ⟨r2, ar2, sm2, hp, h⟩ := bind_ok_3 h
     have hr := Result.ok_injective h; obtain ⟨-, -, -, rfl⟩ := Prod.mk.inj hr
     unfold certcheck_mach.path_check.smf_step_pure at hp
     rw [BeamcProofs.Ssa.bind_eq_ok] at hp; obtain ⟨uses, -, hp⟩ := hp
@@ -880,14 +888,8 @@ private theorem smf_step_instr_preserves
               rw [BeamcProofs.Ssa.bind_eq_ok] at hp; obtain ⟨i, hi, hp⟩ := hp
               have hr := Result.ok_injective hp; obtain ⟨-, -, rfl⟩ := Prod.mk.inj hr
               have e := UScalar.add_equiv sm_b.idx 1#usize; rw [hi] at e
-              refine ⟨hbi_b.trans hbi0, hdn_b.trans hdn0, hlen_b.trans hlen0, ?_⟩
-              rcases hidx0 with h0 | h0
-              · exact Or.inr (by have := e.2.1; rw [hidx_b, h0] at this; simpa using this)
-              · -- pure step after call cannot happen: r0 = 3 implies sm0.idx = smf.idx
-                have h3 : r0 = 3#u8 := by assumption
-                exfalso
-                unfold certcheck_mach.path_check.smf_try_call at ht
-                cases ins <;> simp_all
+              exact ⟨hbi_b.trans hbi0, hdn_b.trans hdn0, hlen_b.trans hlen0,
+                Or.inr (by have := e.2.1; rw [hidx_b, hidx0_eq] at this; simpa using this)⟩
             · have hr := Result.ok_injective hp; obtain ⟨-, -, rfl⟩ := Prod.mk.inj hr
               exact ⟨hbi0, hdn0, hlen0, hidx0⟩
           · have hr := Result.ok_injective hp; obtain ⟨-, -, rfl⟩ := Prod.mk.inj hr
@@ -960,7 +962,9 @@ theorem advance_smf_after_branch_loop0_idxInBlock
                     rw [hbi1] at hbi'
                     simp only [hi1_get, Option.some.injEq] at hbi'; subst blk'
                     simp only [hb_get, Option.some.injEq] at hb'; subst b'
-                    rcases hidx1 with h0 | h0 <;> omega
+                    rcases hidx1 with h0 | h0
+                    · rw [h0]; omega
+                    · omega
                   · rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩
                     · have hr := ControlFlow.cont.inj (Result.ok_injective step)
                       obtain ⟨-, -, rfl, -⟩ := Prod.mk.inj hr; intro hd; cases hd
@@ -970,7 +974,9 @@ theorem advance_smf_after_branch_loop0_idxInBlock
                       rw [hbi1] at hbi'
                       simp only [hi1_get, Option.some.injEq] at hbi'; subst blk'
                       simp only [hb_get, Option.some.injEq] at hb'; subst b'
-                      rcases hidx1 with h0 | h0 <;> omega
+                      rcases hidx1 with h0 | h0
+                      · rw [h0]; omega
+                      · omega
                 · generalize b.term = tm at step
                   cases tm
                   case Jump target args =>
@@ -1161,7 +1167,7 @@ theorem advance_smf_after_branch_loop0_env_len
                 · rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
                   rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨ins, -, step⟩ := step
                   obtain ⟨_, _, _, smf1', hsi, step⟩ := bind_ok_4 step
-                  have ⟨-, -, hlen1, -⟩ := smf_step_instr_preserves hsi
+                  obtain ⟨-, -, hlen1, -⟩ := smf_step_instr_preserves hsi
                   rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩
                   · have hr := ControlFlow.cont.inj (Result.ok_injective step)
                     obtain ⟨-, -, rfl, -⟩ := Prod.mk.inj hr; exact hlen1.trans he
