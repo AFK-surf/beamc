@@ -1138,9 +1138,10 @@ theorem bsStart_bo_row_next_facts {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨_, ar2⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only at h
   by_cases hov2 : ar2.overflow = true
-  · rw [if_pos hov2] at h; exact absurd h bad
-  rw [if_neg hov2] at h
+  · rw [ite_eq_left hov2] at h; exact absurd h bad
+  rw [ite_eq_right hov2] at h
   obtain ⟨⟨o, ps1⟩, hnd, h⟩ := (bind_eq_ok _ _ _).mp h
   cases o with
   | none => exact absurd h bad
@@ -1150,9 +1151,10 @@ theorem bsStart_bo_row_next_facts {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     | false => exact absurd h bad
     | true =>
       obtain ⟨⟨just, ar3, w1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      dsimp only at h
       by_cases hov3 : ar3.overflow = true
-      · rw [if_pos hov3] at h; exact absurd h bad
-      rw [if_neg hov3] at h
+      · rw [ite_eq_left hov3] at h; exact absurd h bad
+      rw [ite_eq_right hov3] at h
       cases just with
       | false => exact absurd h bad
       | true =>
