@@ -2047,7 +2047,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         exact evs_at R.T (by omega) (by omega) hin' (fun _ h1 h2 => by omega)
           (fun m h1 h2 => (MacroWindow.handler_state (τ := trajOf R) S.prod (hin'.le (by omega))
             h1 (by omega : m < j + 9) atHR hzero_j).2.1)
-    refine .returned hland (homeCsr P.arch P.prog (R.T.st k'.1))
+    refine .returned hland (homeCsr P.arch P.prog (R.T.st (j + 1)))
       (runs_core (ret := (R.T.st k'.1).m.regs P.arch.retReg) R0 S hg hI H
         (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop
         (Or.inl ⟨h_nt, ⟨trs, hs1, her'.trans (congrArg eraseInternalEvents hev_eq.symm)⟩, ?_⟩)
@@ -2062,22 +2062,13 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         | nil => trivial
         | cons K0 ks0 =>
           obtain ⟨h1, h2⟩ := h_j1
-          have hhome : homeCsr P.arch P.prog (R.T.st (j + 9)) = homeCsr P.arch P.prog (R.T.st (j + 1)) := by
-            funext r
-            simp only [homeCsr, hfn9, hfr9, hsp9, hlo9, hmem9, hregs9]
           have hview : MachEv.heapView P.arch P.prog (R.T.st (j + 9)) =
-              MachEv.heapView P.arch P.prog (R.T.st (j + 1)) := by
-            rw [x86]
-            exact MachEv.heapView_congr (by rw [← x86]; exact hregs9 _ (by rw [x86]; decide))
-              (by rw [← x86]; exact hregs9 _ (by rw [x86]; decide)) hmem9
-          rw [hhome]
-          refine ⟨⟨h1.keep, ?_, ?_⟩, h2⟩
-          · intro i0 r0 v0 hi0 hr0 hrow0 hloc0 hv0
-            rw [hview]
-            exact h1.root i0 r0 v0 hi0 hr0 hrow0 hloc0 hv0
-          · intro i0 l0 v0 hi0 hrow0 hloc0 hv0
-            rw [hview]
-            exact h1.move i0 l0 v0 hi0 hrow0 hloc0 hv0)
+              MachEv.heapView P.arch P.prog (R.T.st (j + 1)) :=
+            MachEv.heapView_congr hmem9 hproc9 (hregs9 _ (by rw [x86]; decide))
+          refine ⟨⟨h1.keep, ?_⟩, h2⟩
+          intro i0 r0 v0 hi0 hr0 hrow0 hloc0 hv0
+          rw [hview]
+          exact h1.root i0 r0 v0 hi0 hr0 hrow0 hloc0 hv0)
     · exact stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [Ks.terms]; nofun) (by rw [Ks.terms]; rfl) sat_k
         ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩
         (fun a sa ka => ka) stack pk hst' (fun _ => hhd') free (.of_eq rfl) (fun _ _ => by exact ⟨rfl, rfl, rfl⟩)
