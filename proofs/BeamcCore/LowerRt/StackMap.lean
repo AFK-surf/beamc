@@ -5859,6 +5859,60 @@ def lower_rt.wide_fails_plain_loop0
 def lower_rt.wide_fails_plain (f : ssa.SsaFunction) : Result Bool := do
   lower_rt.wide_fails_plain_loop0 f true 0#usize
 
+/-- [beamc_core::lower_rt::entry_charges]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.entry_charges (f : ssa.SsaFunction) : Result Bool := do
+  let b ← alloc.vec.Vec.is_empty f.blocks
+  if b
+  then ok false
+  else
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks 0#usize
+    let b1 ← alloc.vec.Vec.is_empty sb.instrs
+    if b1
+    then ok false
+    else
+      let si ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaInstr) sb.instrs 0#usize
+      match si with
+      | ssa.SsaInstr.ConstSmall _ _ => ok false
+      | ssa.SsaInstr.ConstAtom _ _ => ok false
+      | ssa.SsaInstr.ConstNil _ => ok false
+      | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+      | ssa.SsaInstr.BoxI64 _ _ => ok false
+      | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+      | ssa.SsaInstr.Add _ _ _ _ => ok false
+      | ssa.SsaInstr.Sub _ _ _ _ => ok false
+      | ssa.SsaInstr.Mul _ _ _ _ => ok false
+      | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+      | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+      | ssa.SsaInstr.CmpEq _ _ _ => ok false
+      | ssa.SsaInstr.CmpLt _ _ _ => ok false
+      | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+      | ssa.SsaInstr.TupleGet _ _ _ => ok false
+      | ssa.SsaInstr.MakeCons _ _ _ => ok false
+      | ssa.SsaInstr.ConsHead _ _ => ok false
+      | ssa.SsaInstr.ConsTail _ _ => ok false
+      | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+      | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+      | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+      | ssa.SsaInstr.Send _ _ _ _ => ok false
+      | ssa.SsaInstr.RecvPeek _ _ => ok false
+      | ssa.SsaInstr.RecvWait _ _ => ok false
+      | ssa.SsaInstr.RecvRemove => ok false
+      | ssa.SsaInstr.RedsCheck cost =>
+        if cost > 0#u32
+        then ok true
+        else ok false
+      | ssa.SsaInstr.HeapCheck _ => ok false
+      | ssa.SsaInstr.Line _ => ok false
+      | ssa.SsaInstr.ConstLiteral _ _ => ok false
+      | ssa.SsaInstr.MakeFun _ _ _ => ok false
+      | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+      | ssa.SsaInstr.Prim _ _ _ _ => ok false
+
 /-- [beamc_core::lower_rt::lower_split_function_mode]:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.lower_split_function_mode
@@ -5892,38 +5946,23 @@ def lower_rt.lower_split_function_mode
         let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
         match cf3 with
         | core.ops.control_flow.ControlFlow.Continue _ =>
-          let lv ← lower_rt.compute_liveness with_heap1
-          let webs ← lower_rt.bs_webs_lv with_heap1 lv
-          let r4 ← lower_rt.verify_heap_checks_w with_heap1 webs
-          let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
-          match cf4 with
-          | core.ops.control_flow.ControlFlow.Continue _ =>
-            let b2 ← alloc.vec.Vec.is_empty with_heap1.blocks
-            if b2
-            then
-              let safepoints ←
-                lower_rt.compute_safepoints_w with_heap1 lv webs
-              let s := alloc.vec.Vec.deref safepoints
-              let r5 ←
-                lower_rt.stackmap_check.verify_lower_rt with_heap1 lv webs s
-              let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
-              match cf5 with
-              | core.ops.control_flow.ControlFlow.Continue _ =>
-                ok (core.result.Result.Ok { ssa := with_heap1, safepoints })
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  lower_rt.LowFunction (core.convert.FromSame CompileError)
-                  residual
-            else
-              let s ← lower_rt.Liveness.live_in lv 0#usize
-              let b3 ← core.slice.Slice.is_empty s
+          let b2 ← lower_rt.entry_charges with_heap1
+          if b2
+          then
+            let lv ← lower_rt.compute_liveness with_heap1
+            let webs ← lower_rt.bs_webs_lv with_heap1 lv
+            let r4 ← lower_rt.verify_heap_checks_w with_heap1 webs
+            let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+            match cf4 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              let b3 ← alloc.vec.Vec.is_empty with_heap1.blocks
               if b3
               then
                 let safepoints ←
                   lower_rt.compute_safepoints_w with_heap1 lv webs
-                let s1 := alloc.vec.Vec.deref safepoints
+                let s := alloc.vec.Vec.deref safepoints
                 let r5 ←
-                  lower_rt.stackmap_check.verify_lower_rt with_heap1 lv webs s1
+                  lower_rt.stackmap_check.verify_lower_rt with_heap1 lv webs s
                 let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
                 match cf5 with
                 | core.ops.control_flow.ControlFlow.Continue _ =>
@@ -5933,14 +5972,39 @@ def lower_rt.lower_split_function_mode
                     lower_rt.LowFunction (core.convert.FromSame CompileError)
                     residual
               else
-                let ce ←
-                  lower_rt.err (toStr
-                    "value used before definition on some path")
-                ok (core.result.Result.Err ce)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              lower_rt.LowFunction (core.convert.FromSame CompileError)
-              residual
+                let s ← lower_rt.Liveness.live_in lv 0#usize
+                let b4 ← core.slice.Slice.is_empty s
+                if b4
+                then
+                  let safepoints ←
+                    lower_rt.compute_safepoints_w with_heap1 lv webs
+                  let s1 := alloc.vec.Vec.deref safepoints
+                  let r5 ←
+                    lower_rt.stackmap_check.verify_lower_rt with_heap1 lv webs
+                      s1
+                  let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+                  match cf5 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    ok (core.result.Result.Ok
+                      { ssa := with_heap1, safepoints })
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      lower_rt.LowFunction (core.convert.FromSame CompileError)
+                      residual
+                else
+                  let ce ←
+                    lower_rt.err (toStr
+                      "value used before definition on some path")
+                  ok (core.result.Result.Err ce)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                lower_rt.LowFunction (core.convert.FromSame CompileError)
+                residual
+          else
+            let ce ←
+              lower_rt.err (toStr
+                "missing positive reduction check at function entry")
+            ok (core.result.Result.Err ce)
         | core.ops.control_flow.ControlFlow.Break residual =>
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             lower_rt.LowFunction (core.convert.FromSame CompileError) residual
@@ -6025,64 +6089,47 @@ def lower_rt.program_all_atom_id (prog : ssa.SsaProgram) : Result Std.U32 := do
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.low_program_from_loop.body
-  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
-  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
-  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
-  (v5 : alloc.vec.Vec ssa.SsaRecordDef)
-  (functions : alloc.vec.Vec lower_rt.LowFunction) (i : Std.Usize) :
-  Result (ControlFlow Std.Usize (core.result.Result lower_rt.LowProgram
-    CompileError))
+  (v : alloc.vec.Vec ssa.SsaFunction)
+  (functions : alloc.vec.Vec lower_rt.LowFunction) (ids : Bool)
+  (charged : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Bool × Std.Usize) (Bool × Bool))
   := do
-  let i1 := alloc.vec.Vec.len v1
+  let i1 := alloc.vec.Vec.len v
   if i < i1
   then
     let sf ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        ssa.SsaFunction) v1 i
+        ssa.SsaFunction) v i
     let i2 := sf.id
     let i3 ← lift (UScalar.cast .Usize i2)
-    if i3 != i
-    then
-      let ce ← lower_rt.err (toStr "function id does not match its index")
-      ok (done (core.result.Result.Err ce))
-    else let i4 ← i + 1#usize
-         ok (cont i4)
-  else
-    let v6 ←
-      alloc.vec.CloneVec.clone alloc.string.String.Insts.CoreCloneClone v
-    let v7 ←
-      alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U32 × Std.U32 ×
-        ssa.FuncId)) v2
-    let v8 ← alloc.vec.CloneVec.clone ssa.LitNode.Insts.CoreCloneClone v3
-    let v9 ← alloc.vec.CloneVec.clone ssa.FuncId.Insts.CoreCloneClone v4
-    let v10 ←
-      alloc.vec.CloneVec.clone ssa.SsaRecordDef.Insts.CoreCloneClone v5
-    ok (done (core.result.Result.Ok
-      {
-        atom_table := v6,
-        functions,
-        exports := v7,
-        literals := v8,
-        on_load := v9,
-        records := v10
-      }))
+    let ids1 ← if i3 != i
+                 then ok false
+                 else ok ids
+    let lf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        lower_rt.LowFunction) functions i
+    let b ← lower_rt.entry_charges lf.ssa
+    let charged1 ← if b
+                     then ok charged
+                     else ok false
+    let i4 ← i + 1#usize
+    ok (cont (ids1, charged1, i4))
+  else ok (done (ids, charged))
 
 /-- [beamc_core::lower_rt::low_program_from]: loop 0:
     Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
 def lower_rt.low_program_from_loop
-  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
-  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
-  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
-  (v5 : alloc.vec.Vec ssa.SsaRecordDef)
-  (functions : alloc.vec.Vec lower_rt.LowFunction) (i : Std.Usize) :
-  Result (core.result.Result lower_rt.LowProgram CompileError)
+  (v : alloc.vec.Vec ssa.SsaFunction)
+  (functions : alloc.vec.Vec lower_rt.LowFunction) (ids : Bool)
+  (charged : Bool) (i : Std.Usize) :
+  Result (Bool × Bool)
   := do
   loop
-    (fun i1 => lower_rt.low_program_from_loop.body v v1 v2 v3 v4 v5 functions
-      i1)
-    i
+    (fun (ids1, charged1, i1) => lower_rt.low_program_from_loop.body v
+      functions ids1 charged1 i1)
+    (ids, charged, i)
 
 /-- [beamc_core::lower_rt::low_program_from]:
     Source: 'crates/beamc-core/src/lower_rt.rs'
@@ -6099,8 +6146,43 @@ def lower_rt.low_program_from
       lower_rt.err (toStr "lowered function count does not match the program")
     ok (core.result.Result.Err ce)
   else
-    lower_rt.low_program_from_loop prog.atom_table prog.functions prog.exports
-      prog.literals prog.on_load prog.records functions 0#usize
+    let (ids, charged) ←
+      lower_rt.low_program_from_loop prog.functions functions true true 0#usize
+    if ids
+    then
+      if charged
+      then
+        let v ←
+          alloc.vec.CloneVec.clone alloc.string.String.Insts.CoreCloneClone
+            prog.atom_table
+        let v1 ←
+          alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U32 × Std.U32
+            × ssa.FuncId)) prog.exports
+        let v2 ←
+          alloc.vec.CloneVec.clone ssa.LitNode.Insts.CoreCloneClone
+            prog.literals
+        let v3 ←
+          alloc.vec.CloneVec.clone ssa.FuncId.Insts.CoreCloneClone prog.on_load
+        let v4 ←
+          alloc.vec.CloneVec.clone ssa.SsaRecordDef.Insts.CoreCloneClone
+            prog.records
+        ok (core.result.Result.Ok
+          {
+            atom_table := v,
+            functions,
+            exports := v1,
+            literals := v2,
+            on_load := v3,
+            records := v4
+          })
+      else
+        let ce ←
+          lower_rt.err (toStr
+            "missing positive reduction check at function entry")
+        ok (core.result.Result.Err ce)
+    else
+      let ce ← lower_rt.err (toStr "function id does not match its index")
+      ok (core.result.Result.Err ce)
 
 /-- [beamc_core::lower_rt::export_rows_arity]: loop body 0:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
