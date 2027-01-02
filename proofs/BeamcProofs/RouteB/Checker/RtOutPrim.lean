@@ -837,17 +837,23 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     rw [fk]
     exact retSite_of F.table hg nx K cl.atOp ops st
   · rintro ⟨q, hq, hres⟩
-    have hqp : q.val + 6 = cl.pos.val := by
-      have hpc : (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val := rfl
-      omega
     have hfn : (movePc (R.T.st k.1) cl.pos.val).func = g := fk
     rw [hfn] at hres
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hjcc, -, -⟩ :=
+    obtain ⟨hopM, -, -, -, -, -, -, -, -, hlbl, -, -, -, -⟩ :=
       BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hres
-    rw [hqp] at hjcc
-    have := cl.atOp.symm.trans hjcc
-    rw [hcop] at this
-    cases this
+    rcases hq with hq | hq
+    · have hqp : q.val = cl.pos.val := by
+        have hpc : (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val := rfl
+        omega
+      rw [hqp, cl.atOp] at hopM
+      rw [hcop] at hopM
+      cases hopM
+    · have hqp : q.val + 4 = cl.pos.val := by
+        have hpc : (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val := rfl
+        omega
+      rw [hqp, cl.atOp] at hlbl
+      rw [hcop] at hlbl
+      cases hlbl
       (by rw [hqp]; exact K.jcc) hlp0 F.table.below F.table.uniq K.prop
   · exact reRaise_raises S hg Q safe nh1 named
 
