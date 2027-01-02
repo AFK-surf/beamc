@@ -1665,8 +1665,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
               rcases hm_f with hf' | hr'
               · exact noFail_op ho5_m (fun _ _ h => by cases h) hf'
               · rcases hr' with ⟨_, hopr⟩
-                change P.prog.opAt (R.T.st (ir + 5)).func (R.T.st (ir + 5)).m.pc = _ at hopr
-                rw [e5', e4', e3, e2, h1, at_g, oj] at hopr; cases hopr
+                change opOf P (R.T.st (ir + 5)) = _ at hopr
+                rw [ho5_m] at hopr; cases hopr
         have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
           have h := atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk frE
           rwa [show k' = (k'.1, 0) from Prod.ext rfl hk2] at h
@@ -1752,7 +1752,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
                 have hmi' : ir < m := by rw [hi_eq]; exact hmi
                 obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) htrR hmi' (by omega)
                 rcases h5 with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl, -⟩ | ⟨_, rfl⟩ <;>
-                  simp [MachEv.AbiTable.calleeAt, hom])
+                  (change P.prog.opAt (R.T.st m).func (R.T.st m).m.pc = _ at hom
+                   simp [MachEv.AbiTable.calleeAt, hom]))
         have excE : ∀ e', some e = some e' → MachEv.ExcOf P.arch abiReal P.prog (R.T.st k'.1) e' ∧ e'.stacktrace = .nil := by
           rintro _ ⟨rfl⟩
           have hm_k : (R.T.st k'.1).m.mem = (R.T.st (ir + 1)).m.mem := by rw [hki6, e6', e5', e4', e3, e2]; rfl
@@ -1870,7 +1871,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         exact .returned land (homeCsr P.arch P.prog (asBack (R.T.st k'.1) MachEv.theNonValue (cl.pos.val + 1)))
           (runs_raised (ret := MachEv.theNonValue) R0 S hg hI H (BeamcProofs.RouteB.Checker.CallResume.notArith_func hcop)
             (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop)
-            run stop bifRow md safe naX buX threwX nv flX.1 flX.2 ahX modX sameX hev after tgt) ent
+            run stop bifRow md safe naX buX threwX rfl flX.1 flX.2 ahX modX sameX hev after tgt) ent
       | false =>
       have noTramp : mach_verify.segprod.resolver_tramp_at cl.pA (P.W g).mf cl.pos ≠ ok true := htrF rfl
       have reprX : ArgsRepr (heapView (P.X g).arch (P.X g).prog (movePc (R.T.st k.1) cl.pos.val))
