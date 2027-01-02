@@ -1206,24 +1206,25 @@ theorem emptyPos_macro
         cases hcall_i
       by_cases hinh : InHandler P τ.st (j + 1)
       · obtain ⟨i0, h1', h2', hr, hz⟩ := hinh
-        rcases Nat.lt_or_ge (i0 + 9) k' with hlt9 | hge9
-        · have hj8 := ((MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hr hz).2.2 rfl).1
-          exact (nB (i0 + 9) (by omega) hlt9 (b_of_handler hj8)).elim
-        · rcases Nat.lt_or_ge i0 j with hi0 | hi0
-          · rcases Nat.lt_or_ge i' (i0 + 8) with hlt8 | hge8
-            · have := (MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hr hz).1
-              have := hclA.1; omega
-            · have hi'_eq : i' = i0 + 8 := by omega
-              subst hi'_eq
-              obtain ⟨hj8, -⟩ := (MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hr hz).2.2 rfl
-              obtain ⟨q', -, -, hp8, -, -, hres', -, -⟩ := hj8
-              obtain ⟨-, h5_i, q_i, hqi_val, ⟨_, hcall_i⟩, -⟩ := hclA
-              have hqi_eq : q_i.val = q'.val + 1 := by omega
-              obtain ⟨hcmp', -, -, -, -, -, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres'
-              rw [hqi_eq, hcmp'] at hcall_i
-              cases hcall_i
-          · obtain rfl : i0 = j := by omega
-            exact (hnh ⟨hr, hz⟩).elim
+        have hk'9 : k' = i0 + 9 := by
+          have hge : i0 + 9 ≤ k' := by
+            by_contra hlt9
+            exact nhnd ⟨i0, by omega, by omega, hr, hz⟩
+          by_contra hne9
+          have hgt : i0 + 9 < k' := by omega
+          have hj8 := ((MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hr hz).2.2 rfl).1
+          exact (nB (i0 + 9) (by omega) hgt (b_of_handler hj8)).elim
+        have hi'_eq : i' = i0 + 8 := by omega
+        subst hi'_eq
+        obtain ⟨hj8, -⟩ := (MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hr hz).2.2 rfl
+        obtain ⟨q', -, -, hp8, -, -, hres', -, -⟩ := hj8
+        obtain ⟨-, h5_i, q_i, hqi_val, ⟨_, hcall_i⟩, -⟩ := hclA
+        have hqi_eq : q_i.val = q'.val + 1 := by
+          have : (τ.st (i0 + 8)).m.pc = q'.val + 6 := hp8
+          omega
+        obtain ⟨hcmp', -, -, -, -, -, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres'
+        rw [hqi_eq, hcmp'] at hcall_i
+        cases hcall_i
       exact (nB _ (by omega) hlt' (b_of_produced hpr_j hst hw hnh hinh)).elim
     have hclA_orig := hclA
     obtain ⟨⟨cond, l, hop', hst0⟩, -⟩ := hclA_orig
@@ -1719,7 +1720,7 @@ theorem notCut_macro
             | none => simp [opOf, MachEv.Prog.opAt, hf'] at hjcc_op
           obtain ⟨q', -, hmv⟩ := BeamcProofs.RouteB.Checker.BranchHopOf.step_jccTaken hops hjcc_op hcond hst8
           rw [hmv]
-        exact (na (.inr (.inr (.inr (.inr ⟨i0 + 8, by omega, hhj, by rw [hk'9]; exact hfl⟩))))).elim
+        exact (na (.inr (.inr (.inr (.inr ⟨i0 + 8, by omega, hhj, hfl⟩))))).elim
       · exact (nB _ (by omega) h (b_of_produced hpr hst hw hnh hinh)).elim
     · omega
   subst hk'
