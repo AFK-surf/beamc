@@ -987,6 +987,28 @@ private theorem barrier_key_prim_eq {dsts : alloc.vec.Vec BeamcCore.Opt.ssa.ValI
           · exact h
         · exact h
       · exact h
+    have kill_b2_inner : ∀ {b2 : Bool},
+        (if b2 = true then
+            if core.option.Option.is_none exc = true then do
+              let i4 ← lift (UScalar.cast .U64 lower_rt.BSM_GET_TAIL)
+              let imm1 ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U64) i4
+              let imm2 ← alloc.vec.Vec.push imm1 0#u64
+              let imm3 ← alloc.vec.Vec.push imm2 0#u64
+              ok (some (certcheck_mach.path_check.B_BS_MATCH, imm3, alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId))
+            else T
+          else T) = ok (some (certcheck_mach.path_check.B_PRIM, imm, kargs)) →
+        T = ok (some (certcheck_mach.path_check.B_PRIM, imm, kargs)) := by
+      intro b2 h
+      split at h
+      · split at h
+        · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          have e := Result.ok_injective h; simp only [Option.some.injEq, Prod.mk.injEq] at e
+          exact absurd e.1 (by unfold certcheck_mach.path_check.B_BS_MATCH certcheck_mach.path_check.B_PRIM; decide)
+        · exact h
+      · exact h
     split at hk
     · split at hk
       · split at hk
@@ -994,9 +1016,9 @@ private theorem barrier_key_prim_eq {dsts : alloc.vec.Vec BeamcCore.Opt.ssa.ValI
           · obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
             have e := Result.ok_injective hk; simp only [Option.some.injEq, Prod.mk.injEq] at e
             exact absurd e.1 (by unfold certcheck_mach.path_check.B_BS_START certcheck_mach.path_check.B_PRIM; decide)
-          · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2 hk
-        · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2 hk
-      · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2 hk
+          · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2_inner hk
+        · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2_inner hk
+      · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2_inner hk
     · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2 hk
   obtain ⟨b, hb, tail⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp tail
   cases b with
