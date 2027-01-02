@@ -596,19 +596,28 @@ theorem tgt_event_terms_val_origin (R : BeamcProofs.SsaSym.W.Reads)
       ∃ bar ∈ ps1.bars.val, w ∈ bar.results.val := by
   cases ev with
   | Bad c => simp [certcheck_mach.path_check.tgt_event] at hte
-  | Fail c => simp [certcheck_mach.path_check.tgt_event] at hte
+  | Fails step fails failed =>
+    unfold certcheck_mach.path_check.tgt_event at hte
+    simp only at hte
+    obtain ⟨_, -, hte⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hte
+    obtain ⟨_, -, hte⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hte
+    rw [ite_eq_iff] at hte
+    rcases hte with ⟨-, hte⟩ | ⟨-, hte⟩
+    · have e := Result.ok_injective hte
+      simp only [Prod.mk.injEq] at e
+      exact absurd e.1.1 (by simp [certcheck.CC_END, opt_verify.VALID])
+    · have e := Result.ok_injective hte
+      simp only [Prod.mk.injEq] at e
+      exact .inl ⟨by rw [← e.2.2.1]; exact hw, by rw [← e.2.1]; exact hval⟩
   | End => simp [certcheck_mach.path_check.tgt_event] at hte
   | Branch cond ch tgt =>
     unfold certcheck_mach.path_check.tgt_event at hte
     simp only at hte
-    have e : ar2 = ar ∧ st2 = st := by
-      repeat (first
-        | (obtain ⟨_, -, hte⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hte)
-        | (split at hte <;> try (simp at hte)))
-      have h' := Result.ok_injective hte
-      simp only [Prod.mk.injEq] at h'
-      exact ⟨h'.2.1.symm, h'.2.2.1.symm⟩
-    exact .inl ⟨by rwa [← e.2], by rwa [← e.1]⟩
+    obtain ⟨_, -, hte⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hte
+    obtain ⟨_, -, hte⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hte
+    have e := Result.ok_injective hte
+    simp only [Prod.mk.injEq] at e
+    exact .inl ⟨by rw [← e.2.2.1]; exact hw, by rw [← e.2.1]; exact hval⟩
   | Gc k =>
     obtain ⟨har, hst⟩ := tgt_event_gc_eq hte
     exact .inl ⟨by rwa [← hst], by rwa [← har]⟩
