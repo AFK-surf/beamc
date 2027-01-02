@@ -1179,7 +1179,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   have hreadZ' : ReadableSub z'.2.1 z.2.1 := fun w hw => by
     obtain ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
     rw [hzp] at hw
-    have hw2 := (hcl.2.2 w hw).1
+    have hw2 := (hcl.2.2.1 w hw).1
     rw [hsh, hreadP] at hw2
     exact hw2
   refine ⟨t'.val, 0, z'.1, z'.2.1, Es, .refl _, sync, by rw [hbars, hq, hn]; simp, md', by rw [pc', Nat.add_zero], by
