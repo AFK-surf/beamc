@@ -97,8 +97,9 @@ theorem terms_val_of_apply_src_projs
 to `st.terms`, modulo the pre-barrier `barrier_gc_step`. -/
 theorem terms_val_of_finish_barrier {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {s : opt_verify.seg.Segment} {st st' : certcheck_mach.MState}
-    {step : Std.U32} {results terms : Slice Std.U32} {cur cur' : certcheck_mach.Cursor}
+    {step : Std.U32} {results terms : Aeneas.Std.Slice Std.U32} {cur cur' : certcheck_mach.Cursor}
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    {w v : Std.U32}
     (hgc_val : ∀ stp c ar1 st1 ws, s.steps.val[step.val]? = some stp →
       certcheck_mach.barrier_gc_step ar st stp.kind ws = ok (some c, ar1, st1) →
       ∀ w v, w ∈ st1.terms.val → ar1.nodes.val[w.val]? = some (.Val v) →
@@ -109,15 +110,18 @@ theorem terms_val_of_finish_barrier {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hlt_w : ∀ stp c ar1 st1 ws, s.steps.val[step.val]? = some stp →
       certcheck_mach.barrier_gc_step ar st stp.kind ws = ok (some c, ar1, st1) →
       w.val < ar1.nodes.val.length)
-    {w v : Std.U32} (hw : w ∈ st'.terms.val) (hval : ar'.nodes.val[w.val]? = some (.Val v)) :
+    (hw : w ∈ st'.terms.val) (hval : ar'.nodes.val[w.val]? = some (.Val v)) :
     (w ∈ st.terms.val ∧ ar.nodes.val[w.val]? = some (.Val v)) ∨ w ∈ terms.val := by
   unfold certcheck_mach.finish_barrier at h
-  obtain ⟨i, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨i, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨stp, hstp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨hil, estp⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hstp
   have hstps : s.steps.val[step.val]? = some stp := by
-    have : i.val = step.val := by simp
-    exact by rw [← this]; exact (List.getElem?_eq_some_iff.mpr ⟨hil, estp.symm⟩)
+    have hiv : i.val = step.val := by
+      have : i = UScalar.cast .Usize step := Result.ok_injective hi
+      subst this; simp
+    rw [← hiv]
+    exact List.getElem?_eq_some_iff.mpr ⟨hil, estp.symm⟩
   try dsimp only at h
   obtain ⟨bw, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases bw with
@@ -161,7 +165,9 @@ theorem terms_val_of_finish_barrier {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
                 obtain ⟨ss1, hss1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
                 obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
                 cases Result.ok_injective step
-                exact (BeamcProofs.CertCheck.FinishBarrier.apply_write_terms hss1).trans htm
+                unfold certcheck_mach.reg_set certcheck_mach.ctx_slot_set at hss1
+                try rw [← htm]
+                all_goals (split at hss1 <;> simp_all [BeamcProofs.Ssa.bind_eq_ok])
               · cases Result.ok_injective step
             · cases Result.ok_injective step
           · rintro ⟨a, ss, j⟩ y' htm step
