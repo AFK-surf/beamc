@@ -8125,4 +8125,153 @@ theorem callExt_done_drain_of_bif
     rw [hiD]
     exact hdone
 
+/-- `FullMachine.invokeExport` returning `.stuck` is preserved identically under `drainState`
+whenever any resolved `.builtin` `callBif` commutes with `drainProc`. -/
+theorem invokeExport_stuck_drain_of_bif
+    {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
+    {s : FullMachine.State World} {modAtom funAtom : Nat}
+    {args : List FullVal} {mode : FullMachine.CallMode}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hbif : ∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+      (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+      s1.currentModule = s.currentModule →
+      s1.process.pid = s.process.pid →
+      s1.process.world = s.process.world →
+      s1.process.mailbox = s.process.mailbox →
+      exports m f xs.length = .builtin →
+      runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+      runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+        (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr))
+    (hstuck : FullMachine.invokeExport runtime exports funs s modAtom funAtom args mode = .stuck) :
+    FullMachine.invokeExport runtime exports funs (drainState s pending w')
+      modAtom funAtom args mode = .stuck := by
+  have hcharge : ∀ cost,
+      ((drainState s pending w').charge runtime cost).1 = (s.charge runtime cost).1 ∧
+      ((drainState s pending w').charge runtime cost).2 =
+        drainState (s.charge runtime cost).2 pending w' := by
+    intro cost
+    exact ⟨rfl, by simp [FullMachine.State.charge, drainState, drainProc]⟩
+  unfold FullMachine.invokeExport at hstuck ⊢
+  by_cases ha : runtime.isApply modAtom funAtom args.length = true
+  · simp only [ha, ↓reduceIte] at hstuck ⊢
+    cases hu : FullMachine.unwrapApply runtime modAtom funAtom args with
+    | call m f xs evs cost =>
+      rw [hu] at hstuck
+      dsimp only at hstuck ⊢
+      obtain ⟨h1, h2⟩ := hcharge cost
+      rw [h1, h2]
+      have hcp : (s.charge runtime cost).2.process.pid = s.process.pid := by
+        simp [FullMachine.State.charge]
+      have hcw : (s.charge runtime cost).2.process.world = s.process.world := by
+        simp [FullMachine.State.charge]
+      have hcm : (s.charge runtime cost).2.process.mailbox = s.process.mailbox := by
+        simp [FullMachine.State.charge]
+      have hcmod : (s.charge runtime cost).2.currentModule = s.currentModule := by
+        simp [FullMachine.State.charge]
+      cases hi : FullMachine.invokeResolved runtime exports (s.charge runtime cost).2 m f xs mode with
+      | next _ _ => simp [hi, TracedStep.prepend] at hstuck
+      | blocked _ _ => simp [hi, TracedStep.prepend] at hstuck
+      | done _ _ => simp [hi, TracedStep.prepend] at hstuck
+      | stuck =>
+        rw [hi] at hstuck
+        have hiD := invokeResolved_stuck_drain_of_bif
+          (fun out proc tr hexp hc => hbif _ m f xs out proc tr hcmod hcp hcw hcm hexp hc) hi
+        rw [hiD]
+        exact hstuck
+    | localFun funVal m index arity captures xs evs cost =>
+      rw [hu] at hstuck
+      dsimp only at hstuck ⊢
+      obtain ⟨h1, h2⟩ := hcharge cost
+      rw [h1, h2]
+      cases he : FullMachine.enterLocalFun runtime funs (s.charge runtime cost).2
+          funVal m index arity captures xs mode with
+      | next _ _ => simp [he, TracedStep.prepend] at hstuck
+      | blocked _ _ => simp [he, TracedStep.prepend] at hstuck
+      | done _ _ => simp [he, TracedStep.prepend] at hstuck
+      | stuck =>
+        rw [he] at hstuck
+        have heD : FullMachine.enterLocalFun runtime funs
+            (drainState (s.charge runtime cost).2 pending w')
+            funVal m index arity captures xs mode = .stuck := by
+          unfold FullMachine.enterLocalFun at he ⊢
+          by_cases hlen : xs.length ≠ arity
+          · simp only [hlen, ne_eq, not_false_eq_true, ↓reduceIte, FullMachine.State.raise] at he ⊢
+            exact unwind_stuck_drain he
+          · simp only [hlen, ne_eq, not_not, ↓reduceIte] at he ⊢
+            cases hf : funs m index with
+            | none =>
+              simp only [hf, FullMachine.State.raise] at he ⊢
+              exact unwind_stuck_drain he
+            | some entry =>
+              simp only [hf] at he ⊢
+              by_cases hsig : entry.signature = ⟨arity, captures.length⟩
+              · simp only [hsig, ↓reduceIte, FullMachine.enterCall] at he ⊢
+                cases mode <;> simp at he <;> (cases hst : (s.charge runtime cost).2.stack <;> simp [hst] at he)
+              · simp only [hsig, ↓reduceIte, FullMachine.State.raise] at he ⊢
+                exact unwind_stuck_drain he
+        rw [heD]
+        exact hstuck
+    | raise exc evs cost =>
+      rw [hu] at hstuck
+      dsimp only at hstuck ⊢
+      obtain ⟨h1, h2⟩ := hcharge cost
+      rw [h1, h2]
+      cases hres : (s.charge runtime cost).2.raise exc with
+      | next _ _ => simp [hres, TracedStep.prepend] at hstuck
+      | blocked _ _ => simp [hres, TracedStep.prepend] at hstuck
+      | done _ _ => simp [hres, TracedStep.prepend] at hstuck
+      | stuck =>
+        rw [hres] at hstuck
+        have hresD := unwind_stuck_drain (pending := pending) (w' := w') hres
+        dsimp only [FullMachine.State.raise, drainState] at hresD ⊢
+        rw [hresD]
+        exact hstuck
+  · simp only [ha, Bool.false_eq_true, ↓reduceIte] at hstuck ⊢
+    exact invokeResolved_stuck_drain_of_bif
+      (fun out proc tr hexp hc => hbif s modAtom funAtom args out proc tr rfl rfl rfl rfl hexp hc) hstuck
+
+/-- `FullMachine.callExt` returning `.stuck` is preserved identically under `drainState`. -/
+theorem callExt_stuck_drain_of_bif
+    {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
+    {s : FullMachine.State World} {modAtom funAtom : Nat}
+    {args : List FullVal} {mode : FullMachine.CallMode}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hbif : ∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+      (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+      s1.currentModule = s.currentModule →
+      s1.process.pid = s.process.pid →
+      s1.process.world = s.process.world →
+      s1.process.mailbox = s.process.mailbox →
+      exports m f xs.length = .builtin →
+      runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+      runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+        (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr))
+    (hstuck : FullMachine.callExt runtime exports funs s modAtom funAtom args mode = .stuck) :
+    FullMachine.callExt runtime exports funs (drainState s pending w')
+      modAtom funAtom args mode = .stuck := by
+  have hcd1 : ((drainState s pending w').charge runtime 1).1 = (s.charge runtime 1).1 := rfl
+  have hcd2 : ((drainState s pending w').charge runtime 1).2 =
+      drainState (s.charge runtime 1).2 pending w' := by
+    simp [FullMachine.State.charge, drainState, drainProc]
+  unfold FullMachine.callExt at hstuck ⊢
+  dsimp only at hstuck ⊢
+  rw [hcd1, hcd2]
+  cases hi : FullMachine.invokeExport runtime exports funs (s.charge runtime 1).2
+      modAtom funAtom args mode with
+  | next _ _ => simp [hi, TracedStep.prepend] at hstuck
+  | blocked _ _ => simp [hi, TracedStep.prepend] at hstuck
+  | done _ _ => simp [hi, TracedStep.prepend] at hstuck
+  | stuck =>
+    rw [hi] at hstuck
+    have hiD := invokeExport_stuck_drain_of_bif
+      (fun s1 m f xs out proc tr hmod hpid hworld hmb hexp hc =>
+        hbif s1 m f xs out proc tr
+          (hmod.trans (by simp [FullMachine.State.charge]))
+          (hpid.trans (by simp [FullMachine.State.charge]))
+          (hworld.trans (by simp [FullMachine.State.charge]))
+          (hmb.trans (by simp [FullMachine.State.charge]))
+          hexp hc) hi
+    rw [hiD]
+    exact hstuck
+
 end BeamcProofs.Top.CutEndToEndSync
