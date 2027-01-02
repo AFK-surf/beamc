@@ -281,8 +281,9 @@ theorem leads_call (hf : (τ.st k).func = g) {c : Call (P.W g).mf (P.W g).sigs (
     rcases Nat.lt_or_ge i0 k with h | h
     · exact R.stub ⟨i0, sb, h, hat, fun m a b => nobk m a (by omega)⟩
     · exact onGoto_noStub (hgo i0 h hi0).goto sb hat
-  · rintro ⟨j, h1, h2, rs, -⟩
-    exact hri ⟨j, h1, h2, rs.1⟩
+  · rintro (⟨j, h1, h2, rs, -⟩ | ⟨j, h1, h2, htr⟩)
+    · exact hri ⟨j, h1, .inl ⟨h2, rs.1⟩⟩
+    · exact hri ⟨j, h1, .inr ⟨h2, htr⟩⟩
 
 /-- **At a macro step the walk is past its call's empty first step.** `pos`: `EmptyPos`' second part at
 `(k, E k)`. -/
@@ -517,19 +518,30 @@ theorem notCut_macro
   by_cases hw : InWindow P τ.st (j + 1)
   · -- past a resolver's call
     have hne : j + 1 ≠ k' := fun h => win (h ▸ hw)
-    obtain ⟨i0, h3, h4, rs, h5⟩ := NoTrapRun.window_stays hw (Nat.le_succ j) (show j + 1 ≤ k' - 1 by omega) no
-    refine na (.inr (.inl ⟨⟨i0, rs, ?_⟩, j, hjk, ?_, by rw [hsj]; exact fr⟩))
-    swap
-    · obtain ⟨i1, h6, h7, rs1, -⟩ := hw
-      by_contra h
-      exact nB (i1 + 4) (by omega) (by omega) (.inr (.inr (.inl ⟨i1, rs1, .inl rfl⟩)))
-    by_contra hx
-    refine win ⟨i0, by omega, ?_, rs, fun ht => ?_⟩
-    · by_contra h
-      exact hx (.inl (by omega))
-    · have := h5 ht
-      by_contra h
-      exact hx (.inr ⟨by omega, ht⟩)
+    have hstay := NoTrapRun.window_stays hw (Nat.le_succ j) (show j + 1 ≤ k' - 1 by omega) no
+    rcases hstay with ⟨i0, h3, h4, rs, h5⟩ | ⟨i0, h3, h4, htr⟩
+    · refine na (.inr (.inl ⟨.inl ⟨i0, rs, ?_⟩, j, hjk, ?_, by rw [hsj]; exact fr⟩))
+      swap
+      · obtain ⟨i1, h6, h7, rs1, -⟩ | ⟨i1, h6, h7, htr1⟩ := hw
+        · by_contra h
+          exact nB (i1 + 4) (by omega) (by omega) (.inr (.inr (.inl (.inl ⟨i1, rs1, .inl rfl⟩))))
+        · by_contra h
+          exact nB (i1 + 6) (by omega) (by omega) (.inr (.inr (.inl (.inr ⟨i1, htr1, rfl⟩))))
+      by_contra hx
+      refine win (.inl ⟨i0, by omega, ?_, rs, fun ht => ?_⟩)
+      · by_contra h
+        exact hx (.inl (by omega))
+      · have := h5 ht
+        by_contra h
+        exact hx (.inr ⟨by omega, ht⟩)
+    · refine na (.inr (.inl ⟨.inr ⟨i0, htr, ?_⟩, j, hjk, ?_, by rw [hsj]; exact fr⟩))
+      · by_contra hx
+        exact win (.inr ⟨i0, by omega, by omega, htr⟩)
+      · obtain ⟨i1, h6, h7, rs1, -⟩ | ⟨i1, h6, h7, htr1⟩ := hw
+        · by_contra h
+          exact nB (i1 + 4) (by omega) (by omega) (.inr (.inr (.inl (.inl ⟨i1, rs1, .inl rfl⟩))))
+        · by_contra h
+          exact nB (i1 + 6) (by omega) (by omega) (.inr (.inr (.inl (.inr ⟨i1, htr1, rfl⟩))))
   -- just past the op
   have hk' : k' = j + 1 := by
     rcases Nat.lt_or_ge (j + 1) k' with h | h
