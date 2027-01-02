@@ -69,7 +69,8 @@ theorem bsMatch_row_full :
 /-- A `CallRt .BsStartMatch` step in `one_op` yields a `B_BS_START` barrier from `bs_call`. -/
 theorem bsStart_step {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {pos : Usize} {sp sp' : I64} {start start' on_path on_path' first first' prev prev' sub sub' : Bool}
+    {pos start : Usize} {sp sp' : I64} {on_path on_path' : alloc.vec.Vec U32}
+    {first first' prev prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
     {n0 : U32} {b : U32} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
     {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .BsStartMatch n0) pos sp start on_path first prev sub =
@@ -88,7 +89,8 @@ theorem bsStart_step {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
 /-- A `CallRt .BsMatch` step in `one_op` yields a `B_BS_MATCH` barrier from `bs_call`. -/
 theorem bsMatch_step {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {pos : Usize} {sp sp' : I64} {start start' on_path on_path' first first' prev prev' sub sub' : Bool}
+    {pos start : Usize} {sp sp' : I64} {on_path on_path' : alloc.vec.Vec U32}
+    {first first' prev prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
     {n0 : U32} {b : U32} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
     {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .BsMatch n0) pos sp start on_path first prev sub =
@@ -107,7 +109,7 @@ theorem bsMatch_step {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
 /-! ## `atomTrue` / `atomFalse` facts -/
 
 /-- `ATOM_TRUE` (`(1 << 6) | 0x0B = 75`) encoded in `bs_start_bo_row` matches `MachEv.atomTrue`. -/
-theorem atomTrue_val : ((1#u64 <<< 6) ||| 0x0B#u64).val = 75 := by decide
+theorem atomTrue_val : ((1#u64).bv <<< 6 ||| (0x0B#u64).bv).toNat = 75 := by decide
 
 /-- `ATOM_TRUE` is distinct from `TERM_THE_NON_VALUE`. -/
 theorem atomTrue_ne_theNonValue : MachEv.atomTrue ≠ MachEv.theNonValue := by
