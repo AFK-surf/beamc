@@ -9061,11 +9061,8 @@ theorem fullSsa_execPrim_drain_of_quiet
           simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
           exact hnext.1
         have hfinal : TracedStep.prepend tr
-            (FullMachine.unwind { proc with world := w',
-              mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } exc s.frame s.stack) =
-            .next ev { s' with process := { pid := s'.process.pid, reds := s'.process.reds,
-              heap := s'.process.heap, mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending,
-              world := w' } } := by
+            (FullMachine.unwind { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending } exc s.frame s.stack) =
+            .next ev { s' with process := { pid := s'.process.pid, reds := s'.process.reds, heap := s'.process.heap, mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending, world := w' } } := by
           rw [huD']
           simp only [TracedStep.prepend, htr]
         refine ⟨?_, hpid.trans hpid0, hworld.trans hworld0⟩
