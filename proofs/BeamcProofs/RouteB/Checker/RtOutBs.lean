@@ -1062,7 +1062,7 @@ theorem envDenote_bsStart_next {ar ar' : BeamcProofs.SsaSym.Arena} {E : BeamcPro
     intro w hne
     have hsne : BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry w ≠
         BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry d := fun heq => hne (hslot w heq)
-    simp only [BeamcProofs.Spec.FullMachine.RegFile.write, if_neg hsne]
+    simp only [BeamcProofs.Spec.FullMachine.RegFile.write, if_neg hsne.symm]
   refine ⟨fun w j hw nj => ?_, fun w hw r => ?_, ?_,
     fun w j hw nj => e4 w j (keep ▸ hw) nj,
     fun w j hw nj => ?_⟩
