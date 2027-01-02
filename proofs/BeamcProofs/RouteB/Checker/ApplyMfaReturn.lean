@@ -269,7 +269,7 @@ destination's slot. -/
 def applyCont (s : State World) (dst : Nat) : Continuation := ⟨s.advance.frame, dst, none, none⟩
 
 /-- **What the source pushes at a call with an exception handler edge `h`.** -/
-def applyContH (s : State World) (dst : Nat) (h : Option Nat) : Continuation := ⟨s.advance.frame, dst, h, none⟩
+def applyContH (s : State World) (dst : Nat) (h : Option (List Nat)) : Continuation := ⟨s.advance.frame, dst, h, none⟩
 
 /-- **A call from a `CallApply` that enters a function** (`applyRow_entered`): the caller's frame is kept. -/
 theorem callApplyRow_entered {a pc : Nat} {ys : List FullVal} (row : CallApplyRow X σ b k sb dst m fn us (.atom m₀) (.atom f₀) vs)
