@@ -1521,15 +1521,16 @@ theorem bsStart_landed_bundle
     (fE : (R.T.st k'.1).func = g) (pE : (R.T.st k'.1).m.pc = cl.pos.val + 1)
     (sat : MachEv.RowSat P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog P.runtime P.tbl.signals
       (P.tbl.row (.rt .BsStartMatch)) (R.T.st j) tr (R.T.st k'.1))
+    (hsj : R.T.st j = BeamcProofs.RouteB.Checker.MidState.movePc (R.T.st k.1) cl.pos.val)
     (hereS : BeamcProofs.RouteB.Checker.StoreRun.RunHere P dep (R.T.st j))
-    (homes : ∀ q ∈ P.arch.csrs, BeamcProofs.RouteB.Checker.CutWhole.homeCsr P.arch P.prog (R.T.st k.1) q = eC q)
+    (homes : ∀ q ∈ P.arch.csrs, BeamcProofs.RouteB.Checker.Callee.homeCsr P.arch P.prog (R.T.st k.1) q = eC q)
     (next_of : ∀ land : BeamcProofs.RouteB.Checker.RtcallClause.Landed R g k k',
       (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
       BeamcProofs.CertCheck.CutChecked.EmptyPos (P.X g) (P.W g) R.Cut c (BeamcProofs.RouteB.Checker.push π i (p.choice i)) (i + 1) k') :
     BeamcProofs.RouteB.Checker.RtcallClause.Landed R g k k' ∧
     R.ATrav k0 (i + 1) (k'.1, 0) ∧
     BeamcProofs.RouteB.Checker.CutWhole.EntryCsr P BeamcProofs.Sim.F0.AbiWitness.abiReal
-      (BeamcProofs.RouteB.Checker.CutWhole.homeCsr P.arch P.prog (R.T.st k'.1)) ks (R.T.st k'.1) ∧
+      (BeamcProofs.RouteB.Checker.Callee.homeCsr P.arch P.prog (R.T.st k'.1)) ks (R.T.st k'.1) ∧
     BeamcProofs.RouteB.Checker.CutWhole.Pend P R ks k'.1 ∧
     ((¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
       BeamcProofs.CertCheck.CutChecked.EmptyPos (P.X g) (P.W g) R.Cut c (BeamcProofs.RouteB.Checker.push π i (p.choice i)) (i + 1) k') := by
@@ -1547,6 +1548,7 @@ theorem bsStart_landed_bundle
       (fun j' _ h => by
         rintro ⟨cal, h1, -, h2, -⟩
         rw [h] at h1 h2
+        rw [hsj] at hcal'
         cases Option.some.inj (hcal'.symm.trans h1)
         rw [sem] at h2
         rcases h2 with h2 | ⟨_, _, ho, hy⟩
@@ -1559,9 +1561,9 @@ theorem bsStart_landed_bundle
   have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
     rw [← hk']
     exact BeamcProofs.RouteB.Checker.StayRunsOf.atrav_next S r hg hop trav ep hI hp hx hl arm he
-      ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
+      ⟨land.stub, land.func, land.prop, land.window⟩ fk (by rw [cb.frames, hsj])
   have nx := next_of land
-  have ent' := entry_bsStart S x86 cs rfl hereS hcal' sat homes stack.2.1 ent
+  have ent' := entry_bsStart S x86 cs rfl hereS hcal' next sat homes stack.2.1 ent
   have pend' : BeamcProofs.RouteB.Checker.CutWhole.Pend P R ks k'.1 := by
     obtain ⟨th, un, ex, htbl⟩ := S.tbl
     exact BeamcProofs.RouteB.Checker.Pending.pend_hop (BeamcProofs.RouteB.Checker.Pending.noRestart htbl)
