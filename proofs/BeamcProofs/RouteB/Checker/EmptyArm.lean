@@ -163,7 +163,7 @@ theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv.
       exact leadCall_of F.code hop hfi hpi (I.ok _ _ hc)
   · by_cases htr : ∃ r, i = r + 2 ∧ TrampRaised P st r
     · obtain ⟨r, rfl, htr⟩ := htr
-      exact hw (window_stays (.inr ⟨r, by omega, by omega, htr⟩) (by omega) hlt no)
+      exact (hw (window_stays (.inr ⟨r, by omega, by omega, htr⟩) (by omega) hlt no)).elim
     · exact (no (i + 1) (by omega) hlt (b_of_unwind hu htr)).elim
 
 /-- **At an empty step the walk is at no `Branch`.** -/
