@@ -1827,7 +1827,7 @@ theorem notCut_macro
             have ho2 : P.prog.opAt (τ.st (i0 + 2)).func (τ.st (i0 + 2)).m.pc = some (.Jcc .Eq l_rerr0) := by
               rw [f2, p2, at0, hq0]; exact hj10
             have hcond2 : (τ.st (i0 + 2)).m.condition .Eq = some true := by
-              rw [e2]; simp only [MState.condition, MState.setFlags, MState.adv, MacroWindow.cmpCond]
+              rw [e2]; simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
               rw [hP.cret, hz]; simp
             obtain ⟨q3, hq3_lbl, e3⟩ := MacroWindow.local_step_jccTaken (by rw [f2]; exact hops0) ho2 hcond2
               (τ.step (i0 + 2) (hin.le (by omega)))
