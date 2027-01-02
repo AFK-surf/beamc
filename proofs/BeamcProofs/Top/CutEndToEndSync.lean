@@ -9368,15 +9368,15 @@ theorem fullSsa_step_drain_of_quiet
             cases v <;> simp [hcond] at hnext
             rename_i b
             unfold FullSsa.execEdge at hnext
-            cases b <;> dsimp only at hnext
+            cases b <;> simp only [Bool.false_eq_true, ↓reduceIte] at hnext
             · by_cases hle : no.target ≤ s.frame.point.pc <;>
                 simp only [FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc,
                   FullMachine.State.withRegs, hle, ↓reduceIte, TracedStep.prepend] at hnext <;>
-                (repeat split at hnext) <;> (try simp at hnext) <;> (try obtain ⟨-, rfl⟩ := hnext) <;> rfl
+                (repeat split at hnext) <;> simp [hle] at hnext <;> (try obtain ⟨-, rfl⟩ := hnext) <;> rfl
             · by_cases hle : yes.target ≤ s.frame.point.pc <;>
                 simp only [FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc,
                   FullMachine.State.withRegs, hle, ↓reduceIte, TracedStep.prepend] at hnext <;>
-                (repeat split at hnext) <;> (try simp at hnext) <;> (try obtain ⟨-, rfl⟩ := hnext) <;> rfl
+                (repeat split at hnext) <;> simp [hle] at hnext <;> (try obtain ⟨-, rfl⟩ := hnext) <;> rfl
         | _ =>
           simp only [FullSsa.execTerm] at hnext
           try simp only [FullMachine.State.charge, FullMachine.jump, FullMachine.State.atPc,
