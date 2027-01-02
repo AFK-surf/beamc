@@ -15415,4 +15415,62 @@ theorem isSyncCallSite_project_drain_of_quiet
     s'.process.world = s.process.world :=
   liftSsaExt_step_drain_of_quiet_closed (isSyncCallSite_project_hblock hcall hnoExtCaught) hq hnext
 
+/-- **Every quiet `LiftSsaExt.step` at any `AtSyncChain (LiftVertical.project p)` state (either an
+erasable check block or the terminal `isSyncCallSite`) commutes unconditionally with `drainState`
+and preserves `process.pid` and `process.world`.** -/
+theorem atSyncChain_liftSsaExt_drain_of_quiet
+    {runtime : Runtime World} {p : LiftSsaExt.Program}
+    {s s' : FullMachine.State World} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hc : AtSyncChain (LiftVertical.project p) s.currentModule s.frame.point.pc)
+    (hnoExtCaught : match p.fetch s.frame.point with
+      | some (.reference (.ext (.caughtCall _ _))) => False
+      | some (.caughtCall (.recvWait _ _) _)
+      | some (.caughtCall (.recvWaitForever _) _) => False
+      | _ => True)
+    (hq : eraseInternalEvents ev = [])
+    (hnext : LiftSsaExt.step runtime p s = .next ev s') :
+    LiftSsaExt.step runtime p (drainState s pending w') =
+      .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  cases hc with
+  | @call pc hcall =>
+    have hcs : isSyncCallSite (LiftVertical.project p) s := by
+      unfold RouteB.Checker.CutWhole.isSyncCallSite
+      cases hblk : ((LiftVertical.project p).blocks s.currentModule)[s.frame.point.pc]? with
+      | none => rw [hblk] at hcall; exact absurd hcall id
+      | some blk =>
+        rw [hblk] at hcall
+        cases blk with
+        | prim pb => cases pb with | mk op _ _ _ => cases op <;> exact hcall
+        | control c => cases c <;> exact hcall
+        | ext e => cases e <;> exact hcall
+    exact isSyncCallSite_project_drain_of_quiet hcs hnoExtCaught hq hnext
+  | @check pc blk hblk her _ =>
+    have h0 := erasableCheck_of_project her hblk
+    cases p with
+    | reference code =>
+      obtain ⟨tr0, s1, hs1, hs1D, _, hpid0, hworld0, _, _⟩ :=
+        erasableCheck_fullSsa_drain (s := s) h0 her pending w'
+      rw [hnext] at hs1; cases hs1
+      exact ⟨hs1D, hpid0, hworld0⟩
+    | extended tables blocks =>
+      rcases h0 with href | ⟨words, rfl, hprim⟩
+      · obtain ⟨tr0, s1, hs1, hs1D, _, hpid0, hworld0, _, _⟩ :=
+          erasableCheck_liftSsaExt_drain (p := .extended tables blocks) (s := s) her href pending w'
+        rw [hnext] at hs1; cases hs1
+        exact ⟨hs1D, hpid0, hworld0⟩
+      · have hs1 : LiftSsaExt.step runtime (.extended tables blocks) s =
+            .next [.evGcSafepoint words] s.advance := by
+          simp [LiftSsaExt.step, hprim, LiftSsaExt.exec]; rfl
+        have hs1D : LiftSsaExt.step runtime (.extended tables blocks) (drainState s pending w') =
+            .next [.evGcSafepoint words] (drainState s.advance pending w') := by
+          have hprimD : (blocks (drainState s pending w').currentModule)[
+              (drainState s pending w').frame.point.pc]? =
+              some (.primitive (.reference (.gcSafepoint words)) [] [] none) := hprim
+          simp [LiftSsaExt.step, hprimD, LiftSsaExt.exec]; rfl
+        rw [hnext] at hs1; cases hs1
+        exact ⟨hs1D, rfl, rfl⟩
+
 end BeamcProofs.Top.CutEndToEndSync
