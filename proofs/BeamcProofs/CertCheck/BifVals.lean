@@ -3407,11 +3407,11 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
           · rw [ite_eq_right h1] at hext; exact absurd hext hbase
       subst t1
       have hlen1 := src_row_mapGet_taken_len_bv hrow (by rw [h2.hbu]; exact h2.hsb) hins huses hsy hsym hkind hkey hpb hexit tne
-      have : s3.defs.val.length = rr.val.length := by
+      have hlen_eq : s3.defs.val.length = rr.val.length := by
         have h := congrArg UScalar.val hlen_tk
         dsimp only [alloc.vec.Vec.len] at h
         exact h
-      omega
+      exact Nat.ne_of_lt (Nat.lt_succ_self _) (hlen_eq.trans hlen1)
     have notBs : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .BsStartMatch pa1 (some t1)) := by
       intro ds1 pa1 t1 hbs
       obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
