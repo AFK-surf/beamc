@@ -223,7 +223,7 @@ theorem at_moves_seg {S World : Type} {edge : S → Trace → S → Prop}
   intro w ih k K trace σ o ⟨p, r, e⟩
   obtain ⟨k', hk, hB', hno⟩ := M.later inf k
   have hin' : InLen τ.len k' := fun m e => by rw [inf] at e; cases e
-  obtain ⟨n, y, σ', o', w', q, r', e', hw⟩ := D.next r hk hB' hno hin'
+  obtain ⟨n, y, σ', o', w', q, r', e', hw, -⟩ := D.next r hk hB' hno hin'
   have hat' : D.At k' (K + n) (trace ++ y) σ' o' w' := by
     refine ⟨p.append q, r', ?_⟩
     have hsplit : runEvents τ.ev k' =

@@ -933,6 +933,18 @@ structure WholeObligationsCut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P 
   obl : CutDepth.ObligationsD C (wdepthT R) (oweW P)
   ends : EndsObWCut P mabi R drainPrefix C
   realize : RealizeObWCut P mabi R drainPrefix C
+  lowFirst : ∀ {x : Idx} {σs : State World} {σt σt' : Nat × Nat} {ev : Trace},
+    RelI C x σs σt →
+    oweW P (CutDepth.cutOf x) σs σt ≠ [] →
+    (semWCut P mabi R drainPrefix).tgtStep σt ev σt' →
+    ∃ x' σs' evs,
+      eraseInternalEvents (oweW P (CutDepth.cutOf x) σs σt ++ ev) =
+        eraseInternalEvents (evs ++ oweW P (CutDepth.cutOf x') σs' σt') ∧
+      RelI C x' σs' σt' ∧
+      ((∃ (s1 : State World) (e es : Trace), CutCompose.low P.runtime P.code σs = .next e s1 ∧
+          (semWCut P mabi R drainPrefix).SrcSteps s1 es σs' ∧ evs = List.append e es) ∨
+        (σs' = σs ∧ evs = [] ∧
+          CutDepth.LexLt (wdepthT R σt', C.μ x') (wdepthT R σt, C.μ x)))
 
 /-- A `semWCut.SrcPlus` step whose very first step is a `CutCompose.low` step (`.inl`),
 never a silent `SyncStep` (`.inr`). -/
@@ -1248,7 +1260,10 @@ theorem cutPremises_wholeCut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P m
     stepOb_wholeCut P mabi R drainPrefix Stack hW hL hU hne len lastNoCall kindDet,
     exitFinal_wholeCut P mabi R drainPrefix Stack⟩,
    endsOb_wholeCut P mabi R drainPrefix Stack hends,
-   realizeOb_wholeCut P mabi R drainPrefix Stack⟩
+   realizeOb_wholeCut P mabi R drainPrefix Stack,
+   fun hx howe hstep =>
+     lowFirstOb_wholeCut P mabi R drainPrefix Stack hL hU len lastNoCall kindDet det
+       ulens hne hCB hstart hleave hx howe hstep⟩
 
 theorem cutPremises_of_traceCut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)

@@ -185,7 +185,9 @@ structure BoundariesCut {S World : Type} (edge : S → Trace → S → Prop)
     ∃ K tr σ' o' w', RelSeg srcEdge σ K tr σ' ∧ rel k' σ' o' w' ∧
       eraseInternalEvents (o ++ runEvents (fun i => τ.ev (k + i)) (k' - k)) =
         eraseInternalEvents (tr ++ o') ∧
-      (K = 0 → lt w' w)
+      (K = 0 → lt w' w) ∧
+      (eraseInternalEvents o ≠ [] → 0 < K →
+        eraseInternalEvents o <+: eraseInternalEvents tr)
   realize : ∀ {k σ o w}, rel k σ o w →
     ∃ K tr σ', RelSeg srcEdge σ K tr σ' ∧
       (eraseInternalEvents o <+: eraseInternalEvents tr ∨
@@ -198,35 +200,80 @@ structure BoundariesCut {S World : Type} (edge : S → Trace → S → Prop)
 private theorem hop_path_cut
     {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
     {R : WRun P mabi} {C : Checked (semWCut P mabi R drainPrefix)}
-    (ob : CutDepth.ObligationsD C (wdepthT R) (oweW P)) {x : Idx} {σ : State World}
+    (ob : CutDepth.ObligationsD C (wdepthT R) (oweW P))
+    (hlowFirst : ∀ {x : Idx} {σs : State World} {σt σt' : Nat × Nat} {ev : Trace},
+      RelI C x σs σt →
+      oweW P (CutDepth.cutOf x) σs σt ≠ [] →
+      (semWCut P mabi R drainPrefix).tgtStep σt ev σt' →
+      ∃ x' σs' evs,
+        eraseInternalEvents (oweW P (CutDepth.cutOf x) σs σt ++ ev) =
+          eraseInternalEvents (evs ++ oweW P (CutDepth.cutOf x') σs' σt') ∧
+        RelI C x' σs' σt' ∧
+        ((∃ (s1 : State World) (e es : Trace), CutCompose.low P.runtime P.code σs = .next e s1 ∧
+            (semWCut P mabi R drainPrefix).SrcSteps s1 es σs' ∧ evs = List.append e es) ∨
+          (σs' = σs ∧ evs = [] ∧
+            CutDepth.LexLt (wdepthT R σt', C.μ x') (wdepthT R σt, C.μ x))))
+    {x : Idx} {σ : State World}
     {t t' : Nat × Nat} {ev : Trace} (hx : RelI C x σ t) (h : R.T.hop R.B R.E t ev t') :
     ∃ K tr σ' x', RelSeg (lowCut P.runtime P.prog.f0Adm drainPrefix P.code) σ K tr σ' ∧ RelI C x' σ' t' ∧
       eraseInternalEvents (oweW P (CutDepth.cutOf x) σ t ++ ev) =
         eraseInternalEvents (tr ++ oweW P (CutDepth.cutOf x') σ' t') ∧
-      (K = 0 → CutDepth.LexLt (wdepthT R t', C.μ x') (wdepthT R t, C.μ x)) := by
-  obtain ⟨x', σ', evs, ho, hx', hm⟩ := CutDepth.certSimMD_of_obligationsD C _ _ ob x σ t ev t' hx h
-  rcases hm with ⟨s1, e, es, h1, h2, rfl⟩ | ⟨rfl, rfl, hlt⟩
-  · obtain ⟨k, p⟩ := relSeg_lowCut_of_srcSteps h2
-    exact ⟨k + 1, e ++ es, σ', x', .cons h1 p, hx', ho, fun h => absurd h (Nat.succ_ne_zero k)⟩
-  · exact ⟨0, [], _, x', .nil _, hx', ho, fun _ => hlt⟩
+      (K = 0 → CutDepth.LexLt (wdepthT R t', C.μ x') (wdepthT R t, C.μ x)) ∧
+      (eraseInternalEvents (oweW P (CutDepth.cutOf x) σ t) ≠ [] → 0 < K →
+        eraseInternalEvents (oweW P (CutDepth.cutOf x) σ t) <+: eraseInternalEvents tr) := by
+  by_cases howe : oweW P (CutDepth.cutOf x) σ t = []
+  · obtain ⟨x', σ', evs, ho, hx', hm⟩ := CutDepth.certSimMD_of_obligationsD C _ _ ob x σ t ev t' hx h
+    rcases hm with ⟨s1, e, es, h1, h2, rfl⟩ | ⟨rfl, rfl, hlt⟩
+    · obtain ⟨k, p⟩ := relSeg_lowCut_of_srcSteps h2
+      exact ⟨k + 1, e ++ es, σ', x', .cons h1 p, hx', ho, fun h => absurd h (Nat.succ_ne_zero k),
+        fun hne _ => by rw [howe] at hne; exact absurd rfl hne⟩
+    · exact ⟨0, [], _, x', .nil _, hx', ho, fun _ => hlt, fun _ hk => absurd hk (Nat.lt_irrefl 0)⟩
+  · obtain ⟨x', σ', evs, ho, hx', hm⟩ := hlowFirst hx howe h
+    rcases hm with ⟨s1, e, es, h1, h2, rfl⟩ | ⟨rfl, rfl, hlt⟩
+    · obtain ⟨k, p⟩ := relSeg_lowCut_of_srcSteps h2
+      refine ⟨k + 1, e ++ es, σ', x', .cons (.inl h1) p, hx', ho,
+        fun h => absurd h (Nat.succ_ne_zero k), fun _ _ => ?_⟩
+      have heqO : oweW P (CutDepth.cutOf x) σ t = e := by
+        rcases oweW_cases P (CutDepth.cutOf x) σ t with hnil | hpre | howl
+        · exact absurd hnil howe
+        · rw [hpre]; unfold preOf; rw [h1]
+        · rw [howl]; unfold oweL; rw [h1]
+      rw [heqO, eraseInternalEvents_append]
+      exact ⟨_, rfl⟩
+    · exact ⟨0, [], _, x', .nil _, hx', ho, fun _ => hlt, fun _ hk => absurd hk (Nat.lt_irrefl 0)⟩
 
 /-- **From a boundary to the next one on a CUT run**: the empty steps left at `k`, then the macro step. -/
 private theorem hopsCut
     {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
     {R : WRun P mabi} {C : Checked (semWCut P mabi R drainPrefix)}
-    (ob : CutDepth.ObligationsD C (wdepthT R) (oweW P)) {k k' : Nat} (hk : k < k') (hB : R.B k')
+    (ob : CutDepth.ObligationsD C (wdepthT R) (oweW P))
+    (hlowFirst : ∀ {x : Idx} {σs : State World} {σt σt' : Nat × Nat} {ev : Trace},
+      RelI C x σs σt →
+      oweW P (CutDepth.cutOf x) σs σt ≠ [] →
+      (semWCut P mabi R drainPrefix).tgtStep σt ev σt' →
+      ∃ x' σs' evs,
+        eraseInternalEvents (oweW P (CutDepth.cutOf x) σs σt ++ ev) =
+          eraseInternalEvents (evs ++ oweW P (CutDepth.cutOf x') σs' σt') ∧
+        RelI C x' σs' σt' ∧
+        ((∃ (s1 : State World) (e es : Trace), CutCompose.low P.runtime P.code σs = .next e s1 ∧
+            (semWCut P mabi R drainPrefix).SrcSteps s1 es σs' ∧ evs = List.append e es) ∨
+          (σs' = σs ∧ evs = [] ∧
+            CutDepth.LexLt (wdepthT R σt', C.μ x') (wdepthT R σt, C.μ x))))
+    {k k' : Nat} (hk : k < k') (hB : R.B k')
     (hno : ∀ j, k < j → j < k' → ¬ R.B j) (hin : InLen R.T.len k') :
     ∀ d e, e + d = R.E k → ∀ {x : Idx} {σ : State World}, RelI C x σ (k, e) →
       ∃ K tr σ' x', RelSeg (lowCut P.runtime P.prog.f0Adm drainPrefix P.code) σ K tr σ' ∧
         RelI C x' σ' (k', 0) ∧
         eraseInternalEvents (oweW P (CutDepth.cutOf x) σ (k, e) ++ evsT R.T k (k' - k)) =
           eraseInternalEvents (tr ++ oweW P (CutDepth.cutOf x') σ' (k', 0)) ∧
-        (K = 0 → CutDepth.LexLt (wdepthT R (k', 0), C.μ x') (wdepthT R (k, e), C.μ x)) := by
+        (K = 0 → CutDepth.LexLt (wdepthT R (k', 0), C.μ x') (wdepthT R (k, e), C.μ x)) ∧
+        (eraseInternalEvents (oweW P (CutDepth.cutOf x) σ (k, e)) ≠ [] → 0 < K →
+          eraseInternalEvents (oweW P (CutDepth.cutOf x) σ (k, e)) <+: eraseInternalEvents tr) := by
   intro d
   induction d with
   | zero =>
     intro e he x σ hx
-    refine hop_path_cut (t' := (k', 0)) (ev := evsT R.T k (k' - k)) ob hx
+    refine hop_path_cut (t' := (k', 0)) (ev := evsT R.T k (k' - k)) ob hlowFirst hx
       (.inr ⟨by simpa using he, rfl, hk, hB, hno, ?_, rfl⟩)
     intro j hj n hn
     exact Nat.lt_of_lt_of_le hj (hin n hn)
@@ -238,15 +285,27 @@ private theorem hopsCut
         intro a ev b h
         cases h <;> assumption
       exact run s
-    obtain ⟨K1, tr1, σ1, x1, p1, hx1, e1, m1⟩ :=
-      hop_path_cut (t' := (k, e + 1)) (ev := []) ob hx (.inl ⟨by show e < R.E k; omega, rfl, rfl, running,
+    obtain ⟨K1, tr1, σ1, x1, p1, hx1, e1, m1, lf1⟩ :=
+      hop_path_cut (t' := (k, e + 1)) (ev := []) ob hlowFirst hx (.inl ⟨by show e < R.E k; omega, rfl, rfl, running,
         fun n hn => Nat.le_of_lt (Nat.lt_of_lt_of_le hk (hin n hn))⟩)
-    obtain ⟨K2, tr2, σ2, x2, p2, hx2, e2, m2⟩ := ih (e + 1) (by omega) hx1
-    refine ⟨K1 + K2, tr1 ++ tr2, σ2, x2, p1.append p2, hx2, ?_, fun h => ?_⟩
+    obtain ⟨K2, tr2, σ2, x2, p2, hx2, e2, m2, lf2⟩ := ih (e + 1) (by omega) hx1
+    refine ⟨K1 + K2, tr1 ++ tr2, σ2, x2, p1.append p2, hx2, ?_, fun h => ?_, fun hne hpos => ?_⟩
     · rw [List.append_nil] at e1
       rw [eraseInternalEvents_append, e1, ← eraseInternalEvents_append, List.append_assoc,
         List.append_assoc, eraseInternalEvents_append tr1, eraseInternalEvents_append tr1, e2]
     · exact CutDepth.lexLt_trans (m2 (by omega)) (m1 (by omega))
+    · by_cases hK1 : 0 < K1
+      · rw [eraseInternalEvents_append]
+        exact (lf1 hne hK1).trans ⟨_, rfl⟩
+      · have hK1z : K1 = 0 := by omega
+        subst hK1z
+        cases p1 with
+        | nil _ =>
+          have hK2 : 0 < K2 := by omega
+          rw [List.append_nil] at e1
+          simp only [List.nil_append] at e1 ⊢
+          rw [e1] at hne ⊢
+          exact lf2 hne hK2
 
 /-- **The CUT following read at the walk boundaries.** -/
 abbrev FollowedCut.boundariesCut
@@ -284,9 +343,9 @@ abbrev FollowedCut.boundariesCut
     exact ⟨_, x, hx, ho.symm, rfl⟩
   next := by
     rintro k k' σ o w ⟨x, hx, rfl, rfl⟩ hk hB hno hin
-    obtain ⟨K, tr, σ', x', p, hx', e, m⟩ :=
-      hopsCut F.obl.obl hk hB hno hin (F.E k) 0 (Nat.zero_add _) hx
-    refine ⟨K, tr, σ', _, _, p, ⟨x', hx', rfl, rfl⟩, ?_, m⟩
+    obtain ⟨K, tr, σ', x', p, hx', e, m, lf⟩ :=
+      hopsCut F.obl.obl F.obl.lowFirst hk hB hno hin (F.E k) 0 (Nat.zero_add _) hx
+    refine ⟨K, tr, σ', _, _, p, ⟨x', hx', rfl, rfl⟩, ?_, m, lf⟩
     rw [evs_eq] at e
     exact e
   realize := by
@@ -396,7 +455,7 @@ theorem BoundariesCut.At.next {S World : Type} {edge : S → Trace → S → Pro
     (hno : ∀ j, k < j → j < k' → ¬ D.B j) (hin : InLen τ.len k') :
     ∃ K' trace' σ' o' w', D.At k' K' trace' σ' o' w' ∧ (K < K' ∨ K = K' ∧ D.lt w' w) := by
   obtain ⟨p, r, e⟩ := h
-  obtain ⟨n, y, σ', o', w', q, r', e', hw⟩ := D.next r hk hB hno hin
+  obtain ⟨n, y, σ', o', w', q, r', e', hw, -⟩ := D.next r hk hB hno hin
   refine ⟨K + n, trace ++ y, σ', o', w', ⟨p.append q, r', ?_⟩, ?_⟩
   · have hsplit : runEvents τ.ev k' = runEvents τ.ev k ++ runEvents (fun i => τ.ev (k + i)) (k' - k) := by
       have hk' : k' = k + (k' - k) := by omega
