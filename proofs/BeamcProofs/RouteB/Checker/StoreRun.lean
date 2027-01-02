@@ -646,7 +646,7 @@ theorem store_run (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row s
     rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h
   by_cases nH : InHandler P τ.st j
   · obtain ⟨i, h1, h2, hres, z⟩ := nH
-    exact absurd hop ((handler_no_store_or_exit S.prod (hin.le hj) h1 h2 hres z).1 r bs off)
+    exact absurd hop ((handler_no_store_or_exit S.prod (hin.le hj) h1 (by omega : j < i + 9) hres z).1 r bs off)
   rcases here_followed b S hin hj run H nS nW nH with ⟨g, h⟩ | h
   · have hg := h.1
     exact store_at_body (S.facts g hg) (S.fn g hg) (G g hg) cs x86 (frame g hg) h R.frames R.probe R.up R.heap.sep
@@ -667,7 +667,7 @@ theorem afterExit_run (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal r
   · exact absurd hop (window_not_exit S.prod (hin.le hj) nW f)
   by_cases nH : InHandler P τ.st j
   · obtain ⟨i, h1, h2, hres, z⟩ := nH
-    exact absurd hop ((handler_no_store_or_exit S.prod (hin.le hj) h1 h2 hres z).2 f)
+    exact absurd hop ((handler_no_store_or_exit S.prod (hin.le hj) h1 (by omega : j < i + 9) hres z).2 f)
   rcases here_followed b S hin hj run H nS nW nH with ⟨g, h⟩ | h
   · exact afterExit_body (S.facts g h.1) (S.fn g h.1).table h hop fn pc
   · exact afterExit_prop h hop fn pc
