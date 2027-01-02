@@ -11244,7 +11244,7 @@ theorem resumeStep_drain_of_quiet
     rw [hs] at hnext
     simp only [TracedStep.next.injEq] at hnext
     obtain ⟨rfl, rfl⟩ := hnext
-    obtain ⟨hD, hp, hw⟩ := hcomm x y ev hs hq
+    obtain ⟨hD, hp, hw⟩ := hcomm x y' ev' hs hq
     rw [hD]
     exact ⟨rfl, hp, hw⟩
   | blocked ev' y' => exact absurd hs (hnotBlk ev' y')
