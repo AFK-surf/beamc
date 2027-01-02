@@ -252,9 +252,12 @@ theorem advance_smf_after_branch_loop0_sound
     (htm0 : st.terms = st0.terms) (hraw0 : st.raw = st0.raw)
     (ht0 : TagsSound ar st0 ev st.tags.val)
     (hz0 : SizesSound ar st0 ev st.sizes.val)
-    (hinstr : ∀ a ins s isym a',
-      certcheck_mach.path_check.instr_sym a f ins s = ok (isym, a') →
-      a.nodes.val <+: a'.nodes.val)
+    (hstep : ∀ a s sm ins r a' s' sm',
+      s.terms = st0.terms → s.raw = st0.raw →
+      TagsSound a st0 ev s.tags.val → SizesSound a st0 ev s.sizes.val →
+      certcheck_mach.path_check.smf_step_instr a f ps s sm ins = ok (r, a', s', sm') →
+      a.nodes.val <+: a'.nodes.val ∧ s'.terms = st0.terms ∧ s'.raw = st0.raw ∧
+        TagsSound a' st0 ev s'.tags.val ∧ SizesSound a' st0 ev s'.sizes.val)
     (hjust : ∀ a d cn fl w b a' w',
       certcheck_mach.path_check.justifies a ps px d cn fl w = ok (b, a', w') →
       a.nodes.val <+: a'.nodes.val)
@@ -265,7 +268,7 @@ theorem advance_smf_after_branch_loop0_sound
       a.nodes.val <+: a'.nodes.val ∧ s'.terms = st0.terms ∧ s'.raw = st0.raw ∧
         TagsSound a' st0 ev s'.tags.val ∧ SizesSound a' st0 ev s'.sizes.val)
     (h : certcheck_mach.path_check.advance_smf_after_branch_loop0 ar f pc px ps st smf work n0 hops steps pause =
-      ok (ar1, st1, bi, idx, dec, done1, env, work1)) :
+      ok (ar1, st1, bi, idx, dec, bar, done1, env, work1)) :
     ar.nodes.val <+: ar1.nodes.val ∧ st1.terms = st0.terms ∧ st1.raw = st0.raw ∧
       TagsSound ar1 st0 ev st1.tags.val ∧ SizesSound ar1 st0 ev st1.sizes.val := by
   unfold certcheck_mach.path_check.advance_smf_after_branch_loop0 at h
@@ -278,7 +281,7 @@ theorem advance_smf_after_branch_loop0_sound
       TagsSound x.1 st0 ev x.2.1.tags.val ∧ SizesSound x.1 st0 ev x.2.1.sizes.val)
     (fun r => ar.nodes.val <+: r.1.nodes.val ∧ r.2.1.terms = st0.terms ∧ r.2.1.raw = st0.raw ∧
       TagsSound r.1 st0 ev r.2.1.tags.val ∧ SizesSound r.1 st0 ev r.2.1.sizes.val)
-    ?_ ?_ (ar, st, smf, work, hops, steps, pause) (ar1, st1, bi, idx, dec, done1, env, work1)
+    ?_ ?_ (ar, st, smf, work, hops, steps, pause) (ar1, st1, bi, idx, dec, bar, done1, env, work1)
     ⟨List.prefix_refl _, htm0, hraw0, ht0, hz0⟩ h
   · rintro ⟨a1, s1, sm1, w1, h1, sp1, p1⟩ ⟨a2, s2, sm2, w2, h2, sp2, p2⟩ ⟨hpre, htm, hraw, ht, hz⟩ step
     unfold certcheck_mach.path_check.advance_smf_after_branch_loop0.body at step
@@ -301,20 +304,16 @@ theorem advance_smf_after_branch_loop0_sound
                 rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩
                 · rw [bind_eq_ok] at step; obtain ⟨steps1, -, step⟩ := step
                   rw [bind_eq_ok] at step; obtain ⟨ins, -, step⟩ := step
-                  cases ins <;>
-                    (repeat' first
-                      | (have hr := ControlFlow.cont.inj (Result.ok_injective step);
-                         obtain ⟨rfl, rfl, -⟩ := Prod.mk.inj hr;
-                         exact ⟨hpre, htm, hraw, ht, hz⟩)
-                      | (rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩)
-                      | (obtain ⟨isym, a', his, step⟩ := bind_ok_2 step;
-                         first
-                           | (have hp' := hinstr _ _ _ _ _ his;
-                              have hpre := hpre.trans hp';
-                              have ht := TagsSound.mono_prefix hp' ht;
-                              have hz := SizesSound.mono_prefix hp' hz)
-                           | skip)
-                      | (rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step))
+                  obtain ⟨r, a1', s1', sm1', hsi, step⟩ := bind_ok_4 step
+                  obtain ⟨hp', htm', hraw', ht', hz'⟩ := hstep _ _ _ _ _ _ _ _ htm hraw ht hz hsi
+                  rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩
+                  · have hr := ControlFlow.cont.inj (Result.ok_injective step)
+                    obtain ⟨rfl, rfl, -⟩ := Prod.mk.inj hr
+                    exact ⟨hpre.trans hp', htm', hraw', ht', hz'⟩
+                  · rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩ <;>
+                      (have hr := ControlFlow.cont.inj (Result.ok_injective step);
+                       obtain ⟨rfl, rfl, -⟩ := Prod.mk.inj hr;
+                       exact ⟨hpre.trans hp', htm', hraw', ht', hz'⟩)
                 · generalize b.term = tm at step
                   cases tm
                   case Branch cond then_bb then_args else_bb else_args =>
@@ -400,12 +399,10 @@ theorem advance_smf_after_branch_loop0_sound
                 rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩
                 · rw [bind_eq_ok] at step; obtain ⟨steps1, -, step⟩ := step
                   rw [bind_eq_ok] at step; obtain ⟨ins, -, step⟩ := step
-                  cases ins <;>
-                    (repeat' first
-                      | (cases (Result.ok_injective step))
-                      | (rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩)
-                      | (obtain ⟨_, _, -, step⟩ := bind_ok_2 step)
-                      | (rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step))
+                  obtain ⟨_, _, _, _, -, step⟩ := bind_ok_4 step
+                  rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩
+                  · cases (Result.ok_injective step)
+                  · rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩ <;> cases (Result.ok_injective step)
                 · generalize b.term = tm at step
                   cases tm <;>
                     (repeat' first
@@ -435,9 +432,12 @@ theorem advance_smf_after_branch_sound
     (htm0 : st.terms = st0.terms) (hraw0 : st.raw = st0.raw)
     (ht0 : TagsSound ar st0 ev st.tags.val)
     (hz0 : SizesSound ar st0 ev st.sizes.val)
-    (hinstr : ∀ a ins s isym a',
-      certcheck_mach.path_check.instr_sym a f ins s = ok (isym, a') →
-      a.nodes.val <+: a'.nodes.val)
+    (hstep : ∀ a s sm ins r a' s' sm',
+      s.terms = st0.terms → s.raw = st0.raw →
+      TagsSound a st0 ev s.tags.val → SizesSound a st0 ev s.sizes.val →
+      certcheck_mach.path_check.smf_step_instr a f ps s sm ins = ok (r, a', s', sm') →
+      a.nodes.val <+: a'.nodes.val ∧ s'.terms = st0.terms ∧ s'.raw = st0.raw ∧
+        TagsSound a' st0 ev s'.tags.val ∧ SizesSound a' st0 ev s'.sizes.val)
     (hjust : ∀ a d cn fl w b a' w',
       certcheck_mach.path_check.justifies a ps px d cn fl w = ok (b, a', w') →
       a.nodes.val <+: a'.nodes.val)
@@ -454,10 +454,10 @@ theorem advance_smf_after_branch_sound
   unfold certcheck_mach.path_check.advance_smf_after_branch at h
   dsimp only at h
   rw [bind_eq_ok] at h
-  obtain ⟨⟨a1, s2, bi, idx, dec, dn, env, w2⟩, hl, h⟩ := h
+  obtain ⟨⟨a1, s2, bi, idx, dec, bar, dn, env, w2⟩, hl, h⟩ := h
   have hr := Result.ok_injective h
   obtain ⟨rfl, rfl, -, rfl⟩ := Prod.mk.inj hr
-  exact advance_smf_after_branch_loop0_sound htm0 hraw0 ht0 hz0 hinstr hjust htake hl
+  exact advance_smf_after_branch_loop0_sound htm0 hraw0 ht0 hz0 hstep hjust htake hl
 
 end BeamcProofs.CertCheck.SmfSound
 
@@ -607,8 +607,8 @@ theorem smf_cur_init_spec
 entries `>= n` back to `NONE`. -/
 theorem maybe_advance_smf_loop_spec
     {smf : certcheck_mach.path_check.SmfCur} {n : Std.Usize}
-    {bi idx dec : Std.Usize} {dn : Bool} {env' : alloc.vec.Vec Std.U32}
-    (h : certcheck_mach.path_check.maybe_advance_smf_loop smf n 0#usize = ok (bi, idx, dec, dn, env')) :
+    {bi idx dec bar : Std.Usize} {dn : Bool} {env' : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.maybe_advance_smf_loop smf n 0#usize = ok (bi, idx, dec, bar, dn, env')) :
     bi = smf.bi ∧ idx = smf.idx ∧ dec = smf.dec ∧ dn = smf.done ∧
     ∀ (u : Nat) (w : Std.U32), env'.val[u]? = some w → w ≠ ssa_sym.sym.NONE →
       smf.env.val[u]? = some w ∧ w.val < n.val := by
@@ -619,10 +619,10 @@ theorem maybe_advance_smf_loop_spec
     (fun x => x.1.bi = smf.bi ∧ x.1.idx = smf.idx ∧ x.1.dec = smf.dec ∧ x.1.done = smf.done ∧
       (∀ (u : Nat) (w : Std.U32), x.1.env.val[u]? = some w → w ≠ ssa_sym.sym.NONE →
         smf.env.val[u]? = some w ∧ (u < x.2.val → w.val < n.val)))
-    (fun r => r.1 = smf.bi ∧ r.2.1 = smf.idx ∧ r.2.2.1 = smf.dec ∧ r.2.2.2.1 = smf.done ∧
-      ∀ (u : Nat) (w : Std.U32), r.2.2.2.2.val[u]? = some w → w ≠ ssa_sym.sym.NONE →
+    (fun r => r.1 = smf.bi ∧ r.2.1 = smf.idx ∧ r.2.2.1 = smf.dec ∧ r.2.2.2.2.1 = smf.done ∧
+      ∀ (u : Nat) (w : Std.U32), r.2.2.2.2.2.val[u]? = some w → w ≠ ssa_sym.sym.NONE →
         smf.env.val[u]? = some w ∧ w.val < n.val)
-    ?_ ?_ (smf, 0#usize) (bi, idx, dec, dn, env')
+    ?_ ?_ (smf, 0#usize) (bi, idx, dec, bar, dn, env')
     ⟨rfl, rfl, rfl, rfl, fun u w h1 h2 => ⟨h1, by intro hu; exact absurd hu (by simp)⟩⟩ h
   · rintro ⟨s1, i1⟩ ⟨s2, i2⟩ ⟨hbi, hidx, hdec, hdn, henv⟩ step
     unfold certcheck_mach.path_check.maybe_advance_smf_loop.body at step
