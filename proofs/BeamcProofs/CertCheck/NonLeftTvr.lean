@@ -4388,21 +4388,23 @@ theorem start_val_envRd_of_srcSync {X : CutCtx World} {pi : Std.Usize} {b0 b k :
   · by_cases hne_fb : X.cert.cut.paths.val[pi.val].f_blocks.val = []
     · obtain ⟨_, _, ⟨-, -, -, -, hps_eq⟩ | ⟨_, _, _, _, _, _, hbk, -⟩⟩ := syR
       · subst hps_eq
-        have hnot_nsr0 : ¬ NotStartRd psS0 v.val := fun hnsr => by
+        have hnot_nsr0 : ¬ NotStartRd psS v.val := fun hnsr => by
           rw [← hxe_ps] at hnot_nsr1
           exact hnot_nsr1 (walkRun_notStartRd chE nb_xe hne_res hlen_res hres_ne
             hdefs_lt hdefs_ne hintern_ne hbp_ne hnsr)
-        exact envRd_of_not_notStartRd hnot_nsr0 (hdefs_lt psS0 v)
+        exact envRd_of_not_notStartRd hnot_nsr0 (hdefs_lt psS v)
       · obtain ⟨a, ha, -⟩ := Option.map_eq_some_iff.mp hbk
         rw [hne_fb] at ha; simp at ha
-    · have hnot_nsr : ¬ NotStartRd psS v.val := fun hnsr =>
-        hnot_nsr1 (by rw [← hxe_ps]; exact srcRows_notStartRd_to_end syR hpc hpx hne_fb chE last
+    · have hnot_nsr : ¬ NotStartRd psS v.val := fun hnsr => by
+        rw [← hxe_ps] at hnot_nsr1
+        exact hnot_nsr1 (srcRows_notStartRd_to_end syR hpc hpx hne_fb chE last
           nb_xe hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne hbp_ne hnsr)
       exact envRd_of_not_notStartRd hnot_nsr (hdefs_lt psS v)
   · obtain ⟨_, _, w, t, a, bi, going, chO, lastO, -, -, -, -⟩ := syO
     have hnot_nsr : ¬ NotStartRd psS v.val := fun hnsr => by
       have hrest := rtg_to_last chO chE last
-      exact hnot_nsr1 (by rw [← hxe_ps]; exact walkRun_notStartRd hrest nb_xe hne_res hlen_res hres_ne
+      rw [← hxe_ps] at hnot_nsr1
+      exact hnot_nsr1 (walkRun_notStartRd hrest nb_xe hne_res hlen_res hres_ne
         hdefs_lt hdefs_ne hintern_ne hbp_ne hnsr)
     exact envRd_of_not_notStartRd hnot_nsr (hdefs_lt psS v)
 
