@@ -936,8 +936,11 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
               omega
             | barrier _ _ _ _ _ _ _ _ hb _ _ _ => rw [hb] at hbar1; simp at hbar1
           have hnb_bar : ∀ a b c d, evY ≠ .Barrier a b c d := by
-            intro a b c d heq; subst heq
+            intro a b c d heq
             cases hrz with
+            | same _ hb' _ _ => exact hb' a b c d heq
+            | lit _ _ _ _ hb' _ _ _ _ _ _ => exact hb' a b c d heq
+            | gc => cases heq
             | barrier _ _ _ _ _ _ _ _ hb _ _ _ => rw [hb] at hbar1; simp at hbar1
           have hnb_ev : ∀ k, evY = .Bad k → k = opt_verify.VALID := by
             intro k hk; subst hk
