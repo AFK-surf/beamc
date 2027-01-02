@@ -3102,14 +3102,14 @@ private theorem contStep_subchain {α β : Type} {body : α → Result (ControlF
     (h2 : Relation.ReflTransGen (ContStep body) s0 s2)
     (hstop : ∀ x, ¬ ContStep body s2 x) :
     Relation.ReflTransGen (ContStep body) s1 s2 := by
-  induction h1 generalizing s2 with
-  | refl => exact h2
-  | @head a b hab rest ih =>
-    rcases Relation.ReflTransGen.cases_head h2 with rfl | ⟨c, hac, rest2⟩
+  refine Relation.ReflTransGen.head_induction_on
+    (motive := fun a _ => Relation.ReflTransGen (ContStep body) a s2 →
+      Relation.ReflTransGen (ContStep body) s1 s2) h1 ?_ ?_ h2
+  · intro h; exact h
+  · intro a b hab _ ih h2a
+    rcases Relation.ReflTransGen.cases_head h2a with rfl | ⟨c, hac, rest2⟩
     · exact (hstop b hab).elim
-    · have : b = c := by
-        have e := Result.ok_injective (hab.symm.trans hac)
-        exact ControlFlow.cont.inj e
+    · have : b = c := ControlFlow.cont.inj (Result.ok_injective (hab.symm.trans hac))
       subst this
       exact ih rest2
 
@@ -3119,11 +3119,12 @@ theorem srcRows_notStartRd_to_end {X : CutCtx World} {pi : Std.Usize} {b0 b k : 
     {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 psS : certcheck_mach.path_check.P}
     {wS0 : Std.U64} {xe : WSt} {ye}
     (sy : SrcRows X pi b0 arS0 psS0 wS0 b k arS psS)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hne : X.cert.cut.paths.val[pi.val].f_blocks.val ≠ [])
     (chE : Relation.ReflTransGen
       (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]))
       (arS0, psS0, wS0, certcheck_mach.path_check.SrcOut.Bad certcheck.CC_END, 0#usize, true) xe)
-    (last : walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] xe = ok (done ye))
+    (last : walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] xe = ok (ControlFlow.done ye))
     (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e)
     (hne_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
       ∀ r0, bar.results.val[0]? = some r0 → r0.val ≠ BeamcProofs.SsaSym.NONE)
