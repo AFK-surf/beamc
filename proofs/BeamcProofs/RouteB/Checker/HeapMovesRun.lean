@@ -298,11 +298,40 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
             by_cases hj : IsHandlerJcc P (τ.st i)
             · rcases hj with ⟨q', c', hpc2 | hpc6, hcal', hcr', hres'⟩
               · exfalso
-                obtain ⟨i0, h1', h2', hr, hz⟩ :=
-                  EmptyMoved.htr_of hP h0 hz i (hin.le (by omega)) ⟨q', c', l, hpc2, hcal', hcr', hres', hop, hcond⟩
+                obtain ⟨o1, l', -, -, -, o2, -, -, -⟩ :=
+                  BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres'
+                have ho1 : P.prog.opAt (τ.st i).func (q'.val + 1) =
+                    some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by
+                  rw [hf]; simp only [MachEv.Prog.opAt, T.code, Option.bind_eq_bind, Option.bind_some]; rwa [← hf]
+                have ho2 : P.prog.opAt (τ.st i).func (q'.val + 2) = some (.Jcc .Eq l') := by
+                  rw [hf]; simp only [MachEv.Prog.opAt, T.code, Option.bind_eq_bind, Option.bind_some]; rwa [← hf]
+                obtain ⟨i1, hi1, f1, p1⟩ := MacroPred.pred_at (p := q'.val + 1) h0 hz (hin.le (by omega))
+                  (edge_running hst) rfl hpc2 (by simp [MachEv.AbiTable.calleeAt, ho2])
+                  (fun _ h => by rw [ho2] at h; cases h)
+                  (by rintro ⟨-, ⟨_, _, h⟩ | ⟨_, _, h⟩⟩ <;> (rw [ho1] at h; cases h))
+                obtain ⟨i0, hi0, f0, p0⟩ := MacroPred.pred_at (p := q'.val) h0 hz (hin.le (by omega))
+                  (edge_running (τ.step i1 (hin.le (by omega)))) f1 p1
+                  (by simp [MachEv.AbiTable.calleeAt, ho1])
+                  (fun _ h => by rw [ho1] at h; cases h)
+                  (by rintro ⟨h, -⟩; rw [hcal'] at h; cases h)
+                have ho1_i1 : opOf P (τ.st i1) = some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by
+                  change P.prog.opAt (τ.st i1).func (τ.st i1).m.pc = _
+                  rw [f1, p1]; exact ho1
+                obtain ⟨-, e1⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1_i1 (τ.step i1 (hin.le (by omega)))
+                have hreg0 : (τ.st (i0 + 1)).m.regs P.arch.retReg = 0 := by
+                  have hc2 : (τ.st i).m.condition .Eq = some true := hcond
+                  rw [show i = i1 + 1 by omega, e1] at hc2
+                  simp only [MState.condition, MState.setFlags, MState.adv, MacroWindow.cmpCond] at hc2
+                  rw [hP.cret] at hc2
+                  have hbv0 : ((τ.st i1).m.regs P.arch.retReg : BitVec 64) = 0 := by
+                    simpa using hc2
+                  rw [show i0 + 1 = i1 by omega]
+                  exact hbv0
+                have hr0 : AtHandlerResolver P (τ.st i0) :=
+                  ⟨⟨c', by rw [f0, p0]; exact hcal', hcr'⟩, q', p0, by rw [f0]; exact hres'⟩
                 rcases Nat.lt_or_ge n (i0 + 9) with hn9 | hn9
-                · exact nH ⟨i0, by omega, hn9, hr, hz⟩
-                · have hj8 := ((MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hr hz).2.2 rfl).1
+                · exact nH ⟨i0, by omega, hn9, hr0, hreg0⟩
+                · have hj8 := ((MacroWindow.handler_state hP (hin.le (by omega)) (by omega) (by omega) hr0 hreg0).2.2 rfl).1
                   exact no (i0 + 9) (by omega) hn9 (b_of_handler hj8)
               · exact (noB (b_of_handler ⟨q', c', l, hpc6, hcal', hcr', hres', hop, hcond⟩)).elim
             · exact (noB (b_of_unwind (.inl ⟨l, hop, not_produced_of_fold T hf hp.symm hr np' lp hl, hj, hcond⟩))).elim
@@ -609,6 +638,7 @@ theorem here_followed {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : P
     (nW : ¬ InWindow P τ.st j) (nH : ¬ InHandler P τ.st j) : (∃ g, AtBody P g (τ.st j)) ∨ OnProp P (τ.st j) :=
   (here_held b S hin hj run H nS nW nH).imp_left fun ⟨g, _, h, _⟩ => ⟨g, h.at⟩
 
+set_option maxHeartbeats 800000 in
 /-- **HEAP-BUMP-8 at a local step from a running state of a followed run.** `stub`: inside a cold stub (T6, G7). -/
 theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgStat P mabi row sigs)
     (G : ∀ g, g < P.nfun → MoveStat P g) (x86 : P.arch = MachEv.Arch.x86) {τ : Traj (edgeW P mabi) s0} {n : Nat}
@@ -657,7 +687,7 @@ theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Pro
     rcases Nat.lt_or_ge n (i + 3) with hlt | hge
     · obtain rfl : n = i + 2 := by omega
       simp [MachEv.Prog.opAt, hops] at ho2
-      exact .inl (by cases step <;> simp_all [MState.adv, MState.goto])
+      exact .inl (by cases step <;> simp_all [MState.adv])
     have hcond2 : (τ.st (i + 2)).m.condition .Eq = some true := by
       rw [e2]; simp only [MState.condition, MState.setFlags, MState.adv, MacroWindow.cmpCond]
       rw [S.prod.cret, z]; simp
