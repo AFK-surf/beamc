@@ -307,7 +307,7 @@ private theorem handler_ops_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0}
          (m = i + 5 ∧ opOf P (τ.st m) = some (.Jmp l_chk) ∧ (τ.st m).m.pc ≠ 0) ∨
          (m = i + 6 ∧ opOf P (τ.st m) = some (.Label l_chk)) ∨
          (m = i + 7 ∧ opOf P (τ.st m) = some (.CmpRI (P.W (τ.st i).func).p0.ri.cret imm_chk) ∧ (τ.st m).m.pc ≠ 0) ∨
-         (m = i + 8 ∧ opOf P (τ.st m) = some (.Jcc .Eq h1) ∧ (τ.st m).m.pc ≠ 0))) := by
+         (m = i + 8 ∧ opOf P (τ.st m) = some (.Jcc .Eq h1) ∧ (τ.st m).m.pc ≠ 0)) := by
   obtain ⟨⟨c, hcal, hcr⟩, q, hq, hshape⟩ := hres
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal (τ.step i (hin.le (by omega)))
   obtain ⟨hres', -, -⟩ := hrow
@@ -521,7 +521,7 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
       · have hst_q : InStub P R.T.st q := ⟨i_s, sb, hlt_s, hat_s, fun m a b => hno_s m a (by omega)⟩
         obtain ⟨op_q, ho_q, hsl⟩ := r.stub q (fun n hn => by have := (WTrace.hop_in hop).1 n hn; omega) hst_q
         rcases res_call_h hresq ho_q with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> subst h <;>
-          (rcases hsl with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | h <;> cases h)
+          simp [BeamcProofs.RouteB.Checker.MacroBounds.StubLike] at hsl
       · rcases Nat.eq_or_lt_of_le hge_s with rfl | hgt_s
         · obtain ⟨_, _, ho_s, -⟩ := hat_s
           rcases res_call_h hresq ho_s with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
@@ -553,6 +553,7 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
             (fun n hn => by have := (WTrace.hop_in hop).1 n hn; omega) hgt_w
             (by rcases hi_w with h | ⟨h, _⟩ <;> omega) hresq hz).2.1
           obtain ⟨c_w, hcal_w, -⟩ := hres_w.1.1
+          change P.tbl.calleeAt P.prog (R.T.st i_w).func (R.T.st i_w).m.pc = none at hne_w
           rw [hne_w] at hcal_w; cases hcal_w
     · exact np h
     · exact nhj ⟨q, hq1, hq9, hresq, hz⟩
