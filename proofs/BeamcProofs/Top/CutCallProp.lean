@@ -506,7 +506,7 @@ private theorem isPackedApply_inv {op : beamc_core.mach.MachOp}
   obtain ⟨f0, hf0, h⟩ := (bind_eq_ok _ _ _).mp h
   have : f = f0 := by simpa using Result.ok_injective h
   subst this
-  exact ⟨f0, n, hf0, rfl⟩
+  exact ⟨f, n, hf0, rfl⟩
 
 private theorem isCallIndReg_inv {op : beamc_core.mach.MachOp} {r : Std.U8}
     (h : mach_verify.segprod.is_call_ind_reg op r = ok true) :
@@ -536,8 +536,9 @@ private theorem eqTarget_ne_none {op : beamc_core.mach.MachOp} {l : Std.U32}
   unfold mach_verify.segprod.eq_target at h
   cases op <;> (try (simp at h; exact (hne h.symm).elim))
   rename_i c l'
-  cases c <;> (try (simp at h; exact (hne h.symm).elim))
-  simp at h; rw [h]
+  cases c <;> (try (simp [mach.Cond.Insts.CoreCmpPartialEqCond.eq] at h; exact (hne h.symm).elim))
+  simp [mach.Cond.Insts.CoreCmpPartialEqCond.eq] at h
+  rw [h]
 
 /-- **An accepted Option B cold trampoline** (`tramp_shape_at`). -/
 theorem trampShapeAt_inv {ops : Slice beamc_core.mach.MachOp} {labels : Slice Std.Usize}
@@ -557,68 +558,65 @@ theorem trampShapeAt_inv {ops : Slice beamc_core.mach.MachOp} {labels : Slice St
   unfold mach_verify.segprod.tramp_shape_at at h
   obtain ⟨i6, hi6, h⟩ := (bind_eq_ok _ _ _).mp h
   dsimp only at h
-  split at h
-  · cases Result.ok_injective h
+  by_cases hge : i6 ≥ Slice.len ops
+  · rw [if_pos hge] at h
+    cases Result.ok_injective h
+  rw [if_neg hge] at h
   obtain ⟨mo0, hmo0, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨b0, hb0, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  swap
-  · cases Result.ok_injective h
-  rename_i hb0t
-  rw [hb0t] at hb0
+  cases b0 with
+  | false => rw [if_neg (by decide)] at h; cases Result.ok_injective h
+  | true =>
+  rw [if_pos rfl] at h
   obtain ⟨f, n, hf, en⟩ := isPackedApply_inv hb0
   obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  swap
-  · simp at h
-  rename_i hb1t
-  rw [hb1t] at hb1
+  cases b1 with
+  | false => rw [if_neg (by decide)] at h; cases Result.ok_injective h
+  | true =>
+  rw [if_pos rfl] at h
   have e1 := isCmpZero_inv hb1
   obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨l_rerr, hl_rerr, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  · simp at h
-  rename_i hne_rerr
+  by_cases hne_rerr : l_rerr = opt_verify.seg.NONE
+  · rw [if_pos hne_rerr] at h; cases Result.ok_injective h
+  rw [if_neg hne_rerr] at h
   have e2 := eqTarget_ne_none hl_rerr hne_rerr
   obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  swap
-  · simp at h
-  rename_i hb2t
-  rw [hb2t] at hb2
+  cases b2 with
+  | false => rw [if_neg (by decide)] at h; cases Result.ok_injective h
+  | true =>
+  rw [if_pos rfl] at h
   obtain ⟨n_ind, e3⟩ := isCallIndReg_inv hb2
   obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨l_chk, hl_chk, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  · simp at h
-  rename_i hne_chk
+  by_cases hne_chk : l_chk = opt_verify.seg.NONE
+  · rw [if_pos hne_chk] at h; cases Result.ok_injective h
+  rw [if_neg hne_chk] at h
   have e4 := boundLabel_inv hl_chk hne_chk
   obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo5, hmo5, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  swap
-  · simp at h
-  rename_i hb3t
-  rw [hb3t] at hb3
+  cases b3 with
+  | false => rw [if_neg (by decide)] at h; cases Result.ok_injective h
+  | true =>
+  rw [if_pos rfl] at h
   obtain ⟨mo6, hmo6, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨target, htarget, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  · simp at h
-  rename_i hne_tgt
+  by_cases hne_tgt : target = opt_verify.seg.NONE
+  · rw [if_pos hne_tgt] at h; cases Result.ok_injective h
+  rw [if_neg hne_tgt] at h
   have e6 := eqTarget_ne_none htarget hne_tgt
   obtain ⟨b4, hb4, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  swap
-  · simp at h
-  rename_i hb4t
-  rw [hb4t] at hb4
+  cases b4 with
+  | false => rw [if_neg (by decide)] at h; cases Result.ok_injective h
+  | true =>
+  rw [if_pos rfl] at h
   have add_val' : ∀ {a b c : Std.Usize}, a + b = ok c → c.val = a.val + b.val := by
     intro a b c hab
     have e := UScalar.add_equiv a b
@@ -752,7 +750,6 @@ theorem send_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
           have e1 := UScalar.sub_equiv k 3#usize
           rw [hi] at e1
           have := e1.2.1
-          change i.val = k.val - 3 at this
           omega
         rw [hi3, deref_val, hop] at h3
         cases h3
@@ -1063,38 +1060,11 @@ theorem indirect_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool
           subst heq_mo
           obtain ⟨b5, hb5, hb4a⟩ := (bind_eq_ok _ _ _).mp hb4a
           rcases hc with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
-            (have hb5t : b5 = true := by
-               simp only [mach_verify.segprod.term_result] at hb5
+            (have hb5f : b5 = false := by
+               simp only [mach_verify.segprod.is_arith_call] at hb5
                exact (Result.ok_injective hb5).symm
-             subst hb5t
-             simp only [↓reduceIte] at hb4a
-             obtain ⟨b6, hb6, hb4a⟩ := (bind_eq_ok _ _ _).mp hb4a
-             split at hb4a
-             · rename_i e
-               rw [e] at hb6
-               exact .inl ⟨v, ho, hb6⟩
-             · obtain ⟨b7, hb7, hb4a⟩ := (bind_eq_ok _ _ _).mp hb4a
-               split at hb4a
-               · rename_i e
-                 rw [e] at hb7
-                 obtain ⟨⟨f, n, e, -⟩, -⟩ := ownChecked_inv hb7
-                 exact (nd f n (by rw [← deref_val]; exact e)).elim
-               · obtain ⟨b8, hb8, hb4a⟩ := (bind_eq_ok _ _ _).mp hb4a
-                 split at hb4a
-                 · rename_i e
-                   rw [e] at hb8
-                   unfold mach_verify.segprod.arith_checked at hb8
-                   obtain ⟨mo1, hmo1, hb8⟩ := (bind_eq_ok _ _ _).mp hb8
-                   have hmo1' : mf.ops.val[k.val]? = some mo1 := by
-                     have := sget hmo1; rw [deref_val] at this; exact this
-                   obtain rfl : mo1 = _ := Option.some.inj (hmo1'.symm.trans hop)
-                   obtain ⟨b9, hb9, hb8⟩ := (bind_eq_ok _ _ _).mp hb8
-                   have hb9f : b9 = false := by
-                     simp only [mach_verify.segprod.is_arith_call] at hb9
-                     exact (Result.ok_injective hb9).symm
-                   subst hb9f
-                   exact absurd (Result.ok_injective hb8) (by simp)
-                 · exact .inr hb4a)
+             subst hb5f
+             exact absurd (Result.ok_injective hb4a) (by simp))
         · exact .inr h
   · simp at h
 
