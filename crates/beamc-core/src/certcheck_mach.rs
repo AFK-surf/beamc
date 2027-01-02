@@ -3057,12 +3057,17 @@ pub fn barrier_keeps_frame(op: u32) -> bool {
     }
 }
 
-/// A barrier's arguments past its source operands: the stack pointer, where `B_ADD` / `B_SUB` keep the frame.
+/// A barrier's arguments past its source operands: the stack pointer for `B_ADD` / `B_SUB`, and
+/// the 32-byte `BsMatchState` frame slot for `B_BS_START` / `B_BS_MATCH`.
 #[allow(clippy::if_same_then_else)] // one test a branch for the extraction
 fn sp_args(op: u32) -> usize {
     if op == crate::mach_verify::segprod::B_ADD {
         1
     } else if op == crate::mach_verify::segprod::B_SUB {
+        1
+    } else if op == crate::mach_verify::segprod::B_BS_START {
+        1
+    } else if op == crate::mach_verify::segprod::B_BS_MATCH {
         1
     } else {
         0
@@ -6042,9 +6047,7 @@ mod path_check {
     /// A tail call of a fun (`src_tail_apply`), as `B_TAIL_APPLY`.
     pub const B_TAIL_FUN: u32 = 11;
     pub const B_MUL: u32 = 12;
-    #[allow(dead_code)]
     pub const B_BS_START: u32 = 13;
-    #[allow(dead_code)]
     pub const B_BS_MATCH: u32 = 14;
 
     /// The pairing key of `op` (`encode::prim_key`: its serialized opcode, then its payload)
@@ -6255,6 +6258,24 @@ mod path_check {
                 Some((B_MAKE_FUN, imm, free.clone()))
             }
             SsaInstr::Prim { dsts, op, args, fail } => {
+                if matches!(op, crate::ssa::PrimOp::BsStartMatch)
+                    && dsts.len() == 1
+                    && args.len() == 1
+                    && fail.is_some()
+                {
+                    return Some((B_BS_START, Vec::new(), args.clone()));
+                }
+                if matches!(op, crate::ssa::PrimOp::BsGetTail)
+                    && dsts.len() == 1
+                    && args.len() == 1
+                    && fail.is_none()
+                {
+                    let mut imm = Vec::new();
+                    imm.push(crate::lower_rt::BSM_GET_TAIL as u64);
+                    imm.push(0);
+                    imm.push(0);
+                    return Some((B_BS_MATCH, imm, Vec::new()));
+                }
                 if !prim_defs_ok(dsts, op, args, fail.is_some()) {
                     return None;
                 }
@@ -10454,6 +10475,56 @@ mod path_check {
         RowOut::Next
     }
 
+    /// Branch-only `B_BS_START`: `res[0]` is `cret` (`ATOM_TRUE` = `(1 << 6) | 0x0B` = hit,
+    /// any other value = miss to `handler`).
+    fn bs_start_bo_row(
+        ar: &mut Arena,
+        ps: &mut P,
+        px: &crate::certfmt::PathExt,
+        defs: &[(ValId, u32)],
+        res: &[u32],
+        handler: u32,
+        takes: bool,
+        work: &mut u64,
+    ) -> RowOut {
+        if res.len() != 1 {
+            return RowOut::Bad(CC_SYNC);
+        }
+        let atom_true = ar.imm((1u64 << 6) | 0x0B);
+        let failed = ar.intern(Node::SetCC(cond_code(crate::mach::Cond::Ne), res[0], atom_true));
+        if ar.overflow {
+            return RowOut::Bad(REJECT_SIZE);
+        }
+        let dc = match next_dec(ps, px) {
+            Some(x) => x,
+            None => return RowOut::Bad(CC_DECIDE),
+        };
+        if !checks_last_call(ps, dc) {
+            return RowOut::Bad(CC_DECIDE);
+        }
+        let justified = justifies(ar, ps, px, dc, failed, takes, work);
+        if ar.overflow {
+            return RowOut::Bad(REJECT_SIZE);
+        }
+        if !justified {
+            return RowOut::Bad(CC_DECIDE);
+        }
+        if takes {
+            clear_defs(ps, defs);
+            return RowOut::Left(handler, Vec::new());
+        }
+        RowOut::Next
+    }
+
+    /// Is a barrier row a branch-only `B_BS_START` (with a failure handler)?
+    fn is_bs_start_branch_only(op: u32, handler: u32) -> bool {
+        if op == B_BS_START {
+            handler != NONE
+        } else {
+            false
+        }
+    }
+
     /// Is a barrier row a branch-only `Prim` (`B_PRIM` with a failure handler)?
     fn is_prim_branch_only(op: u32, handler: u32) -> bool {
         if op == B_PRIM {
@@ -10716,6 +10787,10 @@ mod path_check {
                 // Branch-only `Prim` (`B_PRIM` with a failure edge) prepends `cret` at `res[0]`.
                 if is_prim_branch_only(key.0, handler) {
                     return prim_bo_row(ar, ps, px, &s.defs, &res, handler, takes, work);
+                }
+                // Branch-only `B_BS_START`: `res[0]` is `cret` (`ATOM_TRUE` = hit, else miss).
+                if is_bs_start_branch_only(key.0, handler) {
+                    return bs_start_bo_row(ar, ps, px, &s.defs, &res, handler, takes, work);
                 }
                 // Results: the src row's defs take the barrier's shared result nodes.
                 if s.defs.len() != res.len() {

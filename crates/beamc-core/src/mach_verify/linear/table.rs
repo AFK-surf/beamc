@@ -1079,14 +1079,13 @@ pub(crate) const RT_ENTRIES: [RtEntry; 21] = [
         fail_sentinel: Some(crate::abi::TERM_THE_NON_VALUE), barrier: BAR_SUB },
     // Inline binary matching (`beamrt_bs_start_match_thunk` / `beamrt_bs_match_thunk`,
     // `exports.rs:2285,2299`, Front C `bs_match` PR 1; SF PR #2522): appended at indices 18–19 so
-    // existing row indices 0..17 (`ApplyMfa`..`BifSub`) do not shift. Kept `admitted: false` until
-    // PR 3 tightens `RowSem` post-state and wires `RtOutBs`, `CutRtOps`, and `CertifiedRtCalls`
-    // (probes and `certcheck_mach` barrier plumbing landed in BsWeb PR 2).
+    // existing row indices 0..17 (`ApplyMfa`..`BifSub`) do not shift. Admitted in BsWeb PR 3
+    // with tightened `RowSem` post-state, `RtOutBs`, `CutRtOps`, and `CertifiedRtCalls`.
     RtEntry { key: NativeThunk::BsStartMatch, kind: RtKind::RtBs, footprint: 0, collects: false,
-        ctx_writes: 0, suspends: false, may_exit: false, admitted: false, fetch_local: true,
+        ctx_writes: 0, suspends: false, may_exit: false, admitted: true, fetch_local: true,
         args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::BsMatch, kind: RtKind::RtBs, footprint: 0, collects: true,
-        ctx_writes: 0, suspends: false, may_exit: false, admitted: false, fetch_local: true,
+        ctx_writes: 0, suspends: false, may_exit: false, admitted: true, fetch_local: true,
         args: 0, results: 0, result: RtResult::Own, writes_heap: true, fail_sentinel: None, barrier: 0 },
     // `BifMul` (`beamrt_bif_mul`: `exports.rs` `trapping_arith_helper!`, `blocking_thunk!`):
     // `bignum::arithmetic` may yield (`Y_YIELD`, returning `BLOCK`) across calls on large

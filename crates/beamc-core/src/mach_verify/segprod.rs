@@ -2556,21 +2556,35 @@ fn arith_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i6
 }
 
 /// `CallRt BsStartMatch` / `CallRt BsMatch` at `pos`: verifies the frame is set up and emits
-/// `Barrier { B_BS_START | B_BS_MATCH, [], args, roots }`. `B_BS_MATCH` collects (`call_roots`);
-/// `B_BS_START` does not. Both write the caller's 32-byte `BsMatchState` slot at `arg 1`.
+/// `Barrier { B_BS_START | B_BS_MATCH, imm, args, roots }`. `B_BS_MATCH` collects (`call_roots`);
+/// `B_BS_START` does not. Both put the 32-byte `BsMatchState` slot (`arg 1`) last (`sp_args = 1`)
+/// so `bar_args_ok` compares leading source operands directly.
 fn bs_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, op: u32, collects: bool) -> Result<Op, u16> {
     if s == 0 && mf.frame_size != 0 {
         return Err(ERR_CALLRT);
     }
     let ms = reg(p, ar, p.ri.args[1], s);
+    let mut imm = Vec::new();
     let mut args = Vec::new();
-    args.push(ms);
     if collects {
-        args.push(reg(p, ar, p.ri.args[2], s));
-        args.push(reg(p, ar, p.ri.args[3], s));
-        args.push(reg(p, ar, p.ri.args[4], s));
+        let code = match const_before(mf, pos, p.ri.args[2]) {
+            Some(c) => c,
+            None => return Err(ERR_CALLRT),
+        };
+        let flags = match const_before(mf, pos, p.ri.args[4]) {
+            Some(f) => f,
+            None => return Err(ERR_CALLRT),
+        };
+        imm.push(code);
+        match const_before(mf, pos, p.ri.args[3]) {
+            Some(bits) => imm.push(bits),
+            None => args.push(reg(p, ar, p.ri.args[3], s)),
+        }
+        imm.push(flags);
+        args.push(ms);
     } else {
         args.push(reg(p, ar, p.ri.args[2], s));
+        args.push(ms);
     }
     let cret = p.ri.cret as u32;
     let ws = call_clobbers(p, ar, &[cret]);
@@ -2579,7 +2593,7 @@ fn bs_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
     } else {
         Vec::new()
     };
-    Ok(Op::Step(StepKind::Barrier { op, imm: Vec::new(), args, roots }, ws))
+    Ok(Op::Step(StepKind::Barrier { op, imm, args, roots }, ws))
 }
 
 /// The `Jcc Eq` at `j`, on whether the word before it is `THE_NON_VALUE`, goes to the propagation block. No

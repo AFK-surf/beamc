@@ -4529,5 +4529,14 @@ fn bs_start_match_accepts_match_ctx() {
         assert_eq!(ms.end, 48);
         assert!(seen.events.is_empty(), "{:?}", seen.events);
         assert!(seen.changed.is_empty(), "{:?}", seen.changed);
+        let (ret_fail, seen_fail) = observe_naming(p, |p| {
+            call(p, beamrt_bs_start_match_thunk as *const (), [(&mut *ms as *mut crate::binary::BsMatchState) as u64, crate::atom!("false").0, 0])
+        });
+        assert_eq!(ret_fail, crate::atom!("false").0);
+        assert_eq!(ms.bin, root.0);
+        assert_eq!(ms.offset, 24);
+        assert_eq!(ms.end, 48);
+        assert!(seen_fail.events.is_empty(), "{:?}", seen_fail.events);
+        assert!(seen_fail.changed.is_empty(), "{:?}", seen_fail.changed);
     });
 }

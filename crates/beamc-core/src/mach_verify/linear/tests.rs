@@ -2201,7 +2201,7 @@ fn rt_entries_invariants() {
     ];
     assert_eq!(suspending, yields);
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
-    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::MakeFun, T::ApplyFun, T::Prim, T::Send, T::ApplyMfa, T::BifCmp, T::BifAdd, T::BifSub, T::BifMul]);
+    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::MakeFun, T::ApplyFun, T::Prim, T::Send, T::ApplyMfa, T::BifCmp, T::BifAdd, T::BifSub, T::BsStartMatch, T::BsMatch, T::BifMul]);
 }
 
 /// Pointer literals (`ConstLiteral`, `LeaSym d (Literal n)`): literal arena 0 `ok`, 1 `1`,

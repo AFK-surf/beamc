@@ -513,6 +513,12 @@ def State.read {W : Type} (s : State W) : Loc → BitVec 64
 /-- `THE_NON_VALUE` (`abi::THE_NON_VALUE`). -/
 def theNonValue : BitVec 64 := 0x13
 
+/-- The atom `false` (`0 << 6 | 0x0B = 0x0B`, `abi::ATOM_FALSE_TERM`). -/
+def atomFalse : BitVec 64 := 0x0B
+
+/-- The atom `true` (`1 << 6 | 0x0B = 0x4B`, `abi::ATOM_TRUE_TERM`). -/
+def atomTrue : BitVec 64 := 0x4B
+
 /-- The atom `normal` (`abi::ATOM_NORMAL = 18`, `abi.rs:64`): the reason of the runtime's fallback
 exit (`scheduler.rs`, `exit_reason_at_exit`). -/
 def normalReason : FullVal := .atom 18
@@ -1744,13 +1750,27 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
     (arch.arg s.m 1).toNat + 32 +
       8 * ((prog.saved arch s.func).length + (if arch.lr.isSome then 1 else 0)) ≤
       (s.m.regs arch.spReg).toNat + prog.frameSize s.func ∧
-    ∃ v, FullRepr (heapView arch prog s) (arch.arg s.m 2) v
-  | .bsMatch, s, tr, w₁, _s' =>
+    (∃ v, FullRepr (heapView arch prog s) (arch.arg s.m 2) v) ∧
+    (s'.m.regs arch.retReg = atomTrue ∨ s'.m.regs arch.retReg = atomFalse) ∧
+    (s'.m.regs arch.retReg = atomTrue →
+      let ms := arch.arg s.m 1
+      (s'.m.mem.read64 (ms + 16)).toNat ≤ (s'.m.mem.read64 (ms + 24)).toNat) ∧
+    (s'.m.regs arch.retReg = atomFalse →
+      let ms := arch.arg s.m 1
+      s'.m.mem.read64 ms = s.m.mem.read64 ms ∧
+      s'.m.mem.read64 (ms + 8) = s.m.mem.read64 (ms + 8) ∧
+      s'.m.mem.read64 (ms + 16) = s.m.mem.read64 (ms + 16) ∧
+      s'.m.mem.read64 (ms + 24) = s.m.mem.read64 (ms + 24))
+  | .bsMatch, s, tr, w₁, s' =>
     tr = [] ∧ w₁ = s.proc.world ∧
     (arch.arg s.m 1).toNat % 8 = 0 ∧ (s.m.regs arch.spReg).toNat ≤ (arch.arg s.m 1).toNat ∧
     (arch.arg s.m 1).toNat + 32 +
       8 * ((prog.saved arch s.func).length + (if arch.lr.isSome then 1 else 0)) ≤
-      (s.m.regs arch.spReg).toNat + prog.frameSize s.func
+      (s.m.regs arch.spReg).toNat + prog.frameSize s.func ∧
+    (s'.m.regs arch.retReg = theNonValue ∨
+      ∃ v, FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v) ∧
+    (let ms := arch.arg s.m 1
+      (s'.m.mem.read64 (ms + 16)).toNat ≤ (s'.m.mem.read64 (ms + 24)).toNat)
   | .unmodeled, _, _, _, _ => False
 
 /-- **The domain of a row** (`THUNK-RETURN-ROWPRE`): the conditions on the calling state under
@@ -2522,10 +2542,9 @@ def entryOf : Callee → Option RtEntry
   | .rt .RecvWait => some ⟨.rt .RecvWait, .rtRecv, fpMailbox, true, [], true, true, false⟩
   -- R-RT-GetException / R-RT-ReRaise: one thunk, one row, the bound of the two.
   | .rt .Prim => some ⟨.rt .Prim, .primDispatch, fpWorld, true, excFields, false, true, true⟩
-  -- Inline binary matching (Front C `bs_match` PR 1; SF PR #2522; kept `admitted: false` until
-  -- PR 3 tightens `RowSem` post-state and wires `RtOutBs`, `CutRtOps`, and `CertifiedRtCalls`).
-  | .rt .BsStartMatch => some ⟨.rt .BsStartMatch, .rtBs, 0, false, [], false, false, false⟩
-  | .rt .BsMatch => some ⟨.rt .BsMatch, .rtBs, 0, true, [], false, false, false⟩
+  -- Inline binary matching (Front C `bs_match` PR 1; SF PR #2522; admitted in BsWeb PR 3).
+  | .rt .BsStartMatch => some ⟨.rt .BsStartMatch, .rtBs, 0, false, [], false, false, true⟩
+  | .rt .BsMatch => some ⟨.rt .BsMatch, .rtBs, 0, true, [], false, false, true⟩
   | _ => none
 
 /-- The table as a list (the mirror the Rust table is checked against row by row). -/
