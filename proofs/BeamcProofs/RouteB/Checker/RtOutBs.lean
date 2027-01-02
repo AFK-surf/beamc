@@ -3,6 +3,7 @@ import BeamcProofs.CertCheck.BarNcWalk
 import BeamcProofs.CertCheck.BarrierRow
 import BeamcProofs.RouteB.Checker.BarTgtRun
 import BeamcProofs.RouteB.Checker.CallResume
+import BeamcProofs.RouteB.Checker.RtOutFunArity
 import BeamcProofs.RouteB.Checker.RtOutRun
 
 /-!
@@ -1220,5 +1221,48 @@ theorem bsStart_bo_row_taken_facts {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         obtain ⟨-, rfl, rfl, rfl⟩ := e
         obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
         exact ⟨by simpa using hov3, _, n, rfl, hcd, BeamcProofs.SsaSym.Ext.clear_defs_ok hcd⟩
+
+/-- When `bsStartMatch` returns `atomTrue` on a represented value `v`, `FullSsa.execPrim` steps
+silently to `(b, k + 1)` writing a match context into `slot entry d`. -/
+theorem bsStart_src_hit_step {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
+    {σ : BeamcProofs.Spec.FullMachine.State World} {b k : Nat}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {d src : BeamcCore.Opt.ssa.ValId} {fail : BeamcCore.Opt.ssa.BlockId}
+    {v : BeamcProofs.Spec.FullVal}
+    (rows : BeamcProofs.SsaSym.Ext.RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
+    (pc : σ.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b + k)
+    (hk : sb.instrs.val[k]? = some (.Prim ds .BsStartMatch pa (some fail)))
+    (hd : ds.val = [d]) (hpa : pa.val = [src])
+    (hnoExc : BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget X.f X.base fail = none)
+    (hread : (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry src).read σ.frame.regs = some v)
+    (hsrc_ok : (∃ slice, v = .bitstring slice) ∨
+      (∃ addr, v = .matchCtx addr ∧ σ.process.heap[addr]? ≠ none)) :
+    ∃ σ' vctx,
+      BeamcProofs.Spec.FullSsa.step X.runtime X.code σ = .next [] σ' ∧
+      σ'.currentModule = X.m ∧
+      σ'.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b + (k + 1) ∧
+      σ'.frame.regs = σ.frame.regs.write (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry d) vctx ∧
+      BeamcProofs.SsaSym.Ext.ProcKeep σ σ' ∧
+      σ'.frame.caught = σ.frame.caught := by
+  obtain ⟨ex, -, hstep⟩ := bsStart_src_step_of_row rows hb md pc hk hd hpa hnoExc
+  rcases hsrc_ok with ⟨slice, rfl⟩ | ⟨addr, rfl, hne⟩
+  · have he := bsStart_exec_bitstring X.runtime σ
+      (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry src)
+      (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry d) ex slice hread
+    refine ⟨_, .matchCtx σ.process.heap.size, ?_, md, ?_, rfl, ?_, rfl⟩
+    · simpa [BeamcProofs.Spec.FullSsa.exec] using hstep.trans he
+    · simp [BeamcProofs.Spec.FullMachine.State.advance, BeamcProofs.Spec.FullMachine.State.withRegs,
+        BeamcProofs.Spec.FullMachine.Point.advance, pc, Nat.add_assoc]
+    · exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl, fun _ h => h⟩
+  · obtain ⟨ctx, hctx⟩ := Option.ne_none_iff_exists'.mp hne
+    have he := bsStart_exec_matchCtx X.runtime σ
+      (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry src)
+      (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry d) ex addr ctx hread hctx
+    refine ⟨_, .matchCtx addr, ?_, md, ?_, rfl, ?_, rfl⟩
+    · simpa [BeamcProofs.Spec.FullSsa.exec] using hstep.trans he
+    · simp [BeamcProofs.Spec.FullMachine.State.advance, BeamcProofs.Spec.FullMachine.State.withRegs,
+        BeamcProofs.Spec.FullMachine.Point.advance, pc, Nat.add_assoc]
+    · exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl, fun _ h => h⟩
 
 end BeamcProofs.RouteB.Checker.RtOutBs
