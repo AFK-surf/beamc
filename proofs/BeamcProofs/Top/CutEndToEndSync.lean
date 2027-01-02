@@ -4540,9 +4540,7 @@ theorem liftSsaExt_step_drain_of_bif
     cases blk with
     | prim pb => exact hblk
     | control term =>
-      have hnw : match term with | .recvWait _ _ | .recvWaitForever _ => False | _ => True := by
-        cases term <;> exact hblk
-      exact ⟨hnw, hbif⟩
+      cases term <;> first | exact hblk.elim | exact ⟨trivial, hbif⟩
     | ext _ => exact hblk.elim
   | extended tables blocks =>
     obtain ⟨blk, hfetch, hnr, hevalPrim, hbif, htailBif, hextra⟩ := hstep
