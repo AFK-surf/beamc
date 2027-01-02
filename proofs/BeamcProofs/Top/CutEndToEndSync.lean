@@ -9960,7 +9960,7 @@ theorem liftSsaExt_exec_drain_of_quiet
             rw [ht] at hnext
             have htev : tev = ev := by
               unfold LiftSsaExt.Program.finishTailCall at hnext
-              split at hnext <;> simp only [TracedStep.next.injEq] at hnext <;> exact hnext.1
+              (repeat split at hnext) <;> exact (TracedStep.next.inj hnext).1
             subst tev
             rw [tailBuiltinReturns_drain_of_quiet hq ht]
             have ⟨htD, hp, hw⟩ := fullSsa_execTerm_drain_of_quiet (pending := pending) (w' := w') trivial hq ht
@@ -10000,7 +10000,7 @@ theorem liftSsaExt_exec_drain_of_quiet
             rw [ht] at hnext
             have htev : tev = ev := by
               unfold LiftSsaExt.Program.finishTailCall at hnext
-              split at hnext <;> simp only [TracedStep.next.injEq] at hnext <;> exact hnext.1
+              (repeat split at hnext) <;> exact (TracedStep.next.inj hnext).1
             subst tev
             rw [tailBuiltinReturns_drain_of_quiet hq ht]
             have ⟨htD, hp, hw⟩ := fullSsa_execTerm_drain_of_quiet (pending := pending) (w' := w') trivial hq ht
@@ -10040,7 +10040,7 @@ theorem liftSsaExt_exec_drain_of_quiet
             rw [ht] at hnext
             have htev : tev = ev := by
               unfold LiftSsaExt.Program.finishTailCall at hnext
-              split at hnext <;> simp only [TracedStep.next.injEq] at hnext <;> exact hnext.1
+              (repeat split at hnext) <;> exact (TracedStep.next.inj hnext).1
             subst tev
             rw [tailBuiltinReturns_drain_of_quiet hq ht]
             have ⟨htD, hp, hw⟩ := fullSsa_execTerm_drain_of_quiet (pending := pending) (w' := w') trivial hq ht
@@ -10144,9 +10144,9 @@ theorem liftSsaExt_step_drain_of_quiet
       | _ => False)
     (hq : eraseInternalEvents ev = [])
     (hextra : match p.fetch s.frame.point with
-      | some (.primitive _ _ _ _ as blk)
-      | some (.caughtPrimitive _ _ _ _ as blk)
-      | some (.caughtCall _ _ as blk) =>
+      | some (blk@(.primitive _ _ _ _))
+      | some (blk@(.caughtPrimitive _ _ _ _))
+      | some (blk@(.caughtCall _ _)) =>
         LiftSsaExt.exec runtime p s blk = .next ev s' →
         LiftSsaExt.exec runtime p (drainState s pending w') blk =
           .next ev (drainState s' pending w') ∧
