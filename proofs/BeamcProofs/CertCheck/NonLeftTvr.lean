@@ -4341,10 +4341,10 @@ theorem start_val_envRd_of_srcSync {X : CutCtx World} {pi : Std.Usize} {b0 b k :
     {fo : certcheck_mach.path_check.SrcOut}
     {start_rd : Aeneas.Std.Slice Bool}
     {xe : WSt} {ye}
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hsw : certcheck_mach.path_check.src_walk arS0 X.f X.cert (0#usize)
         X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, ar1, ps1, w1))
     (hsok : certcheck_mach.path_check.src_projs_start_ok ps1 start_rd = ok true)
-    (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS)
     (chE : Relation.ReflTransGen
       (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]))
@@ -4386,9 +4386,11 @@ theorem start_val_envRd_of_srcSync {X : CutCtx World} {pi : Std.Usize} {b0 b k :
     · rw [henv1] at hw; exact hne (Option.some.inj hw.symm)
   rcases sy with syR | syO
   · by_cases hne_fb : X.cert.cut.paths.val[pi.val].f_blocks.val = []
-    · obtain ⟨_, _, ⟨-, -, -, -, rfl⟩ | ⟨_, _, _, _, _, _, hbk, -⟩⟩ := syR
-      · have hnot_nsr0 : ¬ NotStartRd psS0 v.val := fun hnsr =>
-          hnot_nsr1 (by rw [← hxe_ps]; exact walkRun_notStartRd chE nb_xe hne_res hlen_res hres_ne
+    · obtain ⟨_, _, ⟨-, -, -, -, hps_eq⟩ | ⟨_, _, _, _, _, _, hbk, -⟩⟩ := syR
+      · subst hps_eq
+        have hnot_nsr0 : ¬ NotStartRd psS0 v.val := fun hnsr => by
+          rw [← hxe_ps] at hnot_nsr1
+          exact hnot_nsr1 (walkRun_notStartRd chE nb_xe hne_res hlen_res hres_ne
             hdefs_lt hdefs_ne hintern_ne hbp_ne hnsr)
         exact envRd_of_not_notStartRd hnot_nsr0 (hdefs_lt psS0 v)
       · obtain ⟨a, ha, -⟩ := Option.map_eq_some_iff.mp hbk
@@ -4415,7 +4417,7 @@ def BarResAt (f : BeamcCore.Opt.ssa.SsaFunction) (pc : BeamcCore.Opt.opt_verify.
       x.val ≠ BeamcProofs.SsaSym.NONE ∧
       ∃ (bi0 b0 k0 : Nat) (sb0 : BeamcCore.Opt.ssa.SsaBlock) (ins0 : BeamcCore.Opt.ssa.SsaInstr),
         (bi0 < bi ∨ (bi0 = bi ∧ k0 < k)) ∧
-        pc.f_blocks.val[bi0]? = some b0 ∧
+        pc.f_blocks.val[bi0]?.map (·.val) = some b0 ∧
         f.blocks.val[b0]? = some sb0 ∧
         sb0.instrs.val[k0]? = some ins0 ∧
         v ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins0 ∧
@@ -4439,7 +4441,7 @@ private theorem uniqueDefs_instr_ne {f : BeamcCore.Opt.ssa.SsaFunction}
     ⟨sb0, ins0, hb0, hk0, hv0⟩
   have hs1 : BeamcProofs.Opt.Extracted.SinkLayout.Defines f d b1 (some k1) :=
     ⟨sb1, ins1, hb1, hk1, hd⟩
-  have hsame := BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs.eq uniq hs0 hs1
+  have hsame := BeamcProofs.Opt.Extracted.SinkLayout.Defines.unique uniq hs0 hs1
   rcases hsame with ⟨rfl, hk⟩
   cases hk
   rcases hne with h | h <;> exact h rfl
@@ -4457,7 +4459,7 @@ private theorem uniqueDefs_param_ne {f : BeamcCore.Opt.ssa.SsaFunction}
     ⟨sb0, ins0, hb0, hk0, hv0⟩
   have hs1 : BeamcProofs.Opt.Extracted.SinkLayout.Defines f v t none :=
     ⟨tblk, ht, hmem⟩
-  have hsame := BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs.eq uniq hs0 hs1
+  have hsame := BeamcProofs.Opt.Extracted.SinkLayout.Defines.unique uniq hs0 hs1
   cases hsame.2
 
 /-- Combine `walkRun_terms_val_origin` with `start_val_envRd_of_srcSync` and `BarResAt` to
@@ -4489,10 +4491,10 @@ theorem termsInEnv_of_srcSync {X : CutCtx World} {pi : Std.Usize} {b0 b k bi : N
       (∀ w v, w ∈ st2.terms.val → ar2.nodes.val[w.val]? = some (.Val v) →
         (w ∈ st.terms.val ∧ ar.nodes.val[w.val]? = some (.Val v)) ∨
         ∃ bar ∈ ps1.bars.val, w ∈ bar.results.val))
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hsw : certcheck_mach.path_check.src_walk arS0 X.f X.cert (0#usize)
         X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, ar1, ps1, w1))
     (hsok : certcheck_mach.path_check.src_projs_start_ok ps1 start_rd = ok true)
-    (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS)
     (chE : Relation.ReflTransGen
       (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]))
@@ -4533,7 +4535,7 @@ theorem termsInEnv_of_srcSync {X : CutCtx World} {pi : Std.Usize} {b0 b k bi : N
   · refine .inr ?_
     obtain ⟨q, hqm, hqat, hqobj⟩ := hq
     rw [hsp_eq0] at hqm
-    exact start_val_envRd_of_srcSync hsw hsok hpc hpx sy chE last hxe_ps nb nb_xe
+    exact start_val_envRd_of_srcSync hpc hpx hsw hsok sy chE last hxe_ps nb nb_xe
       hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne hbp_ne ⟨q, hqm, hqat, hqobj⟩ hrd0
   · refine .inl ?_
     rw [hbars_eq] at hbm hnp
