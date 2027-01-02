@@ -338,7 +338,13 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         ⟨_, bRow.hk, rfl, by nofun, by nofun⟩,
         fun atR hn hcalS sat hz => ?_⟩
       obtain ⟨w₁, hh⟩ := terms_holds K sat
-      refine ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, fun cal h => ?_⟩
+      refine ⟨atR, ?_, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, fun cal h => ?_⟩
+      · rintro ⟨q, hq, ht⟩
+        have hqv : q.val = cl.pos.val := hq.symm
+        have heq : q = cl.pos := UScalar.eq_of_val_eq hqv
+        subst heq
+        rw [ft] at ht
+        exact RtOutApplyMfa.not_tramp_of_not_callFunc (hcop ▸ cl.atOp) (by intro _ _ h; cases h) ht
       · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := AL.code g hg _ _ cl A.call n hcop
         exact ⟨ops, pcs, ⟨h1, by rw [ft]; exact h2, by rw [ft]; exact h3, by rw [show (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val from rfl]; exact h4,
           stack.1.2, callers k.1 cl.pos.val (.rt .ApplyMfa) hin (by rw [fk]; exact hcal) (fun h => h)⟩, h5,
