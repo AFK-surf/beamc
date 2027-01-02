@@ -281,7 +281,7 @@ theorem bsStart_factsKept (R0 : BeamcProofs.SsaSym.W.Reads)
 
 /-- Source `execPrim .bsStartMatch` succeeds silently when the operand is a bitstring. -/
 theorem bsStart_exec_bitstring (rt : BeamcProofs.Spec.Runtime World)
-    (s : BeamcProofs.Spec.FullSsa.State World) (op : BeamcProofs.Spec.FullSsa.Operand)
+    (s : BeamcProofs.Spec.FullMachine.State World) (op : BeamcProofs.Spec.FullSsa.Operand)
     (dst : Nat) (failBlk : Option Nat)
     (slice : BeamcProofs.Spec.BitSlice)
     (hread : op.read s.frame.regs = some (.bitstring slice)) :
@@ -293,7 +293,7 @@ theorem bsStart_exec_bitstring (rt : BeamcProofs.Spec.Runtime World)
 
 /-- Source `execPrim .bsStartMatch` succeeds silently when the operand is a live match context. -/
 theorem bsStart_exec_matchCtx (rt : BeamcProofs.Spec.Runtime World)
-    (s : BeamcProofs.Spec.FullSsa.State World) (op : BeamcProofs.Spec.FullSsa.Operand)
+    (s : BeamcProofs.Spec.FullMachine.State World) (op : BeamcProofs.Spec.FullSsa.Operand)
     (dst : Nat) (failBlk : Option Nat)
     (addr : Nat) (ctx : BeamcProofs.Spec.MatchCtx)
     (hread : op.read s.frame.regs = some (.matchCtx addr))
@@ -306,13 +306,13 @@ theorem bsStart_exec_matchCtx (rt : BeamcProofs.Spec.Runtime World)
 /-- Source `execPrim .bsStartMatch` jumps silently to `failBlk` when the operand is neither a
 bitstring nor a live match context. -/
 theorem bsStart_exec_fail (rt : BeamcProofs.Spec.Runtime World)
-    (s : BeamcProofs.Spec.FullSsa.State World) (op : BeamcProofs.Spec.FullSsa.Operand)
+    (s : BeamcProofs.Spec.FullMachine.State World) (op : BeamcProofs.Spec.FullSsa.Operand)
     (dst target : Nat) (v : BeamcProofs.Spec.FullVal)
     (hread : op.read s.frame.regs = some v)
     (hnbs : ∀ slice, v ≠ .bitstring slice)
     (hnctx : ∀ addr, v = .matchCtx addr → s.process.heap[addr]? = none) :
     BeamcProofs.Spec.FullSsa.execPrim rt s ⟨.bsStartMatch, [op], [dst], some target⟩ =
-      BeamcProofs.Spec.FullSsa.jump rt s target := by
+      BeamcProofs.Spec.FullMachine.jump rt s target := by
   cases v with
   | bitstring slice => exact absurd rfl (hnbs slice)
   | matchCtx addr =>
