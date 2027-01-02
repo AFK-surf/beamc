@@ -11609,6 +11609,7 @@ theorem invokeResolved_nonquiet_drain_any
               have hD' : (⟨s.frame, s.stack, drainProc proc pending w'⟩ :
                   FullMachine.State World).raise exc =
                   .next ev1 (drainState s' pending w') := hD
+              dsimp only [drainState]
               rw [hD']
               rfl
             · rw [eraseInternalEvents_append, htrQ, List.nil_append]; exact hne
