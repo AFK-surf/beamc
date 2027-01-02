@@ -712,8 +712,8 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl)
     (PO : PrimOk P) {f0 : Nat} (init : MachEv.Init P.arch abiReal P.prog f0 (R.T.st 0))
     (callers : ∀ m pc cal, InLen R.T.len m → P.tbl.calleeAt P.prog (R.T.st m).func pc = some cal →
-      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧
-        RetSite P fr.func fr.retOp)
+      ¬ CallChecks.Quiet cal → ∀ fr ∈ (R.T.st m).frames, CutUnwind.LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
+        ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     {c k0 i : Nat} {k k' : Nat × Nat} {ev : List (semM P abiReal).Ev} (hop : R.T.hop R.B R.E k ev k')
     (trav : R.Trav g c k0 i k) {π : Nat → Nat} {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
@@ -832,7 +832,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     · show PropCode P.arch P.prog (R.T.st k.1).func ops pcs
       rw [fk]
       exact h3
-    · exact fun fr hfr => .inr (callers k.1 cl.pos.val (.rt .Prim) hin (by rw [fk]; exact hcal) (fun h => h) fr hfr)
+    · exact callers k.1 cl.pos.val (.rt .Prim) hin (by rw [fk]; exact hcal) (fun h => h)
   · show RetSite P (R.T.st k.1).func (cl.pos.val + 1)
     rw [fk]
     exact retSite_of F.table hg nx K cl.atOp ops st

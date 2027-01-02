@@ -2146,7 +2146,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
             by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact hrcP, hpcs0, hnj, hcar⟩,
           stack.1.2,
           fun fr hfr => callers k.1 cl.pos.val (.rt sym) (hin'.le (Nat.le_of_lt hlt))
-            (by rw [fk]; exact hcal) (by rcases hsym with rfl | rfl <;> simp [CallChecks.Quiet]) fr hfr),
+            (by rw [fk]; exact hcal) (by rcases hsym with rfl | rfl <;> simp [CallChecks.Quiet]) fr hfr,
           by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact not_localCheck_of_arithWindow hw hprop'⟩
         exact rowThrows_arith sem hva hvb hval ⟨σ1, hlast⟩
       · have hup : dep (R.T.st k'.1).func (R.T.st k'.1).m.pc = true ∨
