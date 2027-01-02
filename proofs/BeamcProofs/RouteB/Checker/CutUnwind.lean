@@ -326,7 +326,6 @@ def StepAt (P : WProg World) (g pc : Nat) : Prop :=
     st < (P.X g).segs.val[ci.val].steps.val.length ∧
     (P.W g).C ci st = some c ∧ c.pos.val = pc ∧ ∀ l, c.op ≠ .Label l
 
-/-- The code checks a call's exception itself (`own_check_at`): `CmpRI cret, NV; Jcc Eq l` jumping to non-prop `l`. -/
 /-- The call at `pc` is checked locally (either `own_check_at` with non-propagating `Jcc Eq, l`, or a `CallInd`
 followed by `Label l_chk; CmpRI cret, TERM_THE_NON_VALUE; Jcc Eq, l` where `prop_block l ≠ ok true`, as in
 `resolver_handler_call_at`'s cold trampoline return target `l_chk`). -/
@@ -353,17 +352,6 @@ abbrev LocalCheckOrLabel (P : WProg World) (g pc : Nat) : Prop :=
 `a`, and goes over the `Jcc Eq` after it without one (the fold). -/
 def RetSite (P : WProg World) (g a : Nat) : Prop :=
   0 < a ∧ StepAt P g a ∧ (∃ l, P.prog.opAt g (a + 1) = some (.Jcc .Eq l)) ∧ ¬ StepAt P g (a + 1)
-
-/-- **The code checks the call at `pc` for an exception itself** (U1), as the producer reads it (`segprod.rs`
-`own_check`): the next two ops compare the returned word with the non-value and branch on it (`own_check_at`), and the
-branch does not lead to a propagation block (`prop_block`), so the check is not folded and the source takes the call's
-exception edge inside the function. `OwnCheck.lean`: the producer's flag at the call says exactly this. -/
-def LocalCheck (P : WProg World) (g pc : Nat) : Prop :=
-  ∃ (q : Std.Usize) (l : Std.U32), q.val = pc ∧
-    BeamcCore.CertCheck.mach_verify.segprod.own_check_at (Aeneas.Std.alloc.vec.Vec.deref (P.W g).mf.ops) (P.W g).p0.ri.cret q =
-      Aeneas.Std.Result.ok true ∧
-    (P.W g).mf.ops.val[pc + 2]? = some (.Jcc .Eq l) ∧
-    BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ Aeneas.Std.Result.ok true
 
 /-- **The unwinding relation** at step `j` of an `L`-step propagation code. -/
 def unwW (P : WProg World) (mabi : MachEv.Abi) (L j : Nat) (σs : State World)

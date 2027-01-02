@@ -290,7 +290,7 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
       · exact .inr (.inl ⟨dd, m, fn, xs, t, hins⟩)
     · obtain ⟨dvec, avec, rfl⟩ := BeamcProofs.SsaSym.Ext.recipe_effectExits hrc
       exact .inr (.inr (.inr ⟨dvec, avec, t, hins⟩))
-  · right; right
+  · right; right; right
     have hk1 : key.1 = certcheck_mach.path_check.B_PRIM := by
       unfold certcheck_mach.path_check.is_prim_branch_only at his
       split at his
@@ -442,11 +442,14 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
       (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
     (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
     (h : RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z)
-    (nbd : ∀ ds fn xs t, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.CallDirect ds fn xs (some t))) :
+    (nbd : ∀ ds fn xs t, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.CallDirect ds fn xs (some t)))
+    (nba : ∀ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.CallApply d m fn xs (some t)) := by
+      intro _ _ _ _ _ h; cases h) :
     (∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d m fn xs (some t))) ∨
       ∃ ds pa t, sb.instrs.val[z.2.2.2.1.val]? = some (.Prim ds .MapGetElements pa (some t)) := by
-  rcases raised_call_exc hA hs h1 h2 h with hcb | ⟨ds, fn, xs, t, he, -⟩ | hmp
+  rcases raised_call_exc hA hs h1 h2 h with hcb | ⟨d, m, fn, xs, t, he⟩ | ⟨ds, fn, xs, t, he, -⟩ | hmp
   · exact .inl hcb
+  · exact absurd he (nba d m fn xs t)
   · exact absurd he (nbd ds fn xs t)
   · exact .inr hmp
 
