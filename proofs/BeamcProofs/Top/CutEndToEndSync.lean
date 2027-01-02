@@ -10603,4 +10603,216 @@ theorem liftGuard_sourceStep_drain_of_quiet
         exact fullBeam_exec_drain_of_quiet trivial hq hnext
       | missingClosure => exact hstep.elim
 
+/-- Close any relation on target states under finite quiet `target`-step prefixes
+(eliminating the need to re-execute non-quiet `source` steps inside `RelR.post` tails
+when draining `SyncStep`). -/
+def QuietCloseRel {T S : Type} (target : Opt.FullPassSound.StepFn T) (rel : T → S → Prop)
+    (t : T) (s : S) : Prop :=
+  ∃ r t' raw, Opt.FullPassSound.Segment target t r raw t' ∧
+    eraseInternalEvents raw = [] ∧ rel t' s
+
+theorem quietCloseRel_of_rel {T S : Type} {target : Opt.FullPassSound.StepFn T} {rel : T → S → Prop}
+    {t : T} {s : S} (h : rel t s) : QuietCloseRel target rel t s :=
+  ⟨0, t, [], .zero, rfl, h⟩
+
+theorem quietCloseRel_step {T S : Type} {target : Opt.FullPassSound.StepFn T} {rel : T → S → Prop}
+    {t t1 : T} {ev : Trace} {s : S}
+    (hstep : target t = .next ev t1) (hq : eraseInternalEvents ev = [])
+    (hrel : QuietCloseRel target rel t1 s) : QuietCloseRel target rel t s := by
+  obtain ⟨r, t', raw, hseg, hrawQ, hr⟩ := hrel
+  refine ⟨r + 1, t', ev ++ raw, .step hstep hseg, ?_, hr⟩
+  rw [eraseInternalEvents_append, hq, hrawQ]; rfl
+
+theorem quietCloseRel_append {T S : Type} {target : Opt.FullPassSound.StepFn T} {rel : T → S → Prop}
+    {t t1 : T} {r1 : Nat} {raw1 : Trace} {s : S}
+    (hseg : Opt.FullPassSound.Segment target t r1 raw1 t1)
+    (hq1 : eraseInternalEvents raw1 = [])
+    (hrel : QuietCloseRel target rel t1 s) : QuietCloseRel target rel t s := by
+  obtain ⟨r2, t', raw2, hseg2, hq2, hr⟩ := hrel
+  refine ⟨r1 + r2, t', raw1 ++ raw2, segment_append' hseg hseg2, ?_, hr⟩
+  rw [eraseInternalEvents_append, hq1, hq2]; rfl
+
+/-- If `QuietCloseRel target rel t s` holds and `target t` is not a `.next` step,
+then `rel t s` holds directly (minimal witness `r = 0`). -/
+theorem rel_of_quietCloseRel_no_next {T S : Type} {target : Opt.FullPassSound.StepFn T}
+    {rel : T → S → Prop} {t : T} {s : S}
+    (h : QuietCloseRel target rel t s)
+    (hno : ∀ ev t1, target t ≠ .next ev t1) : rel t s := by
+  obtain ⟨r, t', raw, hseg, _, hr⟩ := h
+  cases hseg with
+  | zero => exact hr
+  | step hs _ => exact (hno _ _ hs).elim
+
+/-- **Close any `ResumableHop` under finite quiet target prefixes.** -/
+noncomputable def quietCloseHop {S T : Type} {target : Opt.FullPassSound.StepFn T}
+    {source : Opt.FullPassSound.StepFn S} {targetStart : T} {sourceStart : S}
+    (hop : ResumableHop target source targetStart sourceStart) :
+    ResumableHop target source targetStart sourceStart where
+  sim :=
+    let R := QuietCloseRel (resumeStep target) hop.sim.related
+    let minLen : ∀ t s, R t s → Nat := fun t s h =>
+      by classical exact Nat.find (show ∃ r, ∃ t' raw,
+        Opt.FullPassSound.Segment (resumeStep target) t r raw t' ∧
+          eraseInternalEvents raw = [] ∧ hop.sim.related t' s from h)
+    let endAt : ∀ t s, R t s → T := fun t s h =>
+      by classical exact (Nat.find_spec (show ∃ r, ∃ t' raw,
+        Opt.FullPassSound.Segment (resumeStep target) t r raw t' ∧
+          eraseInternalEvents raw = [] ∧ hop.sim.related t' s from h)).choose
+    { related := R
+      Rank := Option (Nat × hop.sim.Rank)
+      lt := fun a b =>
+        match a, b with
+        | some (r1, x1), some (r2, x2) => r1 < r2 ∨ (r1 = r2 ∧ hop.sim.lt x1 x2)
+        | none, some _ => True
+        | _, none => False
+      wf := by
+        have hpair : WellFounded (fun p1 p2 : Nat × hop.sim.Rank =>
+            p1.1 < p2.1 ∨ (p1.1 = p2.1 ∧ hop.sim.lt p1.2 p2.2)) :=
+          ⟨fun ⟨n, x⟩ => by
+            induction n using Nat.strongRecOn generalizing x with
+            | ind n ih =>
+              refine hop.sim.wf.induction (C := fun x => Acc (fun p1 p2 : Nat × hop.sim.Rank =>
+                p1.1 < p2.1 ∨ (p1.1 = p2.1 ∧ hop.sim.lt p1.2 p2.2)) (n, x)) x ?_
+              intro x ihx
+              refine ⟨(n, x), fun ⟨m, y⟩ h => ?_⟩
+              rcases h with hlt | ⟨rfl, hy⟩
+              · exact ih m hlt y
+              · exact ihx y hy⟩
+        refine ⟨fun a => ?_⟩
+        cases a with
+        | none => exact ⟨none, fun _ h => h.elim⟩
+        | some p =>
+          refine hpair.induction (C := fun p => Acc _ (some p)) p ?_
+          intro p ihp
+          refine ⟨some p, fun b hb => ?_⟩
+          cases b with
+          | none => exact ⟨none, fun _ h => h.elim⟩
+          | some q => exact ihp q hb
+      trans := fun hab hbc => by
+        cases hab with
+        | _ =>
+          rename_i a b c
+          cases a <;> cases b <;> cases c <;> simp_all
+          · rcases hab with h1 | ⟨rfl, h1⟩ <;> rcases hbc with h2 | ⟨rfl, h2⟩
+            · exact Or.inl (Nat.lt_trans h1 h2)
+            · exact Or.inl h1
+            · exact Or.inl h2
+            · exact Or.inr ⟨rfl, hop.sim.trans h1 h2⟩
+      total := fun a b => by
+        cases a <;> cases b
+        · exact Or.inr (Or.inl rfl)
+        · exact Or.inl trivial
+        · exact Or.inr (Or.inr trivial)
+        · rename_i p q
+          rcases Nat.lt_trichotomy p.1 q.1 with hlt | heq | hgt
+          · exact Or.inl (Or.inl hlt)
+          · rcases hop.sim.total p.2 q.2 with h1 | h2 | h3
+            · exact Or.inl (Or.inr ⟨heq, h1⟩)
+            · exact Or.inr (Or.inl (Prod.ext heq h2))
+            · exact Or.inr (Or.inr (Or.inr ⟨heq.symm, h3⟩))
+          · exact Or.inr (Or.inr (Or.inl hgt))
+      rank := fun t s =>
+        by classical exact
+          if h : R t s then some (minLen t s h, hop.sim.rank (endAt t s h) s) else none
+      continuing := fun {t s} hrel {output t1} hedge => by
+        classical
+        change resumeStep target t = .next output t1 at hedge
+        let r := minLen t s hrel
+        have hspec := Nat.find_spec (show ∃ r, ∃ t' raw,
+          Opt.FullPassSound.Segment (resumeStep target) t r raw t' ∧
+            eraseInternalEvents raw = [] ∧ hop.sim.related t' s from hrel)
+        obtain ⟨raw, hseg, hrawQ, hrel'⟩ := hspec.choose_spec
+        cases hr : r with
+        | zero =>
+          have hseg0 : Opt.FullPassSound.Segment (resumeStep target) t 0 raw (endAt t s hrel) := by
+            rwa [hr] at hseg
+          cases hseg0
+          have htRel : hop.sim.related t s := hrel'
+          obtain ⟨k, tr, s', hsrcSeg, hsRel, htrEq, hlt⟩ := hop.sim.continuing htRel hedge
+          refine ⟨k, tr, s', hsrcSeg, quietCloseRel_of_rel hsRel, htrEq, fun hk0 => ?_⟩
+          have hr1 : R t1 s' := quietCloseRel_of_rel hsRel
+          have hmin1 : minLen t1 s' hr1 = 0 := by
+            exact Nat.le_zero.mp (Nat.find_min' _ ⟨t1, [], .zero, rfl, hsRel⟩)
+          have hend1 : endAt t1 s' hr1 = t1 := by
+            have hs1 := (Nat.find_spec (show ∃ r, ∃ t' raw,
+              Opt.FullPassSound.Segment (resumeStep target) t1 r raw t' ∧
+                eraseInternalEvents raw = [] ∧ hop.sim.related t' s' from hr1)).choose_spec
+            obtain ⟨rw1, hsg1, _, _⟩ := hs1
+            have : Opt.FullPassSound.Segment (resumeStep target) t1 0 rw1 (endAt t1 s' hr1) := by
+              rwa [hmin1] at hsg1
+            cases this; rfl
+          simp only [hrel, hr1, ↓reduceDIte, hmin1, hr, hend1]
+          exact Or.inr ⟨rfl, hlt hk0⟩
+        | succ r' =>
+          have hsegS : Opt.FullPassSound.Segment (resumeStep target) t (r' + 1) raw (endAt t s hrel) := by
+            rwa [hr] at hseg
+          cases hsegS with
+          | step hs hrest =>
+            rw [hedge] at hs
+            simp only [TracedStep.next.injEq] at hs
+            obtain ⟨rfl, rfl⟩ := hs
+            rw [eraseInternalEvents_append] at hrawQ
+            obtain ⟨houtQ, hrestQ⟩ := List.append_eq_nil_iff.mp hrawQ
+            have hr1 : R t1 s := ⟨r', endAt t s hrel, _, hrest, hrestQ, hrel'⟩
+            refine ⟨0, [], s, .zero, hr1, houtQ.symm, fun _ => ?_⟩
+            have hmin1 : minLen t1 s hr1 ≤ r' :=
+              Nat.find_min' _ ⟨endAt t s hrel, _, hrest, hrestQ, hrel'⟩
+            simp only [hrel, hr1, ↓reduceDIte, hr]
+            exact Or.inl (Nat.lt_succ_of_le hmin1)
+      finished := fun {t s} hrel {output final} hends => by
+        change resumeStep target t = .done output final at hends
+        have htRel : hop.sim.related t s :=
+          rel_of_quietCloseRel_no_next hrel (fun _ _ h => by rw [hends] at h; cases h)
+        exact hop.sim.finished htRel hends }
+  initial := quietCloseRel_of_rel hop.initial
+  stuckMatches := fun {t s} hrel hstuck =>
+    hop.stuckMatches
+      (rel_of_quietCloseRel_no_next hrel (fun _ _ h => by
+        simp only [resumeStep, hstuck] at h; cases h))
+      hstuck
+
+/-- **Build `ResumableHopSyncAt` directly from `QuietCloseRel` of `rc.simulation.related`.** -/
+noncomputable def midHopSyncAt_of_quietClose
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {start booted landed : FullMachine.State World}
+    {waiting : FullMachine.State World → FullMachine.State World → Prop}
+    {prefixEvents : Trace}
+    (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
+      booted prefixEvents landed)
+    (quiet : eraseInternalEvents prefixEvents = [])
+    (covered : JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed
+      (fun a b => LiftMixed.StatesAgree core lifted a b ∨ waiting a b))
+    {canSyncTgt canSyncSrc : FullMachine.State World → Prop}
+    (hpid : ∀ {t s}, QuietCloseRel (resumeStep (LiftSsaExt.step runtime lifted))
+        (resumableSyncOf prefixSteps quiet covered).simulation.related t s →
+      canSyncTgt t → t.process.pid = s.process.pid)
+    (hworld : ∀ {t s}, QuietCloseRel (resumeStep (LiftSsaExt.step runtime lifted))
+        (resumableSyncOf prefixSteps quiet covered).simulation.related t s →
+      canSyncTgt t → t.process.world = s.process.world)
+    (hcs : ∀ {t s}, QuietCloseRel (resumeStep (LiftSsaExt.step runtime lifted))
+        (resumableSyncOf prefixSteps quiet covered).simulation.related t s →
+      canSyncTgt t → canSyncSrc s)
+    (hdrain : ∀ {t s pending w'}, QuietCloseRel (resumeStep (LiftSsaExt.step runtime lifted))
+        (resumableSyncOf prefixSteps quiet covered).simulation.related t s →
+      canSyncTgt t →
+      SyncStep runtime s.process.pid commutes drainPrefix s.process.world pending w' →
+      QuietCloseRel (resumeStep (LiftSsaExt.step runtime lifted))
+        (resumableSyncOf prefixSteps quiet covered).simulation.related
+        (drainState t pending w') (drainState s pending w')) :
+    ResumableHopSyncAt runtime commutes drainPrefix canSyncTgt canSyncSrc
+      (LiftSsaExt.step runtime lifted) (LiftGuard.sourceStep runtime folded) booted start :=
+  let rc := resumableSyncOf prefixSteps quiet covered
+  let entry0 : rc.Entry start booted := ⟨.refl, Or.inr ⟨rfl, rfl⟩⟩
+  let baseHop := (rc.hopSyncAt (canSyncTgt := fun _ => False) (canSyncSrc := fun _ => False)
+    entry0 (fun _ h => h.elim) (fun _ h => h.elim) (fun _ h => h.elim) (fun _ h _ => h.elim)).hop
+  { hop := quietCloseHop baseHop
+    sync := {
+      pid_eq := hpid
+      world_eq := hworld
+      canSync_src := hcs
+      drain := hdrain } }
+
 end BeamcProofs.Top.CutEndToEndSync
