@@ -536,9 +536,9 @@ private theorem eqTarget_ne_none {op : beamc_core.mach.MachOp} {l : Std.U32}
   unfold mach_verify.segprod.eq_target at h
   cases op <;> (try (simp at h; exact (hne h.symm).elim))
   rename_i c l'
-  cases c <;> (try (simp [mach.Cond.Insts.CoreCmpPartialEqCond.eq] at h; exact (hne h.symm).elim))
-  simp [mach.Cond.Insts.CoreCmpPartialEqCond.eq] at h
-  rw [h]
+  cases c <;> (dsimp only at h; simp [mach.Cond.Insts.CoreCmpPartialEqCond.eq] at h)
+  · rw [h]
+  all_goals exact (hne h.symm).elim
 
 /-- **An accepted Option B cold trampoline** (`tramp_shape_at`). -/
 theorem trampShapeAt_inv {ops : Slice beamc_core.mach.MachOp} {labels : Slice Std.Usize}
@@ -625,12 +625,12 @@ theorem trampShapeAt_inv {ops : Slice beamc_core.mach.MachOp} {labels : Slice St
   refine ⟨f, n, n_ind, l_rerr, l_chk, target,
     hf,
     by rw [sget hmo0, en],
-    by rw [← add_val' hi1, sget hmo1, e1],
-    by rw [← add_val' hi2, sget hmo2, e2],
-    by rw [← add_val' hi3, sget hmo3, e3],
-    by rw [← add_val' hi4, sget hmo4, e4],
-    ⟨mo5, by rw [← add_val' hi5, sget hmo5], hb3⟩,
-    by rw [← add_val' hi6, sget hmo6, e6],
+    by rw [show pos.val + 1 = i1.val from (add_val' hi1).symm, sget hmo1, e1],
+    by rw [show pos.val + 2 = i2.val from (add_val' hi2).symm, sget hmo2, e2],
+    by rw [show pos.val + 3 = i3.val from (add_val' hi3).symm, sget hmo3, e3],
+    by rw [show pos.val + 4 = i4.val from (add_val' hi4).symm, sget hmo4, e4],
+    ⟨mo5, by rw [show pos.val + 5 = i5.val from (add_val' hi5).symm, sget hmo5], hb3⟩,
+    by rw [show pos.val + 6 = i6.val from (add_val' hi6).symm, sget hmo6, e6],
     hb4⟩
 
 /-- **A direct call that passes**: the callee is in `nt`, the answer is returned as it is, the folded check
@@ -749,8 +749,7 @@ theorem send_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
         have hi3 : i.val + 3 = k.val := by
           have e1 := UScalar.sub_equiv k 3#usize
           rw [hi] at e1
-          have := e1.2.1
-          omega
+          exact e1.2.1.symm
         rw [hi3, deref_val, hop] at h3
         cases h3
       · simp at h
