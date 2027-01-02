@@ -1753,10 +1753,10 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
     (∃ v, FullRepr (heapView arch prog s) (arch.arg s.m 2) v) ∧
     (s'.m.regs arch.retReg = atomTrue ∨ s'.m.regs arch.retReg = atomFalse) ∧
     (s'.m.regs arch.retReg = atomTrue →
-      let ms := arch.arg s.m 1
+      let ms := arch.arg s.m 1;
       (s'.m.mem.read64 (ms + 16)).toNat ≤ (s'.m.mem.read64 (ms + 24)).toNat) ∧
     (s'.m.regs arch.retReg = atomFalse →
-      let ms := arch.arg s.m 1
+      let ms := arch.arg s.m 1;
       s'.m.mem.read64 ms = s.m.mem.read64 ms ∧
       s'.m.mem.read64 (ms + 8) = s.m.mem.read64 (ms + 8) ∧
       s'.m.mem.read64 (ms + 16) = s.m.mem.read64 (ms + 16) ∧
@@ -1769,7 +1769,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       (s.m.regs arch.spReg).toNat + prog.frameSize s.func ∧
     (s'.m.regs arch.retReg = theNonValue ∨
       ∃ v, FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v) ∧
-    (let ms := arch.arg s.m 1
+    (let ms := arch.arg s.m 1;
       (s'.m.mem.read64 (ms + 16)).toNat ≤ (s'.m.mem.read64 (ms + 24)).toNat)
   | .unmodeled, _, _, _, _ => False
 
@@ -2066,9 +2066,9 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     · obtain ⟨hp, hn, mv, fv, av, h1, h2, h3, -⟩ := hns
       exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨hp, hn, mv, fv, av, h1, h2, h3⟩)))))))
   | bsStartMatch =>
-    obtain ⟨-, -, ha, hs, hub, hv⟩ := h; exact ⟨ha, hs, hub, hv⟩
+    obtain ⟨-, -, ha, hs, hub, hv, -⟩ := h; exact ⟨ha, hs, hub, hv⟩
   | bsMatch =>
-    obtain ⟨-, -, ha, hs, hub⟩ := h; exact ⟨ha, hs, hub⟩
+    obtain ⟨-, -, ha, hs, hub, -⟩ := h; exact ⟨ha, hs, hub⟩
   | unmodeled => exact h.elim
 
 /-- **`pre ∧ gate` is necessary for a successor**: the calling-state part of `holds`. Its converse,
