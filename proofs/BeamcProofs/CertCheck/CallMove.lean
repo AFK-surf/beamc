@@ -1364,10 +1364,9 @@ private theorem blkBody_step_prefix {f : BeamcCore.Opt.ssa.SsaFunction}
     a.1.nodes.val <+: c.1.nodes.val := by
   obtain ⟨_, -, _, _, ar1, ps1, w1, _, _, _, -, hrow, -, -, -, heq⟩ :=
     BeamcProofs.CertCheck.CutWalk.blk_cont h
-  simp only [Prod.mk.injEq] at heq
-  obtain ⟨rfl, -, -, -, -⟩ := heq
+  subst heq
   have hfr := BeamcProofs.RouteB.Checker.SrcFrame.gt_src_row _ hrow
-  have hbd' : (BeamcProofs.SsaSym.Ext.absArena c.1).length < BeamcProofs.SsaSym.NONE := by
+  have hbd' : (BeamcProofs.SsaSym.Ext.absArena ar1).length < BeamcProofs.SsaSym.NONE := by
     simpa [BeamcProofs.SsaSym.Ext.absArena] using hbd
   exact BeamcProofs.SsaSym.Ext.ext_prefix (hfr.2 hno hbd')
 
