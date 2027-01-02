@@ -3472,14 +3472,12 @@ theorem prim_bo_row_taken_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           change (if ar3.overflow = true then _ else _) = _ at h
           split at h
           · simp at h
-          · split at h
-            · obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-              split at h
-              · obtain ⟨ps2, hcd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-                have e := Result.ok_injective h
-                simp only [Prod.mk.injEq] at e
-                rw [← e.2.2.1, clear_defs_src_projs hcd, hs1]
-              · simp at h
+          · obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            split at h
+            · obtain ⟨ps2, hcd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              have e := Result.ok_injective h
+              simp only [Prod.mk.injEq] at e
+              rw [← e.2.2.1, clear_defs_src_projs hcd, hs1]
             · simp at h
         · simp at h
 
@@ -3506,8 +3504,7 @@ theorem join_row_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         change (if ar2.overflow = true then _ else _) = _ at h
         split at h
         · cases Result.ok_injective h
-        · dsimp only at h
-          cases s3.kind with
+        · cases s3.kind with
           | Pure =>
             dsimp only at h
             split at h
@@ -3528,11 +3525,13 @@ theorem join_row_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
                     simp only [Prod.mk.injEq] at e
                     rw [← e.2.2.1]
           | Marker =>
-            dsimp only at h
             have e := Result.ok_injective h
             simp only [Prod.mk.injEq] at e
             rw [← e.2.2.1]
-          | _ => cases Result.ok_injective h
+          | _ =>
+            have e := Result.ok_injective h
+            simp only [Prod.mk.injEq] at e
+            cases e.1
 
 /-- `join_cond` returning a non-`NONE` node preserves `ps.src_projs`. -/
 theorem join_cond_src_projs {ar arJ : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -3563,6 +3562,7 @@ theorem join_cond_src_projs {ar arJ : BeamcCore.Opt.ssa_sym.sym.Arena}
             rw [← e]; dsimp only
             rw [join_row_src_projs hjr]; exact inv
           | false =>
+            dsimp only at step
             have e := ControlFlow.cont.inj (Result.ok_injective step)
             rw [← e]; exact inv
         · cases Result.ok_injective step
@@ -3575,7 +3575,8 @@ theorem join_cond_src_projs {ar arJ : BeamcCore.Opt.ssa_sym.sym.Arena}
         · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
           obtain ⟨⟨b1, a1, p1, sv1⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
           cases b1
-          · cases Result.ok_injective step
+          · dsimp only at step
+            cases Result.ok_injective step
           · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
             cases Result.ok_injective step
         · have e := ControlFlow.done.inj (Result.ok_injective step)
@@ -3680,11 +3681,11 @@ theorem src_switch_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
                 have e' := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
               | some d =>
                 obtain ⟨⟨b1, ar2, w2⟩, -, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+                dsimp only at hbr
                 split at hbr
                 · obtain ⟨_, -, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
                   have e' := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
-                · dsimp only at hbr
-                  split at hbr
+                · split at hbr
                   · have e' := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
                   · split at hbr
                     · obtain ⟨⟨b3, ar3, w3⟩, -, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
@@ -3712,7 +3713,7 @@ theorem src_switch_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   obtain ⟨vi, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   dsimp only at h
   split at h
-  · simp at h
+  · cases Result.ok_injective h
   · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h
@@ -4053,11 +4054,11 @@ theorem src_row_taken_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     ps'.src_projs = ps.src_projs := by
   obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, _, _, ht, -⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_taken h
-  rcases ht with ⟨-, _, _, _, ps1, -, hnd, -, -, -, _, -, rfl⟩ |
+  rcases ht with ⟨-, _, _, _, ps1, -, hnd, -, -, -, _, -, heq⟩ |
     ⟨-, -, _, _, _, ps1, _, ps2, -, hpb, -, -, -, hex, ⟨⟨_, _, hcl⟩, -, -⟩⟩ |
     ⟨-, -, _, _, _, ps1, _, -, hpb, -, -, hbo⟩
   · obtain ⟨_, hp1⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
-    dsimp only; rw [hp1]
+    rw [heq]; dsimp only; rw [hp1]
   · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
     obtain ⟨_, hp2⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
     rw [hcl]; dsimp only; rw [hp2, hp1]
@@ -4176,7 +4177,7 @@ theorem src_walk_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       ps'.src_projs = x0.2.1.src_projs := by
     intro x0 hl
     obtain ⟨xe, ch, hdone⟩ := loop_trace _ x0 (fo, ar', ps', w') hl
-    unfold walkBody certcheck_mach.path_check.src_walk_loop0.body at hdone; dsimp only at hdone
+    unfold walkBody certcheck_mach.path_check.src_walk_loop1.body at hdone; dsimp only at hdone
     have hfo : xe.2.2.2.1 = fo ∧ xe.2.1 = ps' := by
       split at hdone
       · split at hdone
@@ -4201,8 +4202,6 @@ theorem src_walk_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   · exact absurd h bad
   · split at h
     · exact absurd h bad
-    · obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      split at h
     · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       split at h
       · exact absurd h bad
