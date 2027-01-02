@@ -3,10 +3,10 @@
 on two pages. Each name's page and low bits are of one word; a page of one with the low bits of the other is a difference.
 
 usage: test_linkrest.py   (needs ld.lld and an assembler for AArch64: $AARCH64_CC, else cc)"""
-import os, shlex, struct, subprocess, sys, tempfile
+import collections, os, shlex, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from linkrest import Image, Link, gaps, map_sections, merged_sections  # noqa: E402
+from linkrest import AARCH64, ALLOC, EXECINSTR, Image, Link, gaps, map_sections, merged_sections  # noqa: E402
 
 FILL = 520  # words between the two: more than a page of them, and not a whole number of pages
 
@@ -92,6 +92,95 @@ def main():
     bad = swapped([(text + 4, text + 4 * (5 + 2 * 7) + 4)])  # a word of neither
     assert len(bad) == 1 and "does not lead to" in bad[0], bad
     print(f"test_linkrest: two words of one address on two pages; {len(cases)} mixtures of them and a word of neither are differences")
+    test_a53_843419()
+
+
+def _enc_b(src, dst):
+    return 0x14000000 | (((dst - src) // 4) & 0x3FFFFFF)
+
+
+def test_a53_843419():
+    """Fail-closed Cortex-A53 843419 trampoline check for unrelocated AArch64 .text words."""
+    class _FakeElf:
+        def __init__(self, machine, sections, contents):
+            self.machine = machine
+            self.sections = sections
+            self._contents = contents
+
+        def content(self, sec):
+            return self._contents[sec[0]]
+
+        def relocs(self, _idx):
+            return []
+
+    def run_case(adrp_at, patch_at, orig_insn, tramp_words, sym_map, link_insn=None, flags=ALLOC | EXECINSTR):
+        sec_addr = adrp_at & ~0xFFF
+        site_at = adrp_at + 12
+        size = site_at + 4 - sec_addr
+        own = bytearray(size)
+        img = bytearray(size)
+        adrp = 0x90000008  # ADRP X8, ...
+        struct.pack_into("<I", own, adrp_at - sec_addr, adrp)
+        struct.pack_into("<I", img, adrp_at - sec_addr, adrp)
+        struct.pack_into("<I", own, site_at - sec_addr, orig_insn)
+        b_insn = _enc_b(site_at, patch_at) if link_insn is None else link_insn
+        struct.pack_into("<I", img, site_at - sec_addr, b_insn)
+        addr_map = {sec_addr + i: img[i] for i in range(len(img))}
+        for j, w in enumerate(tramp_words):
+            for k, b in enumerate(struct.pack("<I", w)):
+                addr_map[patch_at + 4 * j + k] = b
+
+        class _MapImage:
+            def __init__(self):
+                self.elf = _FakeElf(AARCH64, [], {})
+                self.a53_843419 = sym_map
+
+            def read(self, addr, n):
+                if all(addr + k in addr_map for k in range(n)):
+                    return bytes(addr_map[addr + k] for k in range(n))
+                return None
+
+        sec = (".text.port", 1, flags, 0, 0, size, 0, 0, 4, 0)
+        obj_elf = _FakeElf(AARCH64, [sec], {".text.port": bytes(own)})
+        link = object.__new__(Link)
+        link.image = _MapImage()
+        link.objs = [("port.o", obj_elf)]
+        link.bad = []
+        link.n = collections.Counter()
+        link.kinds = collections.Counter()
+        link.first = {}
+        link.one = {}
+        link.index = {}
+        link.section(sec_addr, size, (0, 0))
+        return link.bad
+
+    # Real LLD 23.1.8 example (port::open_native_port +0xa9c, run 53310847174):
+    # c40004: 1411d218 b 10b4864 <__CortexA53843419_C40004>
+    # 10b4864: f9000900 str x0, [x8, #16]; 10b4868: 17ee2de8 b c40008
+    orig = 0xF9000900
+    patch = 0x10B4864
+    site = 0xC3FFF8 + 12
+    good_back = _enc_b(patch + 4, site + 4)
+    assert _enc_b(site, patch) == 0x1411D218 and good_back == 0x17EE2DE8
+
+    # Positive: ADRP at 0xff8, valid __CortexA53843419_* stub (size 0 and size 8).
+    assert run_case(0xC3FFF8, patch, orig, (orig, good_back), {patch: 0}) == []
+    assert run_case(0xC3FFF8, patch, orig, (orig, good_back), {patch: 8}) == []
+    # Positive: ADRP at 0xffc.
+    site_ffc = 0xC3FFFC + 12
+    assert run_case(0xC3FFFC, patch, orig, (orig, _enc_b(patch + 4, site_ffc + 4)), {patch: 0}) == []
+
+    # Negative: tampered original instruction in trampoline.
+    assert run_case(0xC3FFF8, patch, orig, (orig ^ 0x400, good_back), {patch: 0}) != []
+    # Negative: tampered return target in trampoline (jumps to site instead of site + 4).
+    assert run_case(0xC3FFF8, patch, orig, (orig, _enc_b(patch + 4, site)), {patch: 0}) != []
+    # Negative: non-page-boundary ADRP (0xff4).
+    assert run_case(0xC3FFF4, patch, orig, (orig, _enc_b(patch + 4, 0xC3FFF4 + 16)), {patch: 0}) != []
+    # Negative: target not a __CortexA53843419_* symbol.
+    assert run_case(0xC3FFF8, patch, orig, (orig, good_back), {}) != []
+    # Negative: trampoline symbol size != 0 and != 8 (extra instructions).
+    assert run_case(0xC3FFF8, patch, orig, (orig, good_back), {patch: 12}) != []
+    print("test_linkrest: AArch64 Cortex-A53 843419 trampoline positive and negative cases passed")
 
 
 if __name__ == "__main__":

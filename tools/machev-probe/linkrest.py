@@ -50,7 +50,7 @@ import argparse, bisect, collections, json, os, re, struct, subprocess, sys, tem
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from linkimage import HERE, Elf  # noqa: E402
 
-ALLOC, MERGE, STRINGS, TLS = 0x2, 0x10, 0x20, 0x400
+ALLOC, EXECINSTR, MERGE, STRINGS, TLS = 0x2, 0x4, 0x10, 0x20, 0x400
 NOBITS = 8
 R64, PC32, PLT32, GOTPCREL, TLSGD, TLSLD, DTPOFF32, GOTPCRELX, REX_GOTPCRELX = 1, 2, 4, 9, 19, 20, 21, 41, 42
 GLOB_DAT, JUMP_SLOT, RELATIVE = 6, 7, 8
@@ -190,6 +190,11 @@ class Image:
                     self.dyn[at] = (self.relative, None, struct.unpack("<Q", self.read(at, 8))[0])
         self.tls_from = tls[0][3] if tls else 0
         self.names = collections.defaultdict(set)
+        # local symbols are kept: LLD emits __CortexA53843419_* erratum trampolines as local
+        self.a53_843419 = {}
+        for n, value, shndx, sym_size, _, _ in self.elf.symbols():
+            if n.startswith("__CortexA53843419_") and 0 < shndx < 0xFF00:
+                self.a53_843419[value] = sym_size
         # of another file only what it lets others name: a hidden symbol is local in the image, with its visibility
         seen = [o for s in self.elf.sections if s[1] == 2 for o in d[s[4] + 5:s[4] + s[5]:24]]
         for (n, value, shndx, _, bind, kind), other in zip(self.elf.symbols(), seen):
@@ -492,12 +497,57 @@ class Link:
                 self.tpoff(where, at, self.target(k, sym, add))
             else:
                 raise NotCompared(f"{where}: relocation type not known")
+        if a64 and sec[2] & EXECINSTR:
+            for off in range(0, size - 3, 4):
+                if not any(hidden[off:off + 4]) and own[off:off + 4] != img[off:off + 4]:
+                    if self.a53_843419_trampoline(addr + off, own, img, off):
+                        hidden[off:off + 4] = b"\1" * 4
         self.n["bytes"] += size - sum(hidden)
         if 0 in hidden:
             self.note("bytes of " + re.match(r"\.[a-z_]*(\.rel\.ro)?", sec[0])[0], addr + hidden.index(0))
         if any(a != b and not h for a, b, h in zip(own, img, hidden)):
             at = next(j for j in range(size) if own[j] != img[j] and not hidden[j])
             self.fail(f"{name}:({sec[0]})", f"byte {at:#x} is {img[at]:#04x}, the archive's {own[at]:#04x}")
+
+    def a53_843419_trampoline(self, at, own, img, off):
+        """True only when an unrelocated AArch64 .text word is a strict Cortex-A53 843419 trampoline:
+        1) unconditional B <target> to a __CortexA53843419_* symbol (size 0 or 8);
+        2) preceding ADRP at page offset 0xff8 or 0xffc within the erratum window (8 or 12 bytes before);
+        3) target holds strictly 2 instructions: the exact original 4B word, then B (at + 4)."""
+        if at % 4 != 0 or off % 4 != 0 or off + 4 > len(own):
+            return False
+        x, y = struct.unpack_from("<I", img, off)[0], struct.unpack_from("<I", own, off)[0]
+        if x >> 26 != 5:
+            return False
+        patch = at + ((x & 0x3FFFFFF) - ((x & 1 << 25) << 1)) * 4
+        sym_size = self.image.a53_843419.get(patch)
+        if sym_size is None or sym_size not in (0, 8):
+            return False
+        has_adrp = False
+        for delta in (8, 12):
+            prev_at = at - delta
+            if prev_at & 0xFFF not in (0xFF8, 0xFFC):
+                continue
+            prev_b = img[off - delta:off - delta + 4] if off >= delta else self.image.read(prev_at, 4)
+            if prev_b and len(prev_b) == 4 and (struct.unpack("<I", prev_b)[0] & 0x9F000000) == 0x90000000:
+                has_adrp = True
+                break
+        if not has_adrp:
+            return False
+        tramp = self.image.read(patch, 8)
+        if not tramp or len(tramp) != 8:
+            return False
+        moved, back = struct.unpack("<II", tramp)
+        disp = at - patch
+        if disp % 4 != 0 or not (-(1 << 25) <= disp // 4 < (1 << 25)):
+            return False
+        want_back = 0x14000000 | ((disp // 4) & 0x3FFFFFF)
+        if moved != y or back != want_back:
+            return False
+        self.note("branch back from a moved access", patch + 4)
+        self.note("moved access", patch)
+        self.n["accesses moved (erratum 843419)"] += 1
+        return True
 
     def places(self, to, through):
         """The addresses that stand for `to`; `through`: of the table's words that do"""

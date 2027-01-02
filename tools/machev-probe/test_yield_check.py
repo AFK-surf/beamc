@@ -36,9 +36,19 @@ def main():
             print("FAIL C11 %s: %s" % (name, got)); bad += 1
     if check.yielding_missing({"m:h/1": False}, {}, 0):
         print("FAIL C11: a table without such a row asks for nothing"); bad += 1
+    susp = check.suspend_keys()
+    fetch_exit = check.c12b_fetch_exit_keys()
+    for k in ("Yield", "RecvWait", "RecvPeek"):
+        if not check.c12b_allows_entry(k, susp, fetch_exit):
+            print("FAIL C12b positive: %s should be allowed" % k); bad += 1
+    if "RecvPeek" in susp or "RecvPeek" not in fetch_exit:
+        print("FAIL C12b: RecvPeek expected in fetch_exit only (susp=%s, fetch_exit=%s)" % (sorted(susp), sorted(fetch_exit))); bad += 1
+    for k in ("Prim", "ApplyMfa", "CallBifDirect", "ApplyMfaPacked", "ApplyFun", "GcAlloc", "MakeFun", "Send", "Raise", "RecvNext", "RecvRemove", "GrowStack"):
+        if k in fetch_exit or check.c12b_allows_entry(k, susp, fetch_exit):
+            print("FAIL C12b negative: %s must not be allowed" % k); bad += 1
     if bad:
         sys.exit(1)
-    print("test_yield_check: %d calls, %d runs" % (len(F1), len(SEEN)))
+    print("test_yield_check: %d calls, %d runs, C12b OK" % (len(F1), len(SEEN)))
 
 
 if __name__ == "__main__":

@@ -1035,9 +1035,8 @@ def arg_row_no_return(rows, mfa, argw, atoms):
     row = arg_row_match(rows, mfa, argw, atoms)
     return None if row is None else "%s row %s" % (mfa, "?" if row == "undecided" else row)
 
-def suspend_keys():
-    """NativeThunk keys of the RT_ENTRIES rows with `suspends: true`
-    (crates/beamc-core/src/mach_verify/linear/table.rs); None when the table has no RT_ENTRIES."""
+def rt_entries_rows():
+    """(key, body) rows of RT_ENTRIES (crates/beamc-core/src/mach_verify/linear/table.rs); None when absent."""
     import re
     p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/mach_verify/linear/table.rs")
     src = open(p).read() if os.path.exists(p) else ""
@@ -1049,7 +1048,33 @@ def suspend_keys():
     if not rows or not n or len(rows) != int(n.group(1)):
         print("check.py: read %d rows of RT_ENTRIES from %s, its type says %s" % (len(rows), p, n.group(1) if n else "nothing"))
         sys.exit(2)
+    return rows
+
+
+def suspend_keys():
+    """NativeThunk keys of the RT_ENTRIES rows with `suspends: true`
+    (crates/beamc-core/src/mach_verify/linear/table.rs); None when the table has no RT_ENTRIES."""
+    import re
+    rows = rt_entries_rows()
+    if rows is None:
+        return None
     return {k for k, body in rows if re.search(r"suspends: true", body)}
+
+
+def c12b_fetch_exit_keys():
+    """NativeThunk keys of RT_ENTRIES rows with `fetch_local: false` and `may_exit: true`
+    (e.g. RecvPeek, which fetches signals and exits without suspending); None when absent."""
+    import re
+    rows = rt_entries_rows()
+    if rows is None:
+        return None
+    return {k for k, body in rows
+            if re.search(r"fetch_local: false", body) and re.search(r"may_exit: true", body)}
+
+
+def c12b_allows_entry(entry, susp, fetch_exit):
+    """True when C12b permits a killed compiled process's last runtime entry without dispatch lookup."""
+    return entry in susp or entry in fetch_exit
 
 _RT_BIFS = None
 
@@ -2374,6 +2399,7 @@ def main():
     argrows = arg_rows()
     argrow_n = collections.Counter()
     susp = suspend_keys()
+    c12b_fetch_exit = c12b_fetch_exit_keys()
     name_at = {v: k for k, v in off.items()}
     def mfa_of(e, row, a):
         x = a[args[1]]
@@ -3192,7 +3218,7 @@ def main():
             c12b["not_compiled"] += 1
         elif susp is None:
             pass
-        elif c["last_entry"] in susp:
+        elif c12b_allows_entry(c["last_entry"], susp, c12b_fetch_exit or ()):
             c12b["suspends"] += 1
         elif c["last_entry"] in dispatch and admitted.get(builtin_of(c), True):
             # the builtin's row says suspends, or it has no row (or is not named): suspends
@@ -3203,7 +3229,7 @@ def main():
             fails[("c12", "C12b killed outside a suspending entry")].append(
                 (0, "", "process %d: last runtime entry %s%s is not a suspends row (RT_ENTRIES: %s); taken in %s" %
                  (c["pid"], c["last_entry"], " (" + str(builtin_of(c)) + ", admitted)" if c["last_entry"] in dispatch else "",
-                  ",".join(sorted(susp)), c.get("caller"))))
+                  ",".join(sorted(susp | (c12b_fetch_exit or set()))), c.get("caller"))))
     for b in c12_between:
         bt = b.get("bt", "")
         # STACK-EXIT: grow's own system_limit only (the pending reason is the atom system_limit,
