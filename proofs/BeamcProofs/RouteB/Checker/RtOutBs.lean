@@ -1033,7 +1033,7 @@ theorem bsStart_barTgt {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
 previously-bound SSA value (`∀ v, v.val = d.val → ...`). -/
 theorem envDenote_bsStart_next {ar ar' : BeamcProofs.SsaSym.Arena} {E : BeamcProofs.SsaSym.Env}
     {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt.ssa.ValId}
-    {ps ps' : certcheck_mach.path_check.P} {regs : BeamcProofs.Spec.RegFile}
+    {ps ps' : certcheck_mach.path_check.P} {regs : BeamcProofs.Spec.FullMachine.RegFile}
     {b k : Nat} {blk : BeamcCore.Opt.ssa.SsaBlock}
     {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     {d : BeamcCore.Opt.ssa.ValId} {fail : BeamcCore.Opt.ssa.BlockId}
@@ -1051,7 +1051,7 @@ theorem envDenote_bsStart_next {ar ar' : BeamcProofs.SsaSym.Arena} {E : BeamcPro
     (hd_none : (BeamcProofs.SsaSym.Ext.envOf ps)[d.val]? = some BeamcProofs.SsaSym.NONE →
       ps.readable.val[d.val]? ≠ some true)
     (hd_not_live : ∀ i, (BeamcProofs.SsaSym.Ext.envOf ps)[d.val]? = some i → i = BeamcProofs.SsaSym.NONE)
-    (uniq : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDef f) :
+    (uniq : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs f) :
     BeamcProofs.SsaSym.Ext.EnvDenote ar' E f entry ps'
       (regs.write (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry d) v) (b, k + 1) := by
   obtain ⟨e1, e2, e3, e4, e5⟩ := BeamcProofs.SsaSym.Ext.envDenote_prefix env pre
@@ -1062,7 +1062,7 @@ theorem envDenote_bsStart_next {ar ar' : BeamcProofs.SsaSym.Arena} {E : BeamcPro
     intro w hne
     have hsne : BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry w ≠
         BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry d := fun heq => hne (hslot w heq)
-    simp [BeamcProofs.Spec.RegFile.write, hsne]
+    simp [BeamcProofs.Spec.FullMachine.RegFile.write, hsne]
   refine ⟨fun w j hw nj => ?_, fun w hw r => ?_, ?_,
     fun w j hw nj => e4 w j (keep ▸ hw) nj,
     fun w j hw nj => ?_⟩
