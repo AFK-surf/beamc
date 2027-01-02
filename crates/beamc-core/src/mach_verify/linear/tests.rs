@@ -726,7 +726,7 @@ fn f0_builtin_matches_the_list() {
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 269);
+    assert_eq!(ADMITTED.len(), 273);
 }
 
 /// `ARG_ADMITTED`: `arg_row_from` walks exactly the rows of a name in table order; no row's name

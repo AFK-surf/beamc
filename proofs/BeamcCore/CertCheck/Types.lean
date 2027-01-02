@@ -26,7 +26,7 @@ set_option maxRecDepth 2048
 namespace BeamcCore.CertCheck
 
 /-- [beamc_core::certcheck::Env]
-    Source: 'crates/beamc-core/src/certcheck.rs', lines 101:0-108:1 -/
+    Source: 'crates/beamc-core/src/certcheck.rs' -/
 structure certcheck.Env where
   env : alloc.vec.Vec Std.U32
   touched : alloc.vec.Vec Std.U32
@@ -34,14 +34,14 @@ structure certcheck.Env where
   copy : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::certcheck::Role]
-    Source: 'crates/beamc-core/src/certcheck.rs', lines 266:0-269:1 -/
+    Source: 'crates/beamc-core/src/certcheck.rs' -/
 @[discriminant isize]
 inductive certcheck.Role where
 | G : certcheck.Role
 | F : certcheck.Role
 
 /-- [beamc_core::certcheck::Bar]
-    Source: 'crates/beamc-core/src/certcheck.rs', lines 271:0-278:1 -/
+    Source: 'crates/beamc-core/src/certcheck.rs' -/
 structure certcheck.Bar where
   block : Std.U32
   row : Std.U32
@@ -51,7 +51,7 @@ structure certcheck.Bar where
   outs : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::certcheck::Lit]
-    Source: 'crates/beamc-core/src/certcheck.rs', lines 281:0-286:1 -/
+    Source: 'crates/beamc-core/src/certcheck.rs' -/
 structure certcheck.Lit where
   node : Std.U32
   holds : Bool
@@ -59,7 +59,7 @@ structure certcheck.Lit where
   step : Std.U32
 
 /-- [beamc_core::certcheck::SwLit]
-    Source: 'crates/beamc-core/src/certcheck.rs', lines 288:0-293:1 -/
+    Source: 'crates/beamc-core/src/certcheck.rs' -/
 structure certcheck.SwLit where
   scrut : Std.U32
   block : Std.U32
@@ -67,7 +67,7 @@ structure certcheck.SwLit where
   arm : Std.U32
 
 /-- [beamc_core::certcheck::Out]
-    Source: 'crates/beamc-core/src/certcheck.rs', lines 295:0-300:1 -/
+    Source: 'crates/beamc-core/src/certcheck.rs' -/
 @[discriminant isize]
 inductive certcheck.Out where
 | Edge : Std.U32 → alloc.vec.Vec Std.U32 → certcheck.Out
@@ -76,7 +76,7 @@ inductive certcheck.Out where
 | Bad : Std.U8 → certcheck.Out
 
 /-- [beamc_core::certcheck::St]
-    Source: 'crates/beamc-core/src/certcheck.rs', lines 302:0-325:1 -/
+    Source: 'crates/beamc-core/src/certcheck.rs' -/
 structure certcheck.St where
   sf : certcheck.Env
   sg : certcheck.Env
@@ -99,20 +99,20 @@ structure certcheck.St where
   live_ctx_f : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::opt_verify::cut::Edges]
-    Source: 'crates/beamc-core/src/opt_verify/cut.rs', lines 271:0-275:1 -/
+    Source: 'crates/beamc-core/src/opt_verify/cut.rs' -/
 structure opt_verify.cut.Edges where
   edges : alloc.vec.Vec (alloc.vec.Vec Std.U32)
   base : alloc.vec.Vec Std.Usize
   total : Std.Usize
 
 /-- [beamc_core::certcheck_word::Lits]
-    Source: 'crates/beamc-core/src/certcheck_word.rs', lines 84:0-86:1
+    Source: 'crates/beamc-core/src/certcheck_word.rs'
     Visibility: public -/
 structure certcheck_word.Lits where
   v : alloc.vec.Vec (Std.U32 × Bool)
 
 /-- [beamc_core::certcheck_derive::Gamma]
-    Source: 'crates/beamc-core/src/certcheck_derive.rs', lines 76:0-96:1
+    Source: 'crates/beamc-core/src/certcheck_derive.rs'
     Visibility: public -/
 structure certcheck_derive.Gamma where
   epoch : Std.U32
@@ -124,7 +124,7 @@ structure certcheck_derive.Gamma where
   goal : Std.U32
 
 /-- [beamc_core::certcheck_derive::Dom]
-    Source: 'crates/beamc-core/src/certcheck_derive.rs', lines 111:0-119:1
+    Source: 'crates/beamc-core/src/certcheck_derive.rs'
     Visibility: public -/
 structure certcheck_derive.Dom where
   z : Std.U64
@@ -135,7 +135,7 @@ structure certcheck_derive.Dom where
   uhi : Std.U64
 
 /-- [beamc_core::certcheck_derive::St]
-    Source: 'crates/beamc-core/src/certcheck_derive.rs', lines 130:0-139:1
+    Source: 'crates/beamc-core/src/certcheck_derive.rs'
     Visibility: public -/
 structure certcheck_derive.St where
   doms : alloc.vec.Vec (Std.U32 × certcheck_derive.Dom)
@@ -146,7 +146,7 @@ structure certcheck_derive.St where
   bad : Bool
 
 /-- [beamc_core::certcheck_mach::Leaf]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 130:0-134:1
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive certcheck_mach.Leaf where
@@ -155,7 +155,7 @@ inductive certcheck_mach.Leaf where
 | Mem : Std.U32 → Std.U8 → certcheck_mach.Leaf
 
 /-- [beamc_core::certcheck_mach::Past]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 231:0-237:1
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 structure certcheck_mach.Past where
   epoch : Std.U32
@@ -165,7 +165,7 @@ structure certcheck_mach.Past where
   room : Std.I64
 
 /-- [beamc_core::certcheck_mach::MState]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 164:0-225:1
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 structure certcheck_mach.MState where
   regs : alloc.vec.Vec (Std.U32 × Std.U32)
@@ -191,7 +191,7 @@ structure certcheck_mach.MState where
   ctx_rem_bounds : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U64)
 
 /-- [beamc_core::opt_verify::seg::Callee]
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs', lines 179:0-186:1
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive opt_verify.seg.Callee where
@@ -200,7 +200,7 @@ inductive opt_verify.seg.Callee where
 | Ind : Std.U32 → opt_verify.seg.Callee
 
 /-- [beamc_core::opt_verify::seg::SegEnd]
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs', lines 158:0-175:1
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive opt_verify.seg.SegEnd where
@@ -215,7 +215,7 @@ inductive opt_verify.seg.SegEnd where
 | Unreachable : opt_verify.seg.SegEnd
 
 /-- [beamc_core::opt_verify::seg::Loc]
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs', lines 81:0-91:1
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive opt_verify.seg.Loc where
@@ -224,7 +224,7 @@ inductive opt_verify.seg.Loc where
 | Flags : opt_verify.seg.Loc
 
 /-- [beamc_core::opt_verify::seg::StepKind]
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs', lines 103:0-140:1
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive opt_verify.seg.StepKind where
@@ -247,14 +247,14 @@ inductive opt_verify.seg.StepKind where
 | End : opt_verify.seg.StepKind
 
 /-- [beamc_core::opt_verify::seg::Write]
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs', lines 96:0-99:1
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs'
     Visibility: public -/
 structure opt_verify.seg.Write where
   loc : opt_verify.seg.Loc
   val : Std.U32
 
 /-- [beamc_core::opt_verify::seg::SymStep]
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs', lines 144:0-154:1
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs'
     Visibility: public -/
 structure opt_verify.seg.SymStep where
   kind : opt_verify.seg.StepKind
@@ -264,14 +264,14 @@ structure opt_verify.seg.SymStep where
   next : Std.U32
 
 /-- [beamc_core::opt_verify::seg::Segment]
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs', lines 191:0-194:1
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs'
     Visibility: public -/
 structure opt_verify.seg.Segment where
   steps : alloc.vec.Vec opt_verify.seg.SymStep
   ends : alloc.vec.Vec (Std.U32 × opt_verify.seg.SegEnd)
 
 /-- [beamc_core::certcheck_mach::Ev]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 2741:0-2756:1
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive certcheck_mach.Ev where
@@ -288,14 +288,14 @@ inductive certcheck_mach.Ev where
 | Bad : Std.U8 → certcheck_mach.Ev
 
 /-- [beamc_core::certcheck_mach::Cursor]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 2760:0-2763:1
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 structure certcheck_mach.Cursor where
   step : Std.U32
   choice : Std.U32
 
 /-- [beamc_core::mach_verify::linear::table::PrimResult]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs', lines 842:0-853:1
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive mach_verify.linear.table.PrimResult where
@@ -304,7 +304,7 @@ inductive mach_verify.linear.table.PrimResult where
 | XRegsTail : mach_verify.linear.table.PrimResult
 
 /-- [beamc_core::mach_verify::linear::table::AdmittedPrim]
-    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs', lines 1085:0-1100:1
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
 structure mach_verify.linear.table.AdmittedPrim where
   code : Std.U32
@@ -314,7 +314,7 @@ structure mach_verify.linear.table.AdmittedPrim where
   branch_only : Bool
 
 /-- [beamc_core::certcheck_mach::path_check::Abi]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 6094:4-6117:5
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
 structure certcheck_mach.path_check.Abi where
   arg_locs : alloc.vec.Vec BeamcCore.Opt.certfmt.MachLoc
@@ -327,7 +327,7 @@ structure certcheck_mach.path_check.Abi where
   lit_tuples : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U64))
 
 /-- [beamc_core::certcheck_mach::path_check::SrcProj]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 6460:4-6467:5 -/
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 structure certcheck_mach.path_check.SrcProj where
   «at» : Std.U32
   obj : Std.U32
@@ -337,7 +337,7 @@ structure certcheck_mach.path_check.SrcProj where
   off : Std.I64
 
 /-- [beamc_core::certcheck_mach::path_check::Bar]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 6370:4-6377:5 -/
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 structure certcheck_mach.path_check.Bar where
   step : Std.U32
   op : Std.U32
@@ -347,7 +347,7 @@ structure certcheck_mach.path_check.Bar where
   epoch : Std.U32
 
 /-- [beamc_core::certcheck_mach::path_check::P]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 6402:4-6457:5 -/
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 structure certcheck_mach.path_check.P where
   env : alloc.vec.Vec Std.U32
   readable : alloc.vec.Vec Bool
@@ -380,7 +380,7 @@ structure certcheck_mach.path_check.P where
   src_proj_words : alloc.vec.Vec (Std.U32 × Std.U32)
 
 /-- [beamc_core::ssa_sym::ssa::TermSym]
-    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs', lines 463:0-474:1
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
     Visibility: public -/
 @[discriminant isize]
 inductive ssa_sym.ssa.TermSym where
@@ -394,28 +394,28 @@ inductive ssa_sym.ssa.TermSym where
 | Unsupported : ssa_sym.ssa.TermSym
 
 /-- [beamc_core::certcheck_mach::path_check::Moves]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 11826:4-11829:5 -/
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 structure certcheck_mach.path_check.Moves where
   first : alloc.vec.Vec (Std.U32 × Std.U32)
   last : alloc.vec.Vec (Std.U32 × Std.U32)
 
 /-- [beamc_core::certcheck_mach::path_check::fun_arity_rule::{closure#1}]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 10436:26-10452:9 -/
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.fun_arity_rule.closure_1 :=
   Std.U32 × certcheck_word.Lits
 
 /-- [beamc_core::certcheck_mach::path_check::fun_arity_rule::{closure}]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 10427:24-10435:9 -/
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.fun_arity_rule.closure :=
   Std.U32 × Std.I64 × Std.U32 × Std.I64
 
 /-- [beamc_core::certcheck_mach::path_check::lit_vs_imm::{closure}]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 9965:53-9965:63 -/
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[reducible]
 def certcheck_mach.path_check.lit_vs_imm.closure := Std.U32
 
 /-- [beamc_core::certcheck_mach::path_check::SrcOut]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 9086:4-9092:5 -/
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[discriminant isize]
 inductive certcheck_mach.path_check.SrcOut where
 | Edge : Std.U32 → alloc.vec.Vec Std.U32 → certcheck_mach.path_check.SrcOut
@@ -424,7 +424,7 @@ inductive certcheck_mach.path_check.SrcOut where
 | Bad : Std.U8 → certcheck_mach.path_check.SrcOut
 
 /-- [beamc_core::certcheck_mach::path_check::RowOut]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 10696:4-10700:5 -/
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[discriminant isize]
 inductive certcheck_mach.path_check.RowOut where
 | Next : certcheck_mach.path_check.RowOut
@@ -432,7 +432,7 @@ inductive certcheck_mach.path_check.RowOut where
 | Bad : Std.U8 → certcheck_mach.path_check.RowOut
 
 /-- [beamc_core::certcheck_mach::path_check::SmfCur]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 7670:4-7676:5 -/
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 structure certcheck_mach.path_check.SmfCur where
   bi : Std.Usize
   idx : Std.Usize
@@ -441,7 +441,7 @@ structure certcheck_mach.path_check.SmfCur where
   env : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::mach_verify::segprod::Regs]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs', lines 222:0-237:1 -/
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 structure mach_verify.segprod.Regs where
   pool : alloc.vec.Vec Std.U8
   falloc : alloc.vec.Vec Std.U8
@@ -458,7 +458,7 @@ structure mach_verify.segprod.Regs where
   fs1 : Std.U8
 
 /-- [beamc_core::mach_verify::segprod::Prod]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs', lines 258:0-279:1 -/
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 structure mach_verify.segprod.Prod where
   ri : mach_verify.segprod.Regs
   label_pos : alloc.vec.Vec Std.Usize
@@ -472,7 +472,7 @@ structure mach_verify.segprod.Prod where
   exc_branches : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::mach_verify::segprod::Stub]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs', lines 208:0-218:1 -/
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 structure mach_verify.segprod.Stub where
   sp : Std.U32
   collects : Bool
@@ -482,7 +482,7 @@ structure mach_verify.segprod.Stub where
   slots : alloc.vec.Vec Std.I32
 
 /-- [beamc_core::mach_verify::segprod::StubScan]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs', lines 1357:0-1373:1 -/
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 structure mach_verify.segprod.StubScan where
   i : Std.Usize
   steps : Std.U32
@@ -500,7 +500,7 @@ structure mach_verify.segprod.StubScan where
   loads : alloc.vec.Vec (Std.U32 × Std.I32)
 
 /-- [beamc_core::mach_verify::segprod::Op]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs', lines 282:0-289:1 -/
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 @[discriminant isize]
 inductive mach_verify.segprod.Op where
 | Step :
@@ -511,7 +511,7 @@ inductive mach_verify.segprod.Op where
 | Done : mach_verify.segprod.Op
 
 /-- [beamc_core::mach_verify::segprod::Task]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs', lines 197:0-204:1 -/
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 structure mach_verify.segprod.Task where
   pos : Std.Usize
   sp : Std.I64
@@ -521,7 +521,7 @@ structure mach_verify.segprod.Task where
   fix_then : Bool
 
 /-- [beamc_core::mach_verify::segprod::SegOut]
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs', lines 184:0-191:1
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
     Visibility: public -/
 structure mach_verify.segprod.SegOut where
   cut_labels : alloc.vec.Vec Std.U32

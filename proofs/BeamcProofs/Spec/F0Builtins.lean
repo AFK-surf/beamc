@@ -567,7 +567,9 @@ def f0Builtins : List (String × String × Nat) :=
     ("os", "getpid", 0), ("net_kernel", "dflag_unicode_io", 1),
     ("io", "printable_range", 0), ("error_logger", "warning_map", 0),
     ("string", "list_to_float", 1),
-    ("re", "run", 3), ("re", "run", 2)]
+    ("re", "run", 3), ("re", "run", 2),
+    ("erlang", "cancel_timer", 1), ("erlang", "read_timer", 1),
+    ("erlang", "fun_info", 2), ("erlang", "fun_info_mfa", 1)]
 
 /-- A pattern of an argument row (`ARG_ADMITTED`'s `ArgPat`). -/
 inductive F0ArgPat where

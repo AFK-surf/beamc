@@ -1538,7 +1538,7 @@ fn builtins_answer_through_the_thunks() {
         let pat = heap::make_binary(p, b",");
         let tup = heap::make_tuple(p, &[Eterm::small(1)]);
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 457] = [
+        let cases: [Case; 463] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1998,6 +1998,12 @@ fn builtins_answer_through_the_thunks() {
             ("re", "run", vec![heap::make_binary(p, b"abc"), Eterm::small(123), Eterm::NIL], Err((error, "badarg"))),
             ("re", "run", vec![heap::make_binary(p, b"abc"), heap::make_binary(p, b"b")], Ok("{match,[{1,1}]}")),
             ("re", "run", vec![heap::make_binary(p, b"abc"), Eterm::small(123)], Err((error, "badarg"))),
+            ("erlang", "cancel_timer", vec![crate::bif::call(p, bif::lookup(crate::atom!("erlang"), crate::atom!("make_ref"), 0).unwrap(), &[]).unwrap()], Ok("false")),
+            ("erlang", "cancel_timer", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "read_timer", vec![crate::bif::call(p, bif::lookup(crate::atom!("erlang"), crate::atom!("make_ref"), 0).unwrap(), &[]).unwrap()], Ok("false")),
+            ("erlang", "read_timer", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "fun_info", vec![Eterm::OK, crate::atom!("arity")], Err((error, "badarg"))),
+            ("erlang", "fun_info_mfa", vec![Eterm::OK], Err((error, "badarg"))),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -2023,7 +2029,7 @@ fn builtins_answer_through_the_thunks() {
                 "function_exported", "pid_to_list", "port_to_list", "is_builtin",
                 "md5_update", "loaded", "md5_final", "md5_init", "pre_loaded",
                 "ref_to_list", "getpid", "dflag_unicode_io", "printable_range",
-                "warning_map"].contains(&name)
+                "warning_map", "fun_info", "fun_info_mfa"].contains(&name)
                 || (module, name) == ("persistent_term", "put")
                 || (module, name) == ("erts_internal", "list_to_integer")
                 || (module, name) == ("string", "list_to_float");
@@ -3681,6 +3687,12 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("re", "run", |p| vec![heap::make_binary(p, b"abc"), Eterm::small(123), Eterm::NIL]),
     ("re", "run", |p| vec![heap::make_binary(p, b"abc"), heap::make_binary(p, b"b")]),
     ("re", "run", |p| vec![heap::make_binary(p, b"abc"), Eterm::small(123)]),
+    ("erlang", "cancel_timer", |p| vec![crate::bif::call(p, bif::lookup(crate::atom!("erlang"), crate::atom!("make_ref"), 0).unwrap(), &[]).unwrap()]),
+    ("erlang", "cancel_timer", |_| vec![Eterm::OK]),
+    ("erlang", "read_timer", |p| vec![crate::bif::call(p, bif::lookup(crate::atom!("erlang"), crate::atom!("make_ref"), 0).unwrap(), &[]).unwrap()]),
+    ("erlang", "read_timer", |_| vec![Eterm::OK]),
+    ("erlang", "fun_info", |_| vec![Eterm::OK, crate::atom!("arity")]),
+    ("erlang", "fun_info_mfa", |_| vec![Eterm::OK]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -4449,6 +4461,9 @@ fn a_builtin_that_yields_part_way_does_nothing_else() {
         for (case, (module, name, args)) in YIELDING.iter().enumerate() {
             for (through, room) in [(Through::Direct, true), (Through::Direct, false), (Through::Packed, true), (Through::Packed, false)] {
                 let args = arguments(p, *args, room);
+                if matches!(through, Through::Direct) && direct_key(module, name, args.len()).is_none() {
+                    continue;
+                }
                 let given: Vec<_> = args.iter().map(|arg| show(*arg)).collect();
                 let index = bif::lookup(crate::atom::atom(module), crate::atom::atom(name), args.len()).unwrap();
                 let (top, off_heap) = (p.ctx.heap_top(), p.heap.mso.len());
@@ -4521,6 +4536,9 @@ fn signals_that_come_while_a_builtin_yields_change_nothing_in_its_answer() {
         for (case, (module, name, args)) in YIELDING.iter().enumerate() {
             for through in [Through::Direct, Through::Packed] {
                 let args = arguments(p, *args, true);
+                if matches!(through, Through::Direct) && direct_key(module, name, args.len()).is_none() {
+                    continue;
+                }
                 let what = format!("case {case}, {module}:{name}, {through:?}");
                 let index = bif::lookup(crate::atom::atom(module), crate::atom::atom(name), args.len()).unwrap();
                 let (top, off_heap) = (p.ctx.heap_top(), p.heap.mso.len());

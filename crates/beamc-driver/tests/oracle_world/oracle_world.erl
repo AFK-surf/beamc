@@ -329,7 +329,11 @@ s({io, printable_range}, []) -> R = io:printable_range(), id(R);
 s({error_logger, warning_map}, []) -> R = error_logger:warning_map(), id(R);
 s({string, list_to_float}, [L]) -> R = string:list_to_float(L), id(R);
 s({re, run}, [S, P, O]) -> R = re:run(S, P, O), id(R);
-s({re, run}, [S, P]) -> R = re:run(S, P), id(R).
+s({re, run}, [S, P]) -> R = re:run(S, P), id(R);
+s({erlang, cancel_timer}, [T]) -> R = erlang:cancel_timer(T), id(R);
+s({erlang, read_timer}, [T]) -> R = erlang:read_timer(T), id(R);
+s({erlang, fun_info}, [F, I]) -> R = erlang:fun_info(F, I), id(R);
+s({erlang, fun_info_mfa}, [F]) -> R = erlang:fun_info_mfa(F), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
 t(get_module_info, [M, I]) -> erlang:get_module_info(M, I);
@@ -600,7 +604,11 @@ t({io, printable_range}, []) -> io:printable_range();
 t({error_logger, warning_map}, []) -> error_logger:warning_map();
 t({string, list_to_float}, [L]) -> string:list_to_float(L);
 t({re, run}, [S, P, O]) -> re:run(S, P, O);
-t({re, run}, [S, P]) -> re:run(S, P).
+t({re, run}, [S, P]) -> re:run(S, P);
+t({erlang, cancel_timer}, [T]) -> erlang:cancel_timer(T);
+t({erlang, read_timer}, [T]) -> erlang:read_timer(T);
+t({erlang, fun_info}, [F, I]) -> erlang:fun_info(F, I);
+t({erlang, fun_info_mfa}, [F]) -> erlang:fun_info_mfa(F).
 
 %% `{r, Result}` or `{Class, Reason}`
 try_(F) -> try F() catch C:R -> {C, R} end.
@@ -1619,7 +1627,11 @@ batch14_cases() ->
     bifs("error_logger:warning_map/0", {error_logger, warning_map}, [{ok, []}]),
     bifs("string:list_to_float/1", {string, list_to_float}, [{ok, ["1.5"]}, {bad, [ok]}]),
     bifs("re:run/3", {re, run}, [{hit, [<<"abc">>, <<"b">>, []]}, {miss, [<<"abc">>, <<"z">>, []]}, {bad, [<<"abc">>, 123, []]}]),
-    bifs("re:run/2", {re, run}, [{hit, [<<"abc">>, <<"b">>]}, {miss, [<<"abc">>, <<"z">>]}, {bad, [<<"abc">>, 123]}]).
+    bifs("re:run/2", {re, run}, [{hit, [<<"abc">>, <<"b">>]}, {miss, [<<"abc">>, <<"z">>]}, {bad, [<<"abc">>, 123]}]),
+    bifs("erlang:cancel_timer/1", {erlang, cancel_timer}, [{miss, [make_ref()]}, {bad, [ok]}]),
+    bifs("erlang:read_timer/1", {erlang, read_timer}, [{miss, [make_ref()]}, {bad, [ok]}]),
+    bifs("erlang:fun_info/2", {erlang, fun_info}, [{arity, [fun erlang:self/0, arity]}, {mod, [fun erlang:self/0, module]}, {bad, [ok, arity]}]),
+    bifs("erlang:fun_info_mfa/1", {erlang, fun_info_mfa}, [{ok, [fun erlang:self/0]}, {bad, [ok]}]).
 
 %% ---- send
 
