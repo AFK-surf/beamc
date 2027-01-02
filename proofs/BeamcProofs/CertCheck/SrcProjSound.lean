@@ -132,7 +132,7 @@ private theorem pairs_loop_preserves {f : ssa.SsaFunction} {pc : opt_verify.cut.
     {al al1 : alloc.vec.Vec (U32 × U32)}
     {at_ at1 : U32} {open_ open1 : Bool} {oh oh1 : Bool} {pi : Usize}
     {v4 v5 v6 i v7 v8}
-    (h : certcheck_mach.path_check.src_projs_loop1_loop0 px al at_ open_ ss_u oh pi =
+    (h : certcheck_mach.path_check.src_projs_loop2_loop0 px al at_ open_ ss_u oh pi =
       ok (v4, v5, v6, i, v7, v8, al1, at1, open1, oh1))
     (hpx : ∀ pr ∈ px.pairs.val, pr.1 ≠ NONE32)
     (hal0 : al.val = [])
@@ -144,7 +144,7 @@ private theorem pairs_loop_preserves {f : ssa.SsaFunction} {pc : opt_verify.cut.
     (oh1 = true → oh = true ∨ at1 ≠ NONE32) ∧
     (open1 = true → at1 = NONE32 →
       OpenBefore f pc ss ∧ ∀ pr ∈ px.pairs.val, ss < pr.2.val) := by
-  unfold certcheck_mach.path_check.src_projs_loop1_loop0 at h
+  unfold certcheck_mach.path_check.src_projs_loop2_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun y => y.1.val = [] ∧
       (y.2.2.2.1 = true → oh = true ∨ y.2.1 ≠ NONE32) ∧
@@ -160,7 +160,7 @@ private theorem pairs_loop_preserves {f : ssa.SsaFunction} {pc : opt_verify.cut.
     ?_ ?_ (al, at_, open_, oh, pi) _
     ⟨hal0, fun hoh => .inl hoh, fun ho ha => ⟨ho, ha, (hopen ho ha).1, hpi⟩⟩ h
   · rintro ⟨a, at0, op, oh0, j⟩ x' ⟨ha0, hoh_inv, hop⟩ step
-    unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at step
+    unfold certcheck_mach.path_check.src_projs_loop2_loop0.body at step
     dsimp only at step
     split at step
     · peel_bind step as ⟨p1, p2⟩ with hp
@@ -189,7 +189,7 @@ private theorem pairs_loop_preserves {f : ssa.SsaFunction} {pc : opt_verify.cut.
           cases hpr; exact hne2
     · simp at step
   · rintro ⟨a, at0, op, oh0, j⟩ r ⟨ha0, hoh_inv, hop⟩ step
-    unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at step
+    unfold certcheck_mach.path_check.src_projs_loop2_loop0.body at step
     dsimp only at step
     split at step
     · peel_bind step as ⟨p1, p2⟩
@@ -208,6 +208,80 @@ private theorem pairs_loop_preserves {f : ssa.SsaFunction} {pc : opt_verify.cut.
       have hnv : pr.2.val ≠ ss := fun e => hne (UScalar.eq_of_val_eq (by omega))
       omega
 
+/-- `src_projs_loop1 v true 0#usize = ok true` guarantees `v.val.Nodup`. -/
+theorem src_projs_nodup_ok {v : alloc.vec.Vec U32}
+    (h : certcheck_mach.path_check.src_projs_loop1 v true 0#usize = ok true) :
+    v.val.Nodup := by
+  have hinner : ∀ (di : Usize) (b : Bool) (dj : Usize) (b1 : Bool),
+      certcheck_mach.path_check.src_projs_loop1_loop0 v b di dj = ok b1 →
+      (b1 = true → b = true ∧ ∀ j, dj.val ≤ j → j < v.val.length → v.val[di.val]? ≠ v.val[j]?) := by
+    intro di b dj b1 hl
+    unfold certcheck_mach.path_check.src_projs_loop1_loop0 at hl
+    exact BeamcProofs.Opt.Escape.loop_success _
+      (fun y => (y.1 = true → b = true) ∧
+        (y.1 = true → ∀ j, dj.val ≤ j → j < y.2.val → v.val[di.val]? ≠ v.val[j]?))
+      (fun r => r = true → b = true ∧ ∀ j, dj.val ≤ j → j < v.val.length → v.val[di.val]? ≠ v.val[j]?)
+      (fun ⟨b0, j0⟩ x' _ st => by
+        unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
+        split at st
+        · peel_bind st as x1 with hx1
+          peel_bind st as x2 with hx2
+          peel_bind st as b2 with hb2
+          peel_bind st as j1 with hj1
+          ok_inj st; subst st
+          have hj1v : j1.val = j0.val + 1 := usize_add_one hj1
+          obtain ⟨_, hg1⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx1
+          obtain ⟨_, hg2⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx2
+          refine ⟨fun hb2t => by split at hb2 <;> (ok_inj hb2; simp_all), fun hb2t j h1 h2 => ?_⟩
+          split at hb2
+          · ok_inj hb2; simp_all
+          · rename_i hne
+            ok_inj hb2; subst b2
+            by_cases hjj : j = j0.val
+            · subst j; rw [hg1, hg2]; exact fun he => hne (Option.some.inj he)
+            · exact x'.2 hb2t j h1 (by omega)
+        · simp at st)
+      (fun ⟨b0, j0⟩ r x' st => by
+        unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
+        split at st
+        · simp at st
+        · rename_i hge
+          have hgev : v.val.length ≤ j0.val := by simpa using Nat.le_of_not_lt hge
+          ok_inj st; subst st
+          exact fun hr => ⟨x'.1 hr, fun j h1 h2 => x'.2 hr j h1 (by omega)⟩)
+      (b, dj) b1 ⟨id, fun _ j h1 h2 => by omega⟩ hl
+  unfold certcheck_mach.path_check.src_projs_loop1 at h
+  have hall : ∀ i j, i < j → j < v.val.length → v.val[i]? ≠ v.val[j]? := by
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun y => y.1 = true → ∀ i j, i < y.2.val → i < j → j < v.val.length → v.val[i]? ≠ v.val[j]?)
+      (fun r => r = true → ∀ i j, i < j → j < v.val.length → v.val[i]? ≠ v.val[j]?)
+      (fun ⟨b0, i0⟩ x' _ st => by
+        unfold certcheck_mach.path_check.src_projs_loop1.body at st; dsimp only at st
+        split at st
+        · peel_bind st as dj with hdj
+          peel_bind st as b1 with hb1
+          peel_bind st as i1 with hi1
+          ok_inj st; subst st
+          have hdjv : dj.val = i0.val + 1 := usize_add_one hdj
+          have hi1v : i1.val = i0.val + 1 := usize_add_one hi1
+          intro hb1t i j hi hj1 hj2
+          obtain ⟨hb0t, hno⟩ := hinner i0 b0 dj b1 hb1 hb1t
+          by_cases hii : i = i0.val
+          · subst i; exact hno j (by omega) hj2
+          · exact x' hb0t i j (by omega) hj1 hj2
+        · simp at st)
+      (fun ⟨b0, i0⟩ r x' st => by
+        unfold certcheck_mach.path_check.src_projs_loop1.body at st; dsimp only at st
+        split at st
+        · simp at st
+        · rename_i hge
+          have hgev : v.val.length ≤ i0.val := by simpa using Nat.le_of_not_lt hge
+          ok_inj st; subst st
+          exact fun hr i j hij hj => x' hr i j (by omega) hij hj)
+      (true, 0#usize) true (fun _ i _ hi => by omega) h rfl
+  refine List.nodup_iff_getElem?_ne_getElem?.mpr fun i j hij hj he => ?_
+  exact hall i j hij hj he
+
 /-- Soundness of `src_projs`: assuming no barrier pair uses `NONE`, every entry emitted with
 `p.at = NONE` comes from an open `TupleGet`, `ConsHead`, or `ConsTail` in the single starting
 block with exact source operand `p.obj`. -/
@@ -218,6 +292,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
     ∃ (n : U32), OutOk f pc px n.val out.val := by
   unfold certcheck_mach.path_check.src_projs at h
   obtain ⟨⟨f1, v, v1, v2, v3, pe, n⟩, hl0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨fbn, hnodup, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have hpc_eq : ({ g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe } :
       opt_verify.cut.PathCert) = pc := by
     unfold certcheck_mach.path_check.src_projs_loop0 at hl0
@@ -258,7 +333,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
       px n.val out.val := by
     let pc' : opt_verify.cut.PathCert :=
       { g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe }
-    unfold certcheck_mach.path_check.src_projs_loop1 at h
+    unfold certcheck_mach.path_check.src_projs_loop2 at h
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun y =>
         y.1 = f ∧
@@ -280,7 +355,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
         ⟨hf0, hpxeq, hpx1, hal0, ho, hop, hle⟩ step
       dsimp only at hf0 hal0
       rw [hf0] at step
-      unfold certcheck_mach.path_check.src_projs_loop1.body at step
+      unfold certcheck_mach.path_check.src_projs_loop2.body at step
       dsimp only at step
       split at step
       · rename_i hlt
@@ -524,7 +599,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
               exact ⟨hopen1, fun pr hpr => by have := hnp pr hpr; show ss1.val ≤ pr.2.val; omega⟩
       · simp at step
     · rintro ⟨f0, px1, o, al, a, op, cur_bi, ss⟩ r ⟨_, _, _, _, ho, _, hle⟩ step
-      unfold certcheck_mach.path_check.src_projs_loop1.body at step
+      unfold certcheck_mach.path_check.src_projs_loop2.body at step
       dsimp only at step
       split at step
       · peel_bind step as ⟨_, _, _, _, _, _, _, _, _, _⟩
@@ -588,6 +663,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
           sb.instrs.val[k.val]? = some (.Line ln)) := by
   unfold certcheck_mach.path_check.src_projs at h
   obtain ⟨⟨f1, v, v1, v2, v3, pe, n⟩, hl0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨fbn, hnodup, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have hpc_eq : ({ g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe } :
       opt_verify.cut.PathCert) = pc := by
     unfold certcheck_mach.path_check.src_projs_loop0 at hl0
@@ -646,7 +722,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
           certcheck_mach.path_check.src_row_at f pc' (U32.ofNatCore ss' hss) = ok (some (b, k, false)) ∧
           f.blocks.val[b.val]? = some sb ∧
           sb.instrs.val[k.val]? = some (.Line ln)) := by
-    unfold certcheck_mach.path_check.src_projs_loop1 at h
+    unfold certcheck_mach.path_check.src_projs_loop2 at h
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun y =>
         y.1 = f ∧
@@ -706,7 +782,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
         ⟨hf0, hpxeq, hpx1, hal0, hle, m, rows, hmle, hmop, hopenM, hnpM, hpw, hrl, hflen, hidx, hline⟩ step
       dsimp only at hf0 hal0 hmle hmop
       rw [hf0] at step
-      unfold certcheck_mach.path_check.src_projs_loop1.body at step
+      unfold certcheck_mach.path_check.src_projs_loop2.body at step
       dsimp only at step
       split at step
       · rename_i hlt
@@ -730,12 +806,12 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
         have hpair_none : ∀ (h1 : op1 = true) (h2 : at1 = NONE32), m = ss.val := by
           intro h1 h2
           have hsrc : op = true ∧ a = NONE32 := by
-            unfold certcheck_mach.path_check.src_projs_loop1_loop0 at hpl
+            unfold certcheck_mach.path_check.src_projs_loop2_loop0 at hpl
             exact BeamcProofs.Opt.Escape.loop_success _
               (fun y => (y.2.2.1 = true → y.2.1 = NONE32 → op = true ∧ a = NONE32))
               (fun r => r.2.2.2.2.2.2.2.2.1 = true → r.2.2.2.2.2.2.2.1 = NONE32 → op = true ∧ a = NONE32)
               (fun ⟨a0, at0, op0, oh0, j⟩ _ hinv st => by
-                unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
+                unfold certcheck_mach.path_check.src_projs_loop2_loop0.body at st; dsimp only at st
                 split at st
                 · peel_bind st as ⟨p1, p2⟩ with hp
                   obtain ⟨hjlt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
@@ -748,7 +824,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                     intro ho ha; exact hinv (by rw [← hb.2.2.1] at ho; exact ho) (by rw [← hb.2.1] at ha; exact ha)
                 · simp at st)
               (fun ⟨a0, at0, op0, oh0, j⟩ _ hinv st => by
-                unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
+                unfold certcheck_mach.path_check.src_projs_loop2_loop0.body at st; dsimp only at st
                 split at st
                 · peel_bind st as ⟨_, _⟩; peel_bind st as ⟨_, _, _, _⟩; peel_bind st as _; simp at st
                 · ok_inj st; subst st; exact hinv)
@@ -1038,7 +1114,7 @@ theorem src_projs_none_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                   hopenM, hnpM, hpw, hrl, hflen, hidx, hline⟩
       · simp at step
     · rintro ⟨f0, px1, o, al, a, op, cur_bi, ss⟩ r ⟨_, _, _, _, hle, m, rows, hmle, _, hrest⟩ step
-      unfold certcheck_mach.path_check.src_projs_loop1.body at step
+      unfold certcheck_mach.path_check.src_projs_loop2.body at step
       dsimp only at step
       split at step
       · peel_bind step as ⟨_, _, _, _, _, _, _, _, _, _⟩
@@ -1084,6 +1160,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
           sb.instrs.val[k.val]? = some (.Line ln)) := by
   unfold certcheck_mach.path_check.src_projs at h
   obtain ⟨⟨f1, v, v1, v2, v3, pe, n⟩, hl0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨fbn, hnodup, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have hpc_eq : ({ g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe } :
       opt_verify.cut.PathCert) = pc := by
     unfold certcheck_mach.path_check.src_projs_loop0 at hl0
@@ -1122,11 +1199,11 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
   rw [hf1_eq] at h
   let pc' : opt_verify.cut.PathCert :=
     { g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe }
-  -- Helper: `src_projs_loop1_loop0` preserves `px`, `al`, and tracks `at1 = step` via `huniq`.
+  -- Helper: `src_projs_loop2_loop0` preserves `px`, `al`, and tracks `at1 = step` via `huniq`.
   have pairs_step : ∀ {px0 : certfmt.PathExt} {al0 : alloc.vec.Vec (U32 × U32)}
       {at0 : U32} {op0 : Bool} {ss : U32} {oh0 : Bool} {pi0 : Usize}
       {v4 v5 v6 v7 v8 al1 at1 op1 oh1 i0},
-      certcheck_mach.path_check.src_projs_loop1_loop0 px0 al0 at0 op0 ss oh0 pi0 =
+      certcheck_mach.path_check.src_projs_loop2_loop0 px0 al0 at0 op0 ss oh0 pi0 =
         ok (v4, v5, v6, i0, v7, v8, al1, at1, op1, oh1) →
       px0.pairs = px.pairs →
       v4 = px.pairs ∧
@@ -1136,7 +1213,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
       (oh1 = true → oh0 = true ∨ ∃ pr ∈ px.pairs.val, pr.1 = at1 ∧ pr.2 = ss) ∧
       (al1.val = [] ∨ al1 = al0) := by
     intro px0 al0 at0 op0 ss oh0 pi0 v4 v5 v6 v7 v8 al1 at1 op1 oh1 i0 hpl hpxeq
-    unfold certcheck_mach.path_check.src_projs_loop1_loop0 at hpl
+    unfold certcheck_mach.path_check.src_projs_loop2_loop0 at hpl
     exact BeamcProofs.Opt.Escape.loop_success _
       (fun y =>
         (ss.val < ss0.val → at0 ≠ step → y.2.1 ≠ step) ∧
@@ -1153,7 +1230,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
         (r.2.2.2.2.2.2.2.2.2 = true → oh0 = true ∨ ∃ pr ∈ px.pairs.val, pr.1 = r.2.2.2.2.2.2.2.1 ∧ pr.2 = ss) ∧
         (r.2.2.2.2.2.2.1.val = [] ∨ r.2.2.2.2.2.2.1 = al0))
       (fun ⟨a0, at', op', oh', j⟩ _ ⟨h1, h2, h3, h4, h5⟩ st => by
-        unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
+        unfold certcheck_mach.path_check.src_projs_loop2_loop0.body at st; dsimp only at st
         split at st
         · peel_bind st as ⟨p1, p2⟩ with hp
           obtain ⟨hjlt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
@@ -1179,7 +1256,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
             exact ⟨h1, h2, h3, h4, h5⟩
         · simp at st)
       (fun ⟨a0, at', op', oh', j⟩ _ hinv st => by
-        unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
+        unfold certcheck_mach.path_check.src_projs_loop2_loop0.body at st; dsimp only at st
         split at st
         · peel_bind st as ⟨_, _⟩; peel_bind st as ⟨_, _, _, _⟩; peel_bind st as _; simp at st
         · ok_inj st; subst st; exact ⟨hpxeq, hinv⟩)
@@ -1209,7 +1286,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
           certcheck_mach.path_check.src_row_at f pc' (U32.ofNatCore ss' hss) = ok (some (b, k, false)) ∧
           f.blocks.val[b.val]? = some sb ∧
           sb.instrs.val[k.val]? = some (.Line ln)) := by
-    unfold certcheck_mach.path_check.src_projs_loop1 at h
+    unfold certcheck_mach.path_check.src_projs_loop2 at h
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun y =>
         y.1 = f ∧
@@ -1278,7 +1355,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
         ⟨hf0, hpxeq, hle, hbef, hal_step, m, rows, hmle, hmop, hopenM, hpw, hrl, hflen, hidx, hline⟩ step'
       dsimp only at hf0 hle hbef hal_step hmle hmop
       rw [hf0] at step'
-      unfold certcheck_mach.path_check.src_projs_loop1.body at step'
+      unfold certcheck_mach.path_check.src_projs_loop2.body at step'
       dsimp only at step'
       split at step'
       · rename_i hlt
@@ -1302,12 +1379,12 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
             rcases hp_oh hoht with h | ⟨pr, _, -, -⟩
             · cases h
             · -- opened at `ss0`, so `al1` was reset to `[]`
-              unfold certcheck_mach.path_check.src_projs_loop1_loop0 at hpl
+              unfold certcheck_mach.path_check.src_projs_loop2_loop0 at hpl
               exact BeamcProofs.Opt.Escape.loop_success _
                 (fun y => y.2.2.2.1 = true → y.1.val = [])
                 (fun r => r.2.2.2.2.2.2.2.2.2 = true → r.2.2.2.2.2.2.1.val = [])
                 (fun _ _ hi st => by
-                  unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
+                  unfold certcheck_mach.path_check.src_projs_loop2_loop0.body at st; dsimp only at st
                   split at st
                   · peel_bind st as ⟨_, _⟩; peel_bind st as ⟨_, _, _, _⟩ with hb; peel_bind st as _
                     ok_inj st; subst st; split at hb
@@ -1315,7 +1392,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                     · ok_inj hb; rw [← hb.1, ← hb.2.2.2]; exact hi
                   · simp at st)
                 (fun _ _ hi st => by
-                  unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
+                  unfold certcheck_mach.path_check.src_projs_loop2_loop0.body at st; dsimp only at st
                   split at st
                   · peel_bind st as ⟨_, _⟩; peel_bind st as ⟨_, _, _, _⟩; peel_bind st as _; simp at st
                   · ok_inj st; subst st; exact hi)
@@ -1683,7 +1760,7 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
                   hopenM, hpw, hrl, by rw [hfilt_eq]; exact hflen, by rw [hfilt_eq]; exact hidx, hline⟩
       · simp at step'
     · rintro ⟨f0, px1, o, al, a, op, cur_bi, ss⟩ r ⟨_, _, hle, _, _, m, rows, hmle, _, hrest⟩ step'
-      unfold certcheck_mach.path_check.src_projs_loop1.body at step'
+      unfold certcheck_mach.path_check.src_projs_loop2.body at step'
       dsimp only at step'
       split at step'
       · peel_bind step' as ⟨_, _, _, _, _, _, _, _, _, _⟩
@@ -1709,6 +1786,7 @@ theorem src_projs_step_empty_of_exc
     ∀ p ∈ out.val, p.at ≠ step := by
   unfold certcheck_mach.path_check.src_projs at h
   obtain ⟨⟨f1, v, v1, v2, v3, pe, n⟩, hl0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨fbn, hnodup, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have hpc_eq : ({ g_blocks := v, g_arms := v1, f_blocks := v2, f_arms := v3, «end» := pe } :
       opt_verify.cut.PathCert) = pc := by
     unfold certcheck_mach.path_check.src_projs_loop0 at hl0
@@ -1749,7 +1827,7 @@ theorem src_projs_step_empty_of_exc
         (left0 = true ∨ ∃ sb ins e, f.blocks.val[b0.val]? = some sb ∧
           sb.instrs.val[k0.val]? = some ins ∧ BeamcCore.CertCheck.ssa.verify.instr_edge ins = ok (some e)) := by
     rwa [show pc' = pc from hpc_eq]
-  unfold certcheck_mach.path_check.src_projs_loop1 at h
+  unfold certcheck_mach.path_check.src_projs_loop2 at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun y =>
       y.1 = f ∧
@@ -1762,7 +1840,7 @@ theorem src_projs_step_empty_of_exc
   · rintro ⟨f0, px1, o, al, a, op, cur_bi, ss⟩ x' ⟨hf0, hpxeq, hcl, hno⟩ step'
     dsimp only at hf0 hpxeq hcl hno
     rw [hf0] at step'
-    unfold certcheck_mach.path_check.src_projs_loop1.body at step'
+    unfold certcheck_mach.path_check.src_projs_loop2.body at step'
     dsimp only at step'
     split at step'
     · rename_i hlt_n
@@ -1773,13 +1851,13 @@ theorem src_projs_step_empty_of_exc
           px0.pairs = px.pairs →
           (op0 = true → at0 ≠ step) →
           (oh0 = true → at0 = step → ss.val = ss0.val) →
-          certcheck_mach.path_check.src_projs_loop1_loop0 px0 al0 at0 op0 ss oh0 pi0 =
+          certcheck_mach.path_check.src_projs_loop2_loop0 px0 al0 at0 op0 ss oh0 pi0 =
             ok (v4, v5, v6, i0, v7, v8, al1, at1, op1, oh1) →
           v4 = px.pairs ∧
           (oh1 = false → op1 = true → at1 ≠ step) ∧
           (oh1 = true → at1 = step → ss.val = ss0.val) := by
         intro px0 al0 at0 op0 oh0 pi0 v4 v5 v6 v7 v8 al1 at1 op1 oh1 i0 hpeq hc0 ho0 hlo
-        unfold certcheck_mach.path_check.src_projs_loop1_loop0 at hlo
+        unfold certcheck_mach.path_check.src_projs_loop2_loop0 at hlo
         exact BeamcProofs.Opt.Escape.loop_success _
           (fun y =>
             (y.2.2.2.1 = false → y.2.2.1 = true → y.2.1 ≠ step) ∧
@@ -1789,7 +1867,7 @@ theorem src_projs_step_empty_of_exc
             (r.2.2.2.2.2.2.2.2.2 = false → r.2.2.2.2.2.2.2.2.1 = true → r.2.2.2.2.2.2.2.1 ≠ step) ∧
             (r.2.2.2.2.2.2.2.2.2 = true → r.2.2.2.2.2.2.2.1 = step → ss.val = ss0.val))
           (fun ⟨a0, at', op', oh', j⟩ _ ⟨hca, hoa⟩ st => by
-            unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
+            unfold certcheck_mach.path_check.src_projs_loop2_loop0.body at st; dsimp only at st
             split at st
             · peel_bind st as ⟨p1, p2⟩ with hp
               obtain ⟨hpi, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
@@ -1808,7 +1886,7 @@ theorem src_projs_step_empty_of_exc
                 exact ⟨hca, hoa⟩
             · simp at st)
           (fun ⟨a0, at', op', oh', j⟩ _ hinv st => by
-            unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
+            unfold certcheck_mach.path_check.src_projs_loop2_loop0.body at st; dsimp only at st
             split at st
             · peel_bind st as ⟨_, _⟩; peel_bind st as ⟨_, _, _, _⟩; peel_bind st as _; simp at st
             · ok_inj st; subst st; exact ⟨hpeq, hinv⟩)
@@ -1940,7 +2018,7 @@ theorem src_projs_step_empty_of_exc
             exact ⟨rfl, hpx1, hcl', hno'⟩
     · simp at step'
   · rintro ⟨f0, px1, o, al, a, op, cur_bi, ss⟩ r ⟨_, _, _, hno⟩ step'
-    unfold certcheck_mach.path_check.src_projs_loop1.body at step'; dsimp only at step'
+    unfold certcheck_mach.path_check.src_projs_loop2.body at step'; dsimp only at step'
     split at step'
     · obtain ⟨_, _, step'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step'
       obtain ⟨_, _, step'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step'

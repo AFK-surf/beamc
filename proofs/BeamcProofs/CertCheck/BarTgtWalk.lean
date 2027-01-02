@@ -467,6 +467,39 @@ private theorem listN_eq_of_toList {α : Type} :
     subst hn; subst hxs; exact ⟨rfl, rfl⟩
 
 /-- **The parts of a barrier event are determined.** -/
+theorem barParts_det_pre {ar : Arena} {seg : opt_verify.seg.Segment} {st : certcheck_mach.MState}
+    {ps : certcheck_mach.path_check.P} {cur cur2 cur2' : certcheck_mach.Cursor} {step : U32}
+    {vals vals' res res' terms terms' : alloc.vec.Vec U32} {ar1 ar1' arB arB' : Arena}
+    {stB stB' : certcheck_mach.MState}
+    (h1 : BarParts ar seg st ps cur step vals ar1 res terms arB stB cur2)
+    (h2 : BarParts ar seg st ps cur step vals' ar1' res' terms' arB' stB' cur2') :
+    arB' = arB ∧ stB'.terms = stB.terms ∧ stB'.tags = stB.tags ∧ stB'.sizes = stB.sizes ∧
+      stB'.epoch = stB.epoch := by
+  obtain ⟨-, -, -, hf, i, ss, nres, t0, hi, hss, hn, h0, hv, hl, ht⟩ := h1
+  obtain ⟨-, -, -, hf', i', ss', nres', t0', hi', hss', hn', h0', hv', hl', ht'⟩ := h2
+  have ei : i' = i := Result.ok_injective (hi'.symm.trans hi)
+  rw [ei] at hss'
+  have es : ss' = ss := Result.ok_injective (hss'.symm.trans hss)
+  rw [es] at hn'
+  have en : nres' = nres := Result.ok_injective (hn'.symm.trans hn)
+  have e0 : t0' = t0 := Result.ok_injective (h0'.symm.trans h0)
+  rw [e0] at hv'
+  have ev : vals' = vals := hv'.symm.trans hv
+  rw [ev, en] at hl'
+  have el := Result.ok_injective (hl'.symm.trans hl)
+  simp only [Prod.mk.injEq] at el
+  obtain ⟨rfl, rfl⟩ := el
+  rw [e0] at ht'
+  have et : terms' = terms := Result.ok_injective (ht'.symm.trans ht)
+  obtain ⟨st1, hfb, cs, hcs⟩ := hf
+  obtain ⟨st1', hfb', cs', hcs'⟩ := hf'
+  rw [et] at hfb'
+  have ef := Result.ok_injective (hfb'.symm.trans hfb)
+  simp only [Prod.mk.injEq] at ef
+  obtain ⟨_, rfl, rfl, _⟩ := ef
+  rw [hcs, hcs']
+  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+
 theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certcheck_mach.MState}
     {ps : certcheck_mach.path_check.P} {cur cur2 cur3 : certcheck_mach.Cursor} {step : U32}
     {vals vals' res res' terms terms' : alloc.vec.Vec U32} {ar1 ar1' ar2 : Arena}

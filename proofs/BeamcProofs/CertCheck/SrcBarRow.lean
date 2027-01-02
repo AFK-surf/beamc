@@ -620,7 +620,7 @@ theorem pair_notFunArity {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt
 set_option maxHeartbeats 3000000 in
 /-- **The src side after a paired barrier's call returned.** `σ0`: the state the machine is paired with, `σ'` itself or,
 after an arithmetic call, one a silent run before it (`Lag`). -/
-theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Usize} {c : Nat}
+theorem srcPart_barrier_row_at (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Usize} {c : Nat}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
@@ -665,6 +665,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
           ¬ Pend ps' r.val → ValAt ar r.val d.val → pw.val d.val = σ'.frame.regs (slot X.entry d))) ∨
       ExcRet X psT ps' ar pw ins σ1 σ') :
     ∃ b k arS psS, ∃ (Es : Env) (σp : State World),
+      b = b' ∧ k = z.2.2.2.1.val + 1 ∧
       Lag X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS σ0 σp ∧
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
       psS.next_pair.val = ps'.bars.val.length ∧
@@ -1081,7 +1082,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     have typed1 := typed_of_accepted hA _ _ _ hs _ _ _ _ syZ'
     have rows' : SrcRows X pi (cutBlock X c) arS0 psS0 wS0 b' k1.val ar1 { ps1 with step := st1 } :=
       srcRows_row (hpc := hpc) (hpx := hpx) h1 h2'
-    refine ⟨b', k1.val, ar1, { ps1 with step := st1 }, Es, σ', ⟨sil0, .inr ⟨rows', fun _ => hne, by simp only; omega⟩⟩,
+    refine ⟨b', k1.val, ar1, { ps1 with step := st1 }, Es, σ', rfl, hk1v,
+      ⟨sil0, .inr ⟨rows', fun _ => hne, by simp only; omega⟩⟩,
       syZ', by rw [hlen']; simp only; omega,
       md1.trans at1.md, by rw [pc1, at1.pc, hk1v]; omega, by
         rw [hk1v]; exact BeamcProofs.SsaSym.Ext.envDenote_keep envN rfl rfl,
@@ -1292,7 +1294,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     have typed1 := typed_of_accepted hA _ _ _ hs _ _ _ _ syZ'
     have rows' : SrcRows X pi (cutBlock X c) arS0 psS0 wS0 b' k1.val ar1 { ps1 with step := st1 } :=
       srcRows_row (hpc := hpc) (hpx := hpx) h1 h2'
-    refine ⟨b', k1.val, ar1, { ps1 with step := st1 }, Es, σ',
+    refine ⟨b', k1.val, ar1, { ps1 with step := st1 }, Es, σ', rfl, hk1v,
       ⟨sil0, .inr ⟨rows', fun _ => hne, by simp only; omega⟩⟩,
       syZ', by rw [hlen']; simp only; omega,
       md1.trans at1.md, by rw [pc1, at1.pc, hk1v]; omega,
@@ -1318,5 +1320,66 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     have ok1 := epochOk_at at1.ok hbz hle' (by simp only; omega)
     exact EpochOk.lits lg.1 lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2.1 lg.2.2.2.2.2.2
       (ok1.extend n01 at1.ok.1 kids1 wf1.1 typed1 S.envT)
+
+/-- Wrapper around `srcPart_barrier_row_at` dropping the exact row-boundary equalities. -/
+theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Usize} {c : Nat}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
+    {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
+    (sf : SegFwd X.segs.val[ci.val]) {tr : List (Nat × Nat)} (ct : PathTrace X pi ci tr)
+    {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor}
+    {ps' : certcheck_mach.path_check.P} {step op imm args}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+      (ar, st, cur, .Barrier step op imm args, false))
+    (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
+      (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    (no2 : ar2.overflow = false)
+    {Es : Env} {pw : Rets} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
+    {npin : Nat → Option (BitVec 64)}
+    {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
+    (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
+    (S : Statics X Es) (hnames : X.SrcNames Es)
+    {hpx : pi.val < X.cert.paths.val.length}
+    {x' : WSt} {b' : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z z' : BState}
+    {σ1 σ' σ0 : State World} (sil0 : SilTo X σ0 σ')
+    (h1 : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
+        X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
+    (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
+    (hstep : ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr (alloc.vec.Vec.len sb.instrs)) z z')
+    (hl : z'.2.2.2.2 = none) (hq : z'.2.1.next_pair.val = z.2.1.next_pair.val + 1)
+    (hn : z.2.1.next_pair.val = psT.bars.val.length)
+    (at1 : SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1)
+    (link : ValLinkV z.1 z.1 vn Es) (vin : VnIn z.1 vn)
+    (noDead : DeadIsMapGet z.1 z.2.1 psT vn Es)
+    (pend : PendVal pw z.1 psT vn Es)
+    (ret : ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
+      certcheck_mach.path_check.barrier_key ins = ok (some key) →
+      (BeamcProofs.CertCheck.BarrierRow.IsArith op ∨ op = mach_verify.segprod.B_MUL ∨
+        BeamcProofs.SsaSym.Ext.addSub ins = false) →
+      (SrcRet X.runtime X.code X.entry ins σ1 σ' ∧
+        (∀ d r, verifierDestinations ins = [d] →
+          (∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar ∧ bar.results.val = [r]) → Pend psT r.val →
+          ¬ Pend ps' r.val → ValAt ar r.val d.val → pw.val d.val = σ'.frame.regs (slot X.entry d))) ∨
+      ExcRet X psT ps' ar pw ins σ1 σ') :
+    ∃ b k arS psS, ∃ (Es : Env) (σp : State World),
+      Lag X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS σ0 σp ∧
+      SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
+      psS.next_pair.val = ps'.bars.val.length ∧
+      σp.currentModule = X.m ∧ σp.frame.point.pc = blockPc X.f X.base b + k ∧
+      EnvDenote (absArena arS) Es X.f X.entry psS σp.frame.regs (b, k) ∧
+      EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
+      (ValLinkV arS arS (excVn psT ps' npin vn) Es ∧ VnIn arS (excVn psT ps' npin vn)) ∧
+      DeadIsMapGet arS psS ps' (excVn psT ps' npin vn) Es ∧
+      PendVal pw arS ps' (excVn psT ps' npin vn) Es ∧
+      EpsOk X.linked X.f Es arS psS st2.epoch.val ∧
+      BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
+      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp := by
+  obtain ⟨b, k, arS, psS, Es', σp, -, -, rest⟩ :=
+    srcPart_barrier_row_at R gcG hA ht hpc hsg sf ct hi hte no2 hs S hnames sil0 h1 h2 hstep hl hq hn
+      at1 link vin noDead pend ret
+  exact ⟨b, k, arS, psS, Es', σp, rest⟩
 
 end BeamcProofs.CertCheck.CutWalk
