@@ -719,10 +719,8 @@ theorem bsStart_barrier_key_inv {ins : BeamcCore.Opt.ssa.SsaInstr}
       alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone v = ok w → w.val = v.val := by
     intro v w hw
     have : alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone v = ok v :=
-      BeamcProofs.CertCheck.BootRun.cloneVec_ok
-        (fun x => rfl) v
+      BeamcProofs.CertCheck.BootRun.vec_clone_id (fun _ => rfl) v
     rw [Result.ok_injective (hw.symm.trans this)]
-  have hop_prim := BeamcProofs.CertCheck.CutWalk.barrier_key_prim_op hkey
   cases ins with
   | Add _ _ _ _ | Sub _ _ _ _ | Mul _ _ _ _ | CallDirect _ _ _ _ | CallBif _ _ _ _ _
   | CallApply _ _ _ _ _ | Send _ _ _ _ | MakeFun _ _ _ | CallFun _ _ _ _ =>
@@ -738,6 +736,7 @@ theorem bsStart_barrier_key_inv {ins : BeamcCore.Opt.ssa.SsaInstr}
                 | (obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey;
                    have := Option.some.inj (Result.ok_injective hkey); rw [← this] at hop; exact absurd hop (by assumption))))
   | Prim ds pop pa fl =>
+    have hop_prim := BeamcProofs.CertCheck.CutWalk.barrier_key_prim_op hkey
     have hkey_bs : key.1 = certcheck_mach.path_check.B_BS_START := hop
     unfold certcheck_mach.path_check.barrier_key at hkey
     simp only [bind_ok] at hkey
@@ -752,7 +751,10 @@ theorem bsStart_barrier_key_inv {ins : BeamcCore.Opt.ssa.SsaInstr}
           | none =>
             exfalso
             simp only [core.option.Option.is_some, Bool.false_eq_true, ↓reduceIte] at hkey
-            exact absurd (hop_prim rfl) (by simp [ne_prim, ne_bm])
+            rcases hop_prim with hp1 | hp2 | hp3
+            · exact ne_prim (hp1.symm.trans hop)
+            · exact ne_bm (hp2.symm.trans hop)
+            · exact absurd hp3 (by simp)
           | some t =>
             simp only [core.option.Option.is_some, ↓reduceIte] at hkey
             obtain ⟨v, hv, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
@@ -764,15 +766,20 @@ theorem bsStart_barrier_key_inv {ins : BeamcCore.Opt.ssa.SsaInstr}
             rcases hpv : pa.val with _ | ⟨src, _ | _⟩ <;> simp_all
             exact ⟨d, src, hcl hv⟩
         · exfalso
-          simp only [hp, ↓reduceIte] at hkey
-          exact absurd (hop_prim rfl) (by simp [ne_prim, ne_bm])
+          rcases hop_prim with hp1 | hp2 | hp3
+          · exact ne_prim (hp1.symm.trans hop)
+          · exact ne_bm (hp2.symm.trans hop)
+          · exact hp hp3.2.1
       · exfalso
-        simp only [hd, ↓reduceIte] at hkey
-        exact absurd (hop_prim rfl) (by simp [ne_prim, ne_bm])
+        rcases hop_prim with hp1 | hp2 | hp3
+        · exact ne_prim (hp1.symm.trans hop)
+        · exact ne_bm (hp2.symm.trans hop)
+        · exact hd hp3.1
     · exfalso
-      have hnb : (match pop with | .BsStartMatch => true | _ => false) = false := by
-        cases pop <;> simp_all
-      exact absurd (hop_prim hpop) (by simp [ne_prim, ne_bm])
+      rcases hop_prim with hp1 | hp2 | hp3
+      · exact ne_prim (hp1.symm.trans hop)
+      · exact ne_bm (hp2.symm.trans hop)
+      · exact hpop hp3.2.2.1
   | _ =>
     exfalso
     unfold certcheck_mach.path_check.barrier_key at hkey
