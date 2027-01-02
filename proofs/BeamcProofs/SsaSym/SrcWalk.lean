@@ -1668,7 +1668,32 @@ theorem bs_start_bo_row_next_pair {ar ar' : ssa_sym.sym.Arena}
               · obtain ⟨ps2, hcl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
                 have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
                 have h2 : ps2.next_pair = ps1.next_pair := by
-                  rw [clear_defs_ok hcl]
+                  unfold BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs
+                    BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop at hcl
+                  refine BeamcProofs.Opt.Escape.loop_success _ (fun x => x.1.next_pair = ps1.next_pair)
+                    (fun y => y.next_pair = ps1.next_pair) (fun x x' hx hs => ?_) (fun x y hx hs => ?_) _ _ rfl hcl
+                  · rcases x with ⟨p1, d1⟩
+                    change BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop.body defs p1 d1 = ok _ at hs
+                    unfold BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop.body at hs
+                    by_cases hlt : d1 < defs.len
+                    · replace hs := iteP_t hlt hs
+                      obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                      obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                      obtain ⟨⟨_, _⟩, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                      obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                      cases Result.ok_injective hs; exact hx
+                    · replace hs := iteP_f hlt hs; cases Result.ok_injective hs
+                  · rcases x with ⟨p1, d1⟩
+                    change BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop.body defs p1 d1 = ok _ at hs
+                    unfold BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop.body at hs
+                    by_cases hlt : d1 < defs.len
+                    · replace hs := iteP_t hlt hs
+                      obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                      obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                      obtain ⟨⟨_, _⟩, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                      obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                      cases Result.ok_injective hs
+                    · replace hs := iteP_f hlt hs; cases Result.ok_injective hs; exact hx
                 rw [← e.2.2.1, h2, e1]
               · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1, e1]
             · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1, e1]
@@ -5297,10 +5322,8 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
           exact nxs dsts.val e (by simp [recipe, hge, hl])
         all_goals simp_all
       | false =>
-        unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key
-        dsimp only
-        rw [hb]
-        simp
+        cases op <;> try (unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key; dsimp only; rw [hb]; simp; done)
+        · exfalso; exact nu (by simp [recipe, extRecipe, baseRecipe])
     | none =>
       left
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
@@ -5308,10 +5331,9 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
       obtain ⟨b, hb, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       cases b with
       | false =>
-        unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key
-        dsimp only
-        rw [hb]
-        simp
+        cases op <;> try (unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key; dsimp only; rw [hb]; simp; done)
+        · exfalso; exact nu (by simp [recipe, extRecipe, baseRecipe])
+        · exfalso; exact nu (by simp [recipe, extRecipe, baseRecipe])
       | true =>
         exfalso
         rcases (prim_defs_ok_spec hb).2 with ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨⟨_, _, _, rfl⟩, hl⟩ | ⟨rfl, hge, hl⟩ |
@@ -5391,7 +5413,11 @@ theorem src_taken_quiet {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     rintro (e | ⟨-, -, _, _, _, _, _, _, hp, -, -, hbo⟩)
     · exact takenExc_pairs e noPair
     · have h1 := pair_barrier_next hp
-      have h2 := congrArg (·.val) (prim_bo_row_next_pair hbo)
+      have h2 : ps'.next_pair = ps1.next_pair := by
+        rcases hbo with ⟨-, hbo⟩ | ⟨-, hbo⟩
+        · exact prim_bo_row_next_pair hbo
+        · exact bs_start_bo_row_next_pair hbo
+      have h2v := congrArg (·.val) h2
       have h3 := congrArg (·.val) noPair
       omega)
   obtain ⟨k3, vi, i1, d, ps1, -, -, hj, nov', -⟩ := tk
@@ -7224,7 +7250,11 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
     rintro (e | ⟨-, -, _, _, _, _, _, _, hp, -, -, hbo⟩)
     · exact takenExc_pairs e noPair
     · have h1 := pair_barrier_next hp
-      have h2 := congrArg (·.val) (prim_bo_row_next_pair hbo)
+      have h2 : ps'.next_pair = ps1.next_pair := by
+        rcases hbo with ⟨-, hbo⟩ | ⟨-, hbo⟩
+        · exact prim_bo_row_next_pair hbo
+        · exact bs_start_bo_row_next_pair hbo
+      have h2v := congrArg (·.val) h2
       have h3 := congrArg (·.val) noPair
       omega)
   obtain ⟨hkr, vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, dv, hdv, rfl⟩ := tk
