@@ -1671,14 +1671,15 @@ theorem join_cond_env_readable_frame {ar arJ : BeamcCore.Opt.ssa_sym.sym.Arena}
     unfold certcheck_mach.path_check.join_cond_loop1 at hl1
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun st => st.1.readable = ps1.readable ∧
+        (BeamcProofs.SsaSym.Ext.envOf st.1).length = (BeamcProofs.SsaSym.Ext.envOf ps1).length ∧
         ∀ v' : Nat, (BeamcProofs.SsaSym.Ext.envOf st.1)[v']? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v']? ∨
           ((BeamcProofs.SsaSym.Ext.envOf st.1)[v']? = some BeamcProofs.SsaSym.NONE ∧
             ∃ x ∈ saved.val, x.1.val = v'))
       (fun r => r.readable = ps1.readable ∧
         ∀ v' : Nat, (BeamcProofs.SsaSym.Ext.envOf r)[v']? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v']? ∨
           ((BeamcProofs.SsaSym.Ext.envOf r)[v']? = some BeamcProofs.SsaSym.NONE ∧
-            ∃ x ∈ saved.val, x.1.val = v')) ?_ ?_ _ _ ⟨rfl, fun _ => .inl rfl⟩ hl1
-    · rintro ⟨p, q⟩ x' ⟨hpr, hpe⟩ step
+            ∃ x ∈ saved.val, x.1.val = v')) ?_ ?_ _ _ ⟨rfl, rfl, fun _ => .inl rfl⟩ hl1
+    · rintro ⟨p, q⟩ x' ⟨hpr, hlen, hpe⟩ step
       unfold certcheck_mach.path_check.join_cond_loop1.body at step; dsimp only at step
       split at step
       · obtain ⟨⟨qi, qi_v⟩, hq, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
@@ -1687,28 +1688,24 @@ theorem join_cond_env_readable_frame {ar arJ : BeamcCore.Opt.ssa_sym.sym.Arena}
         ok_inj step; subst step
         have hmem_q : (qi, qi_v) ∈ saved.val := by
           obtain ⟨lt, he⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hq
-          rw [← he]; exact List.getElem_mem lt
+          rw [he]; exact List.getElem_mem lt
         have henv_s := BeamcProofs.SsaSym.Ext.env_set_none hm
-        refine ⟨hpr, fun v' => ?_⟩
+        refine ⟨hpr, by rw [henv_s, List.length_set, hlen], fun v' => ?_⟩
         by_cases he : qi.val = v'
         · subst he
           refine .inr ⟨?_, ⟨(qi, qi_v), hmem_q, rfl⟩⟩
           rw [henv_s, List.getElem?_set_self']
-          · simp
-          · have hlt := (sh.2.1 (qi, qi_v) hmem_q).2
-            rw [← (by
-              have := congrArg (·.length) henv_s; exact rfl : (BeamcProofs.SsaSym.Ext.envOf p).length = (BeamcProofs.SsaSym.Ext.envOf p).length)]
-            exact hlt
+          · exact hlen ▸ (sh.2.1 (qi, qi_v) hmem_q).2
         · rw [henv_s, List.getElem?_set_ne he]; exact hpe v'
       · simp at step
-    · rintro ⟨p, q⟩ r I1 step
+    · rintro ⟨p, q⟩ r ⟨hpr, -, hpe⟩ step
       unfold certcheck_mach.path_check.join_cond_loop1.body at step; dsimp only at step
       split at step
       · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         simp at step
-      · ok_inj step; subst step; exact I1
+      · ok_inj step; subst step; exact ⟨hpr, hpe⟩
   refine ⟨?_, by rw [hL1.1]; exact hr0⟩
   rcases hL1.2 v with e | ⟨-, x, hx, he⟩
   · exact e.trans he0
