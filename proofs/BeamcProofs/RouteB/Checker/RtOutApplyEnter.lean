@@ -1842,7 +1842,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
                       obtain ⟨hres1_j', -, -⟩ := hres1_j
                       rw [S.prod.next _ (by simp [ResolverCallee])] at hres1_j'
                       have hpc1_j : (R.T.st (j + 1)).m.pc = cl.pos.val + 1 := by
-                        simpa [hst_i] using hres1_j'.1
+                        simpa [hst_i, MState.goto] using hres1_j'.1
                       have hfn1_j : (R.T.st (j + 1)).func = g := by
                         simpa [hst_i, ft] using hres1_j'.2.1
                       have ho1_j : P.prog.opAt (R.T.st (j + 1)).func (R.T.st (j + 1)).m.pc =
@@ -1887,7 +1887,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
                       have hq_eq : q_ = cl.pos := UScalar.eq_of_val_eq (by rw [← hq_, hst_i]; rfl)
                       have hmf_g := hfg_j
                       have ⟨hlp_, hbelow_, huniq_, _⟩ := S.prod.tramp g _ F.table.code
-                      obtain ⟨_, l_rerr_, _, _, lp_rerr_, d_nv_, imm_nv_, _, _, hlp_rerr_, hlbl_rerr_, _, hmov_, _, hjmp_, _, _, _, _⟩ :=
+                      obtain ⟨_, l_rerr_, _, _, lp_rerr_, d_nv_, imm_nv_, _, hj1_, hlp_rerr_, hlp_ne_, _, hmov_, _, hjmp_, _, _, _, _⟩ :=
                         MacroWindow.resolver_tramp_spec (by rwa [hfg_j] at hshape_) hlp_ hbelow_
                       have hp5 : (R.T.st (j + 5)).m.pc = lp_rerr_.val + 2 := by
                         have h4_ := (hops_q (j + 4) (by omega) (by omega)).2
@@ -1908,12 +1908,41 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
                           have h3l : (P.W g).mf.ops.val[(R.T.st (j + 3)).m.pc]? = some (.Label l_rerr) := by
                             simpa [opOf, MachEv.Prog.opAt, hf3, F.table.code] using h3o
                           have hlp_eq : l_rerr = l_rerr_ := by
-                            have := (hops_q (j + 2) (by omega) (by omega)).2
-                            rcases this with ⟨he, _, _⟩ | ⟨_, h2o, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩
+                            have h2_ := (hops_q (j + 2) (by omega) (by omega)).2
+                            rcases h2_ with ⟨he, _, _⟩ | ⟨_, h2o, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩
                             all_goals (try omega)
                             dsimp only [trajOf] at h2o
-                            rw [hfg_j] at h2o; exact by cases h2o; rfl
-                          exact huniq_ l_rerr_ _ lp_rerr_.val (by rwa [hlp_eq] at h3l) hlbl_rerr_
+                            have hf2 : (R.T.st (j + 2)).func = g := (hops_q (j + 2) (by omega) (by omega)).1.trans hfg_j
+                            have h2l : (P.W g).mf.ops.val[(R.T.st (j + 2)).m.pc]? = some (.Jcc .Eq l_rerr) := by
+                              simpa [opOf, MachEv.Prog.opAt, hf2, F.table.code] using h2o
+                            have ⟨_, hres1_j⟩ := BeamcProofs.Sim.F0.step_call' (c := .rt .ApplyMfa) (by rw [hst_i]; exact hcalS)
+                              (R.T.step j (hin'.le (by omega)))
+                            obtain ⟨hres1_j', -, -⟩ := hres1_j
+                            rw [S.prod.next _ (by simp [ResolverCallee])] at hres1_j'
+                            have hpc1_j : (R.T.st (j + 1)).m.pc = cl.pos.val + 1 := by
+                              simpa [hst_i, MState.goto] using hres1_j'.1
+                            have ho1_j : P.prog.opAt (R.T.st (j + 1)).func (R.T.st (j + 1)).m.pc =
+                                some (.CmpRI (P.W g).p0.ri.cret 0#i32) := by
+                              have h1' := (hops_q (j + 1) (by omega) (by omega)).2
+                              rcases h1' with ⟨_, h1', _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ |
+                                ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩
+                              · dsimp only [trajOf] at h1'; rwa [hfg_j] at h1'
+                              all_goals omega
+                            obtain ⟨-, e2_j⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1_j (R.T.step (j + 1) (hin'.le (by omega)))
+                            have hpc2 : (R.T.st (j + 2)).m.pc = cl.pos.val + 2 := by
+                              rw [e2_j]; simp [MState.adv, MState.setFlags, hpc1_j]
+                            rw [hpc2] at h2l
+                            have hj1_eq : (P.W g).mf.ops.val[cl.pos.val + 2]? = some (.Jcc .Eq l_rerr_) := by
+                              rw [show cl.pos.val = q_.val from by rw [← hq_, hst_i]; rfl]
+                              exact hj1_
+                            cases Option.some.inj (h2l.symm.trans hj1_eq)
+                            rfl
+                          obtain ⟨l', hl', heq⟩ := hlp_.2 l_rerr_.val lp_rerr_ hlp_rerr_ hlp_ne_
+                          rcases heq with heq | hlast
+                          · exact huniq_ l_rerr_ _ lp_rerr_.val (by rwa [hlp_eq] at h3l) (by rwa [UScalar.eq_of_val_eq heq] at hl')
+                          · have := hbelow_ (R.T.st (j + 3)).m.pc l_rerr_ (by rwa [hlp_eq] at h3l)
+                            have := hlp_.1
+                            omega
                         rw [e5, e4]; simp only [MState.adv, MState.set, hp3]
                         omega
                       have : p0 = lp_rerr_.val + 1 := by omega
