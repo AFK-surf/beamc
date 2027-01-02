@@ -2625,13 +2625,18 @@ theorem callBifApply_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       ar f px ps dst mod_atom fun_atom bargs args ins false w = ok (.Next, ar', ps', w'))
     (hne_res : ∀ b, ps.bars.val[ps.next_bar.val]? = some b →
       ∀ r0, b.results.val[0]? = some r0 → r0.val ≠ BeamcProofs.SsaSym.NONE)
-    (hlen_res : ∀ b, ps.bars.val[ps.next_bar.val]? = some b → b.results.val ≠ [])
+    (hdefs1_cb : ∀ ar3 s ar'' (args' : Aeneas.Std.Slice Std.U32),
+      certcheck_mach.path_check.instr_sym ar3 f ins args' = ok (s, ar'') →
+      s.defs.val.map (·.1) = [dst])
     (hlt_dst : dst.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
     {v : Nat} (h0 : NotStartRd ps v) : NotStartRd ps' v := by
-  obtain ⟨_, _, b0, res, _, _, -, hb0, -, -, -, -, -, hres_eq, -, -, -, -, -,
+  obtain ⟨_, _, b0, res, s0, ar30, -, hb0, -, -, -, -, -, hres_eq, hlen_eq, -, his0, -, -,
     -, -, -, -, hset, heq⟩ := BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full h
   have hrd : ps'.readable = ps.readable := congrArg (·.readable) heq
-  have hne' : res.val ≠ [] := by rw [hres_eq]; exact hlen_res b0 hb0
+  have hsd0 := hdefs1_cb ar30 s0 ar' args.deref his0
+  have hres_len : res.val.length = 1 := by
+    rw [hlen_eq]; have := congrArg List.length hsd0; simpa [List.length_map] using this
+  have hne' : res.val ≠ [] := fun he => by rw [he] at hres_len; cases hres_len
   cases hr : res.val with
   | nil => exact (hne' hr).elim
   | cons r0 _ =>
@@ -2814,12 +2819,17 @@ theorem src_row_next_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (h : certcheck_mach.path_check.src_row ar f px ps b k false w = ok (.Next, ar', ps', w'))
     (hne_res : ∀ bar, ps.bars.val[ps.next_bar.val]? = some bar →
       ∀ r0, bar.results.val[0]? = some r0 → r0.val ≠ BeamcProofs.SsaSym.NONE)
-    (hlen_res : ∀ bar, ps.bars.val[ps.next_bar.val]? = some bar → bar.results.val ≠ [])
+    (hdefs1_cb : ∀ dst m fn bargs exc ar3 s ar'' (args : Aeneas.Std.Slice Std.U32),
+      certcheck_mach.path_check.instr_sym ar3 f (.CallBif dst m fn bargs exc) args = ok (s, ar'') →
+      s.defs.val.map (·.1) = [dst])
     (hres_ne : ∀ ar1 px ps1 key w1 r ar2 ps2 w2,
       certcheck_mach.path_check.pair_barrier ar1 f px ps1 key w1 = ok (some r, ar2, ps2, w2) →
       ∀ x ∈ r.val, x.val ≠ BeamcProofs.SsaSym.NONE)
     (hdefs_lt : ∀ d : BeamcCore.Opt.ssa.ValId,
-      d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+      d.val < f.val_types.val.length → d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+    (hdefs_vt : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1.val < f.val_types.val.length)
     (hdefs_ne : ∀ ar1 s3 ar2 ins args,
       certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
       ∀ d ∈ s3.defs.val, d.2.val ≠ BeamcProofs.SsaSym.NONE)
@@ -2829,7 +2839,7 @@ theorem src_row_next_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   by_cases hpair : ps'.next_pair ≠ ps.next_pair
   · obtain ⟨blk, ins, _, args, ar1, -, -, -, -, -, -, hbr⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply h hpair
-    rcases hbr with ⟨-, s3, ar2, -, -, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, -, -, -, -, hcb⟩
+    rcases hbr with ⟨-, s3, ar2, his, -, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, hins_eq, -, -, -, hcb⟩
     · rcases hbn with ⟨-, _, ps1, _, defs, r, ps2, _, -, hpb, hov3, -, hex, hb⟩ |
         ⟨-, _, ps1, _, bar, res, _, hb0, hpb, -, -, -, hbo⟩
       · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
@@ -2837,22 +2847,42 @@ theorem src_row_next_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         have h2 : NotStartRd ps2 v := by
           simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp2, hp1] using h0
         exact barBinds_notStartRd hb (hres_ne _ _ _ _ _ _ _ _ _ hpb)
-          (fun d _ => by
-            have := hdefs_lt d
+          (fun d hd => by
+            obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hd
+            have := hdefs_lt p.1 (hdefs_vt ar1 s3 ar2 ins args.deref his p hp)
             simpa [BeamcProofs.SsaSym.Ext.envOf, hp2, hp1] using this) h2
       · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
         have h1 : NotStartRd ps1 v := by
           simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp1] using h0
         exact prim_bo_row_notStartRd hbo (by
           simpa [BeamcProofs.Ssa.deref_val] using hres_ne _ _ _ _ _ _ _ _ _ hpb) h1
-    · exact callBifApply_notStartRd hcb hne_res hlen_res (hdefs_lt dst) h0
+    · obtain ⟨_, _, _, _, s0, ar30, -, -, -, -, -, -, -, -, -, -, his0, -⟩ :=
+        BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full hcb
+      have hdst_vt : dst.val < f.val_types.val.length := by
+        have hmem_d : dst ∈ s0.defs.val.map (·.1) := by
+          rw [hdefs1_cb dst m fn bargs exc ar30 s0 ar' args.deref (hins_eq ▸ his0)]; simp
+        obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hmem_d
+        exact hdefs_vt ar30 s0 ar' _ args.deref (hins_eq ▸ his0) p hp
+      exact callBifApply_notStartRd hcb hne_res
+        (fun ar3 s ar'' args' his' => hdefs1_cb dst m fn bargs exc ar3 s ar'' args' (hins_eq ▸ his'))
+        (hdefs_lt dst hdst_vt) h0
   · push_neg at hpair
     rcases BeamcProofs.SsaSym.Ext.src_row_tail h with ⟨ins, args, ar1, hst⟩ |
-      ⟨-, dst, m, fn, bargs, exc, args, ar1, hcb⟩
+      ⟨hins_eq, dst, m, fn, bargs, exc, args, ar1, hcb⟩
     · obtain ⟨-, s3, ar2, his, -, htn⟩ := BeamcProofs.SsaSym.Ext.srcTail_next hst hpair
-      exact tailNext_notStartRd htn (fun d _ => hdefs_lt d.1) (hdefs_ne ar1 s3 ar2 ins args.deref his)
-        (hintern_ne ar2) h0
-    · exact callBifApply_notStartRd hcb hne_res hlen_res (hdefs_lt dst) h0
+      exact tailNext_notStartRd htn
+        (fun d hd => hdefs_lt d.1 (hdefs_vt ar1 s3 ar2 ins args.deref his d hd))
+        (hdefs_ne ar1 s3 ar2 ins args.deref his) (hintern_ne ar2) h0
+    · obtain ⟨_, _, _, _, s0, ar30, -, -, -, -, -, -, -, -, -, -, his0, -⟩ :=
+        BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full hcb
+      have hdst_vt : dst.val < f.val_types.val.length := by
+        have hmem_d : dst ∈ s0.defs.val.map (·.1) := by
+          rw [hdefs1_cb dst m fn bargs exc ar30 s0 ar' args.deref (hins_eq ▸ his0)]; simp
+        obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hmem_d
+        exact hdefs_vt ar30 s0 ar' _ args.deref (hins_eq ▸ his0) p hp
+      exact callBifApply_notStartRd hcb hne_res
+        (fun ar3 s ar'' args' his' => hdefs1_cb dst m fn bargs exc ar3 s ar'' args' (hins_eq ▸ his'))
+        (hdefs_lt dst hdst_vt) h0
 
 /-- Along a `blkBody` run that stays in the block (`left = none`), `NotStartRd` is preserved. -/
 theorem blkRun_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -2863,13 +2893,17 @@ theorem blkRun_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
     (hl0 : s0.2.2.2.2 = none) (hl1 : s1.2.2.2.2 = none)
     (hne_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
       ∀ r0, bar.results.val[0]? = some r0 → r0.val ≠ BeamcProofs.SsaSym.NONE)
-    (hlen_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
-      bar.results.val ≠ [])
+    (hdefs1_cb : ∀ dst m fn bargs exc ar3 s ar'' (args : Aeneas.Std.Slice Std.U32),
+      certcheck_mach.path_check.instr_sym ar3 f (.CallBif dst m fn bargs exc) args = ok (s, ar'') →
+      s.defs.val.map (·.1) = [dst])
     (hres_ne : ∀ ar1 px ps1 key w1 r ar2 ps2 w2,
       certcheck_mach.path_check.pair_barrier ar1 f px ps1 key w1 = ok (some r, ar2, ps2, w2) →
       ∀ x ∈ r.val, x.val ≠ BeamcProofs.SsaSym.NONE)
     (hdefs_lt : ∀ (ps : certcheck_mach.path_check.P) (d : BeamcCore.Opt.ssa.ValId),
-      d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+      d.val < f.val_types.val.length → d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+    (hdefs_vt : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1.val < f.val_types.val.length)
     (hdefs_ne : ∀ ar1 s3 ar2 ins args,
       certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
       ∀ d ∈ s3.defs.val, d.2.val ≠ BeamcProofs.SsaSym.NONE)
@@ -2893,7 +2927,7 @@ theorem blkRun_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
       · rfl
       · exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
     subst hnt
-    exact src_row_next_notStartRd hrow (hne_res psM) (hlen_res psM) hres_ne (hdefs_lt psM)
+    exact src_row_next_notStartRd hrow (hne_res psM) hdefs1_cb hres_ne (hdefs_lt psM) hdefs_vt
       hdefs_ne hintern_ne (ih hlm)
 
 /-- `Cleared ps1 ps2` preserves `NotStartRd`: any lane still readable kept both its
@@ -2978,13 +3012,17 @@ theorem src_block_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (nb : ∀ x, o ≠ .Bad x)
     (hne_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
       ∀ r0, bar.results.val[0]? = some r0 → r0.val ≠ BeamcProofs.SsaSym.NONE)
-    (hlen_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
-      bar.results.val ≠ [])
+    (hdefs1_cb : ∀ dst m fn bargs exc ar3 s ar'' (args : Aeneas.Std.Slice Std.U32),
+      certcheck_mach.path_check.instr_sym ar3 f (.CallBif dst m fn bargs exc) args = ok (s, ar'') →
+      s.defs.val.map (·.1) = [dst])
     (hres_ne : ∀ ar1 px ps1 key w1 r ar2 ps2 w2,
       certcheck_mach.path_check.pair_barrier ar1 f px ps1 key w1 = ok (some r, ar2, ps2, w2) →
       ∀ x ∈ r.val, x.val ≠ BeamcProofs.SsaSym.NONE)
     (hdefs_lt : ∀ (ps : certcheck_mach.path_check.P) (d : BeamcCore.Opt.ssa.ValId),
-      d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+      d.val < f.val_types.val.length → d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+    (hdefs_vt : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1.val < f.val_types.val.length)
     (hdefs_ne : ∀ ar1 s3 ar2 ins args,
       certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
       ∀ d ∈ s3.defs.val, d.2.val ≠ BeamcProofs.SsaSym.NONE)
@@ -3007,7 +3045,7 @@ theorem src_block_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         simp only [Prod.mk.injEq] at heq
         obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := heq
         have hmid0 : NotStartRd psM v :=
-          blkRun_notStartRd hpre rfl hlm hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne h0
+          blkRun_notStartRd hpre rfl hlm hne_res hdefs1_cb hres_ne hdefs_lt hdefs_vt hdefs_ne hintern_ne h0
         have hleft' : certcheck_mach.path_check.row_left r = ok (some o) := by
           rwa [hl] at hleft
         cases takes
@@ -3026,7 +3064,7 @@ theorem src_block_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           | Left t a =>
             simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf] using notStartRd_of_src_row_taken hrow hmid0
     · have hps1 : NotStartRd ps1 v :=
-        blkRun_notStartRd chain rfl hl hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne h0
+        blkRun_notStartRd chain rfl hl hne_res hdefs1_cb hres_ne hdefs_lt hdefs_vt hdefs_ne hintern_ne h0
       rcases tail with ⟨t, a, ho_eq, _⟩ | ⟨hxr, -, rfl⟩
       · rw [ho_eq] at hterm
         rcases (BeamcProofs.SsaSym.Ext.src_term_edge hterm hsb).2 with hj | hs | ⟨args, htd⟩
@@ -3116,13 +3154,17 @@ theorem walkRun_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
     (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e)
     (hne_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
       ∀ r0, bar.results.val[0]? = some r0 → r0.val ≠ BeamcProofs.SsaSym.NONE)
-    (hlen_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
-      bar.results.val ≠ [])
+    (hdefs1_cb : ∀ dst m fn bargs exc ar3 s ar'' (args : Aeneas.Std.Slice Std.U32),
+      certcheck_mach.path_check.instr_sym ar3 f (.CallBif dst m fn bargs exc) args = ok (s, ar'') →
+      s.defs.val.map (·.1) = [dst])
     (hres_ne : ∀ ar1 px ps1 key w1 r ar2 ps2 w2,
       certcheck_mach.path_check.pair_barrier ar1 f px ps1 key w1 = ok (some r, ar2, ps2, w2) →
       ∀ x ∈ r.val, x.val ≠ BeamcProofs.SsaSym.NONE)
     (hdefs_lt : ∀ (ps : certcheck_mach.path_check.P) (d : BeamcCore.Opt.ssa.ValId),
-      d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+      d.val < f.val_types.val.length → d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+    (hdefs_vt : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1.val < f.val_types.val.length)
     (hdefs_ne : ∀ ar1 s3 ar2 ins args,
       certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
       ∀ d ∈ s3.defs.val, d.2.val ≠ BeamcProofs.SsaSym.NONE)
@@ -3140,7 +3182,7 @@ theorem walkRun_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
     rcases a with ⟨arA, psA, wA, outA, biA, gA⟩
     obtain ⟨-, -, o, more, ar1, ps1, w1, bi1, hblk, -, rfl⟩ := walk_cont hstep
     have hnb_o : ∀ e, o ≠ .Bad e := step_nb hstep rest nb
-    have h1 := src_block_notStartRd hblk hnb_o hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne hbp_ne h0a
+    have h1 := src_block_notStartRd hblk hnb_o hne_res hdefs1_cb hres_ne hdefs_lt hdefs_vt hdefs_ne hintern_ne hbp_ne h0a
     exact ih h1
 
 /-- Along any deterministic `ContStep body` run, if `s0 ->* s1` and `s0 ->* s2` with `s2` unable
@@ -3177,13 +3219,17 @@ theorem srcRows_notStartRd_to_end {X : CutCtx World} {pi : Std.Usize} {b0 b k : 
     (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e)
     (hne_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
       ∀ r0, bar.results.val[0]? = some r0 → r0.val ≠ BeamcProofs.SsaSym.NONE)
-    (hlen_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
-      bar.results.val ≠ [])
+    (hdefs1_cb : ∀ dst m fn bargs exc ar3 s ar'' (args : Aeneas.Std.Slice Std.U32),
+      certcheck_mach.path_check.instr_sym ar3 X.f (.CallBif dst m fn bargs exc) args = ok (s, ar'') →
+      s.defs.val.map (·.1) = [dst])
     (hres_ne : ∀ ar1 px ps1 key w1 r ar2 ps2 w2,
       certcheck_mach.path_check.pair_barrier ar1 X.f px ps1 key w1 = ok (some r, ar2, ps2, w2) →
       ∀ x ∈ r.val, x.val ≠ BeamcProofs.SsaSym.NONE)
     (hdefs_lt : ∀ (ps : certcheck_mach.path_check.P) (d : BeamcCore.Opt.ssa.ValId),
-      d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+      d.val < X.f.val_types.val.length → d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+    (hdefs_vt : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 X.f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1.val < X.f.val_types.val.length)
     (hdefs_ne : ∀ ar1 s3 ar2 ins args,
       certcheck_mach.path_check.instr_sym ar1 X.f ins args = ok (s3, ar2) →
       ∀ d ∈ s3.defs.val, d.2.val ≠ BeamcProofs.SsaSym.NONE)
@@ -3197,7 +3243,7 @@ theorem srcRows_notStartRd_to_end {X : CutCtx World} {pi : Std.Usize} {b0 b k : 
   · exact absurd he hne
   have hrest := rtg_to_last h1 chE last
   rcases h with ⟨rfl, rfl, rfl⟩ | ⟨wS, kk, sb, arm, fr, bu, hbu, hsb, harm, hfr, rows, rfl⟩
-  · exact walkRun_notStartRd hrest nb hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne hbp_ne h0
+  · exact walkRun_notStartRd hrest nb hne_res hdefs1_cb hres_ne hdefs_lt hdefs_vt hdefs_ne hintern_ne hbp_ne h0
   · rcases Relation.ReflTransGen.cases_head hrest with rfl | ⟨y, hs, rest⟩
     · exfalso
       obtain ⟨a, ha, -⟩ := Option.map_eq_some_iff.mp hbk
@@ -3243,7 +3289,7 @@ theorem srcRows_notStartRd_to_end {X : CutCtx World} {pi : Std.Usize} {b0 b k : 
           simp only [Prod.mk.injEq] at heq
           obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := heq
           have hmid0 : NotStartRd psM v :=
-            blkRun_notStartRd hpre rfl hlm hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne h0
+            blkRun_notStartRd hpre rfl hlm hne_res hdefs1_cb hres_ne hdefs_lt hdefs_vt hdefs_ne hintern_ne h0
           have hleft' : certcheck_mach.path_check.row_left r = ok (some o) := by
             rwa [hl] at hleft
           cases takes
@@ -3261,7 +3307,7 @@ theorem srcRows_notStartRd_to_end {X : CutCtx World} {pi : Std.Usize} {b0 b k : 
             | Left t a =>
               simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf] using notStartRd_of_src_row_taken hrow hmid0
       · have hpsR : NotStartRd psR v :=
-          blkRun_notStartRd htail_rows rfl hl hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne h0
+          blkRun_notStartRd htail_rows rfl hl hne_res hdefs1_cb hres_ne hdefs_lt hdefs_vt hdefs_ne hintern_ne h0
         rcases tail with ⟨t, a, ho_eq, _⟩ | ⟨hxr, -, rfl⟩
         · rw [ho_eq] at hterm
           rcases (BeamcProofs.SsaSym.Ext.src_term_edge hterm hsb').2 with hj | hsw | ⟨args, htd⟩
@@ -3341,7 +3387,7 @@ theorem srcRows_notStartRd_to_end {X : CutCtx World} {pi : Std.Usize} {b0 b k : 
           hps2
       · exact hps2
       · exact hps2
-    exact walkRun_notStartRd rest nb hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne hbp_ne hps1
+    exact walkRun_notStartRd rest nb hne_res hdefs1_cb hres_ne hdefs_lt hdefs_vt hdefs_ne hintern_ne hbp_ne hps1
 
 /-- `clear_defs` preserves `ps.src_projs`. -/
 theorem clear_defs_src_projs {ps ps' : certcheck_mach.path_check.P}
@@ -4404,13 +4450,17 @@ theorem start_val_envRd_of_srcSync {X : CutCtx World} {pi : Std.Usize} {b0 b k :
     (nb_xe : ∀ e, xe.2.2.2.1 ≠ .Bad e)
     (hne_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
       ∀ r0, bar.results.val[0]? = some r0 → r0.val ≠ BeamcProofs.SsaSym.NONE)
-    (hlen_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
-      bar.results.val ≠ [])
+    (hdefs1_cb : ∀ dst m fn bargs exc ar3 s ar'' (args : Aeneas.Std.Slice Std.U32),
+      certcheck_mach.path_check.instr_sym ar3 X.f (.CallBif dst m fn bargs exc) args = ok (s, ar'') →
+      s.defs.val.map (·.1) = [dst])
     (hres_ne : ∀ ar1 px ps1 key w1 r ar2 ps2 w2,
       certcheck_mach.path_check.pair_barrier ar1 X.f px ps1 key w1 = ok (some r, ar2, ps2, w2) →
       ∀ x ∈ r.val, x.val ≠ BeamcProofs.SsaSym.NONE)
     (hdefs_lt : ∀ (ps : certcheck_mach.path_check.P) (d : BeamcCore.Opt.ssa.ValId),
-      d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+      d.val < X.f.val_types.val.length → d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+    (hdefs_vt : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 X.f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1.val < X.f.val_types.val.length)
     (hdefs_ne : ∀ ar1 s3 ar2 ins args,
       certcheck_mach.path_check.instr_sym ar1 X.f ins args = ok (s3, ar2) →
       ∀ d ∈ s3.defs.val, d.2.val ≠ BeamcProofs.SsaSym.NONE)
@@ -4421,7 +4471,8 @@ theorem start_val_envRd_of_srcSync {X : CutCtx World} {pi : Std.Usize} {b0 b k :
       ∀ x ∈ a.val, x.val ≠ BeamcProofs.SsaSym.NONE)
     {v : BeamcCore.Opt.ssa.ValId}
     (hq : ∃ q ∈ psS0.src_projs.val, q.at ≠ ssa_sym.sym.NONE ∧ q.obj = v)
-    (hrd0 : start_rd.val[v.val]? = some true) :
+    (hrd0 : start_rd.val[v.val]? = some true)
+    (hstart_rd_len : start_rd.val.length = X.f.val_types.val.length) :
     (BeamcProofs.SsaSym.Ext.envOf psS)[v.val]? = some BeamcProofs.SsaSym.NONE ∧
     psS.readable.val[v.val]? = some true := by
   have hsp_eq : ps1.src_projs = psS0.src_projs := src_walk_src_projs hsw nb
@@ -4439,23 +4490,23 @@ theorem start_val_envRd_of_srcSync {X : CutCtx World} {pi : Std.Usize} {b0 b k :
       · subst hps_eq
         have hnot_nsr0 : ¬ NotStartRd psS v.val := fun hnsr => by
           rw [← hxe_ps] at hnot_nsr1
-          exact hnot_nsr1 (walkRun_notStartRd chE nb_xe hne_res hlen_res hres_ne
-            hdefs_lt hdefs_ne hintern_ne hbp_ne hnsr)
-        exact envRd_of_not_notStartRd hnot_nsr0 (hdefs_lt psS v)
+          exact hnot_nsr1 (walkRun_notStartRd chE nb_xe hne_res hdefs1_cb hres_ne
+            hdefs_lt hdefs_vt hdefs_ne hintern_ne hbp_ne hnsr)
+        exact envRd_of_not_notStartRd hnot_nsr0 (hdefs_lt psS v (by rw [← hstart_rd_len]; exact (List.getElem?_eq_some_iff.mp hrd0).1))
       · obtain ⟨a, ha, -⟩ := Option.map_eq_some_iff.mp hbk
         rw [hne_fb] at ha; simp at ha
     · have hnot_nsr : ¬ NotStartRd psS v.val := fun hnsr => by
         rw [← hxe_ps] at hnot_nsr1
         exact hnot_nsr1 (srcRows_notStartRd_to_end syR hpc hpx hne_fb chE last
-          nb_xe hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne hbp_ne hnsr)
-      exact envRd_of_not_notStartRd hnot_nsr (hdefs_lt psS v)
+          nb_xe hne_res hdefs1_cb hres_ne hdefs_lt hdefs_vt hdefs_ne hintern_ne hbp_ne hnsr)
+      exact envRd_of_not_notStartRd hnot_nsr (hdefs_lt psS v (by rw [← hstart_rd_len]; exact (List.getElem?_eq_some_iff.mp hrd0).1))
   · obtain ⟨_, _, w, t, a, bi, going, chO, lastO, -, -, -, -⟩ := syO
     have hnot_nsr : ¬ NotStartRd psS v.val := fun hnsr => by
       have hrest := rtg_to_last chO chE last
       rw [← hxe_ps] at hnot_nsr1
-      exact hnot_nsr1 (walkRun_notStartRd hrest nb_xe hne_res hlen_res hres_ne
-        hdefs_lt hdefs_ne hintern_ne hbp_ne hnsr)
-    exact envRd_of_not_notStartRd hnot_nsr (hdefs_lt psS v)
+      exact hnot_nsr1 (walkRun_notStartRd hrest nb_xe hne_res hdefs1_cb hres_ne
+        hdefs_lt hdefs_vt hdefs_ne hintern_ne hbp_ne hnsr)
+    exact envRd_of_not_notStartRd hnot_nsr (hdefs_lt psS v (by rw [← hstart_rd_len]; exact (List.getElem?_eq_some_iff.mp hrd0).1))
 
 /-- `BarResAt` tracks that every `.Val v` node in `bar.results` for every already-paired barrier
 `j < ps.next_bar` is currently bound in `envOf ps` to itself (non-`NONE`), and records its defining
@@ -4555,13 +4606,17 @@ theorem termsInEnv_of_srcSync {X : CutCtx World} {pi : Std.Usize} {b0 b k bi : N
     (nb : ∀ e, fo ≠ .Bad e) (nb_xe : ∀ e, xe.2.2.2.1 ≠ .Bad e)
     (hne_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
       ∀ r0, bar.results.val[0]? = some r0 → r0.val ≠ BeamcProofs.SsaSym.NONE)
-    (hlen_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
-      bar.results.val ≠ [])
+    (hdefs1_cb : ∀ dst m fn bargs exc ar3 s ar'' (args : Aeneas.Std.Slice Std.U32),
+      certcheck_mach.path_check.instr_sym ar3 X.f (.CallBif dst m fn bargs exc) args = ok (s, ar'') →
+      s.defs.val.map (·.1) = [dst])
     (hres_ne : ∀ ar1 px ps1 key w1 r ar2 ps2 w2,
       certcheck_mach.path_check.pair_barrier ar1 X.f px ps1 key w1 = ok (some r, ar2, ps2, w2) →
       ∀ x ∈ r.val, x.val ≠ BeamcProofs.SsaSym.NONE)
     (hdefs_lt : ∀ (ps : certcheck_mach.path_check.P) (d : BeamcCore.Opt.ssa.ValId),
-      d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+      d.val < X.f.val_types.val.length → d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+    (hdefs_vt : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 X.f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1.val < X.f.val_types.val.length)
     (hdefs_ne : ∀ ar1 s3 ar2 ins args,
       certcheck_mach.path_check.instr_sym ar1 X.f ins args = ok (s3, ar2) →
       ∀ d ∈ s3.defs.val, d.2.val ≠ BeamcProofs.SsaSym.NONE)
@@ -4574,6 +4629,7 @@ theorem termsInEnv_of_srcSync {X : CutCtx World} {pi : Std.Usize} {b0 b k bi : N
     (hpre_y_S : y.1.nodes.val <+: arS.nodes.val)
     (hstart_rd : ∀ w v, w ∈ x0.2.1.terms.val → x0.1.nodes.val[w.val]? = some (.Val v) →
       start_rd.val[v.val]? = some true)
+    (hstart_rd_len : start_rd.val.length = X.f.val_types.val.length)
     (hbars_eq : psT.bars.val = psS.bars.val)
     (hnp : psS.next_bar.val = psT.bars.val.length)
     (hbra : BarResAt X.f X.cert.cut.paths.val[pi.val] bi k arS psS) :
@@ -4587,7 +4643,7 @@ theorem termsInEnv_of_srcSync {X : CutCtx World} {pi : Std.Usize} {b0 b k bi : N
     obtain ⟨q, hqm, hqat, hqobj⟩ := hq
     rw [hsp_eq0] at hqm
     exact start_val_envRd_of_srcSync hpc hpx hsw hsok sy chE last hxe_ps nb nb_xe
-      hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne hbp_ne ⟨q, hqm, hqat, hqobj⟩ hrd0
+      hne_res hdefs1_cb hres_ne hdefs_lt hdefs_vt hdefs_ne hintern_ne hbp_ne ⟨q, hqm, hqat, hqobj⟩ hrd0 hstart_rd_len
   · refine .inl ?_
     rw [hbars_eq] at hbm hnp
     obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hbm
@@ -4784,7 +4840,10 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
       (s3.defs.val.map (fun p => p.1.val)).Nodup)
     (hdefs_lt : ∀ (p : certcheck_mach.path_check.P) (d : BeamcCore.Opt.ssa.ValId),
-      d.val < (BeamcProofs.SsaSym.Ext.envOf p).length)
+      d.val < f.val_types.val.length → d.val < (BeamcProofs.SsaSym.Ext.envOf p).length)
+    (hdefs_vt : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1.val < f.val_types.val.length)
     (hdefs1_cb : ∀ dst m fn bargs exc ar3 s ar'' (args : Aeneas.Std.Slice Std.U32),
       certcheck_mach.path_check.instr_sym ar3 f (.CallBif dst m fn bargs exc) args = ok (s, ar'') →
       s.defs.val.map (·.1) = [dst])
@@ -4876,7 +4935,9 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         · obtain ⟨hres_eq, hpre_pb, hr_lt⟩ := hpb_bar _ _ _ _ _ _ _ _ _ bar hpb hbar
           rw [hres_eq] at hxm
           have hdefs_bd : ∀ d ∈ s3.defs.val.map (·.1), d.val < (BeamcProofs.SsaSym.Ext.envOf ps2).length := by
-            intro d _; exact hdefs_lt ps2 d
+            intro d hd
+            obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hd
+            exact hdefs_lt ps2 p.1 (hdefs_vt ar1 s3 ar2 ins args.deref his p hp)
           have hdefs_nd' : ((s3.defs.val.map (·.1)).map (·.val)).Nodup := by
             rw [List.map_map]; exact hdefs_nd ar1 s3 ar2 ins args.deref his
           have hnone_pb : ar3_pb.nodes.val.length < BeamcProofs.SsaSym.NONE :=
@@ -4906,7 +4967,8 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           have hdefs_nd' : ((s3.defs.deref).val.map (fun p => p.1.val)).Nodup := by
             simpa [BeamcProofs.Ssa.deref_val] using hdefs_nd ar1 s3 ar2 ins args.deref his
           have hbd_bo : ∀ d ∈ (s3.defs.deref).val, d.1.val < (BeamcProofs.SsaSym.Ext.envOf ps1).length := by
-            intro d _; exact hdefs_lt ps1 d.1
+            intro d hd
+            exact hdefs_lt ps1 d.1 (hdefs_vt ar1 s3 ar2 ins args.deref his d (by simpa [BeamcProofs.Ssa.deref_val] using hd))
           have hbar1 : bar ∈ ps1.bars.val := by
             obtain ⟨_, _, hps1_eq'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
             have hb1 : ps1.bars = ps.bars := congrArg (·.bars) hps1_eq'
@@ -4922,13 +4984,17 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             by rw [← hdv]; exact hdefs_sub ar1 s3 ar2 ins args.deref his d hd',
             ⟨ar1, s3, ar2, args.deref, his, hkind3⟩⟩
       · subst hins_eq
-        obtain ⟨henv, hne⟩ := (callBifApply_val_in_env hcb (fun ar3 s ar'' his => hdefs1_cb dst m fn bargs exc ar3 s ar'' args.deref his) (hdefs_lt ps dst) hnone).2 bar x v hbar hxm hval'
         obtain ⟨_, _, b0, res0, s0, ar30, -, hb0, -, -, -, -, -, hres_eq0, hlen_eq0, -, his0, -, hnamed0, -⟩ :=
           BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full hcb
+        have hsd0 := hdefs1_cb dst m fn bargs exc ar30 s0 ar' args.deref his0
+        have hdst_vt : dst.val < f.val_types.val.length := by
+          have hmem_d : dst ∈ s0.defs.val.map (·.1) := by rw [hsd0]; simp
+          obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hmem_d
+          exact hdefs_vt ar30 s0 ar' _ args.deref his0 p hp
+        obtain ⟨henv, hne⟩ := (callBifApply_val_in_env hcb (fun ar3 s ar'' his => hdefs1_cb dst m fn bargs exc ar3 s ar'' args.deref his) (hdefs_lt ps dst hdst_vt) hnone).2 bar x v hbar hxm hval'
         rw [hb0] at hbar; cases hbar
         rw [← hres_eq0] at hxm
         obtain ⟨j0, hj0⟩ := List.mem_iff_getElem?.mp hxm
-        have hsd0 := hdefs1_cb dst m fn bargs exc ar30 s0 ar' args.deref his0
         have hslen0 : s0.defs.val.length = 1 := by
           have := congrArg List.length hsd0; simpa [List.length_map] using this
         have hj0_eq : j0 = 0 := by
@@ -4970,7 +5036,10 @@ theorem barResAt_blkRun {f : BeamcCore.Opt.ssa.SsaFunction}
       certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
       (s3.defs.val.map (fun p => p.1.val)).Nodup)
     (hdefs_lt : ∀ (p : certcheck_mach.path_check.P) (d : BeamcCore.Opt.ssa.ValId),
-      d.val < (BeamcProofs.SsaSym.Ext.envOf p).length)
+      d.val < f.val_types.val.length → d.val < (BeamcProofs.SsaSym.Ext.envOf p).length)
+    (hdefs_vt : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1.val < f.val_types.val.length)
     (hdefs1_cb : ∀ dst m fn bargs exc ar3 s ar'' (args : Aeneas.Std.Slice Std.U32),
       certcheck_mach.path_check.instr_sym ar3 f (.CallBif dst m fn bargs exc) args = ok (s, ar'') →
       s.defs.val.map (·.1) = [dst])
@@ -5038,7 +5107,7 @@ theorem barResAt_blkRun {f : BeamcCore.Opt.ssa.SsaFunction}
     dsimp only at ih' ⊢
     rw [hk_eq]
     have hstep_res := barResAt_src_row_next hrow hbi hnd_fb uniq hpre_step
-      (hres_lt_all arM psM) (hne_res psM) hdefs_sub hdefs_nd hdefs_lt hdefs1_cb hcall_kind
+      (hres_lt_all arM psM) (hne_res psM) hdefs_sub hdefs_nd hdefs_lt hdefs_vt hdefs1_cb hcall_kind
       hnone_all (hpb_bar arM arF psM ps1 kM wM wF hrow) hbo_res0 hbo_leaf ih'
     intro j bar hj hbar x v hxm hval
     exact hstep_res j bar hj hbar x v hxm hval
@@ -5321,7 +5390,10 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
       (s3.defs.val.map (fun p => p.1.val)).Nodup)
     (hdefs_lt : ∀ (p : certcheck_mach.path_check.P) (d : BeamcCore.Opt.ssa.ValId),
-      d.val < (BeamcProofs.SsaSym.Ext.envOf p).length)
+      d.val < f.val_types.val.length → d.val < (BeamcProofs.SsaSym.Ext.envOf p).length)
+    (hdefs_vt : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1.val < f.val_types.val.length)
     (hdefs1_cb : ∀ dst m fn bargs exc ar3 s ar'' (args : Aeneas.Std.Slice Std.U32),
       certcheck_mach.path_check.instr_sym ar3 f (.CallBif dst m fn bargs exc) args = ok (s, ar'') →
       s.defs.val.map (·.1) = [dst])
@@ -5454,7 +5526,7 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         Nat.lt_of_le_of_lt ((hpre_blk b fr _ _ _ hlast).length_le) (by rw [← har_eq]; exact hnone_all)
       have hbraM := barResAt_blkRun hpre_m rfl hlm (hfr_none _ hpre_m hlm)
         hbi_map hnd_fb uniq (hpre_blk b fr _) hres_lt_all hne_res
-        hdefs_sub hdefs_nd hdefs_lt hdefs1_cb hcall_kind hnone_M
+        hdefs_sub hdefs_nd hdefs_lt hdefs_vt hdefs1_cb hcall_kind hnone_M
         (fun arA arB psA psB kA wA wB hrw => hpb_bar arA arB psA psB b kA false wA wB .Next hrw)
         hbo_res0 hbo_leaf hbra
       have hleft' : certcheck_mach.path_check.row_left r = ok (some o) := by rwa [hl] at hleft
@@ -5479,7 +5551,7 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       Nat.lt_of_le_of_lt hpre_bind.length_le hnone_all
     have hbra1 := barResAt_blkRun chain rfl hl (hfr_none _ chain hl)
       hbi_map hnd_fb uniq (hpre_blk b fr _) hres_lt_all hne_res
-      hdefs_sub hdefs_nd hdefs_lt hdefs1_cb hcall_kind hnone_1
+      hdefs_sub hdefs_nd hdefs_lt hdefs_vt hdefs1_cb hcall_kind hnone_1
       (fun arA arB psA psB kA wA wB hrw => hpb_bar arA arB psA psB b kA false wA wB .Next hrw)
       hbo_res0 hbo_leaf hbra
     have hterm_edge : certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 = ok (.Edge t a, ar', ps3, w') := by
@@ -5549,7 +5621,10 @@ theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
       certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
       (s3.defs.val.map (fun p => p.1.val)).Nodup)
     (hdefs_lt : ∀ (p : certcheck_mach.path_check.P) (d : BeamcCore.Opt.ssa.ValId),
-      d.val < (BeamcProofs.SsaSym.Ext.envOf p).length)
+      d.val < f.val_types.val.length → d.val < (BeamcProofs.SsaSym.Ext.envOf p).length)
+    (hdefs_vt : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1.val < f.val_types.val.length)
     (hdefs1_cb : ∀ dst m fn bargs exc ar3 s ar'' (args : Aeneas.Std.Slice Std.U32),
       certcheck_mach.path_check.instr_sym ar3 f (.CallBif dst m fn bargs exc) args = ok (s, ar'') →
       s.defs.val.map (·.1) = [dst])
@@ -5624,7 +5699,7 @@ theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
       · rfl
     have hnone_1 := hnone_a _ (Relation.ReflTransGen.single hstep)
     have h1 := barResAt_src_block_more (hmore ▸ hblk) hnb_o hnd_fb uniq hpre_blk hpre_term
-      hres_lt_all hne_res hdefs_sub hdefs_nd hdefs_lt hdefs1_cb hcall_kind hnone_1
+      hres_lt_all hne_res hdefs_sub hdefs_nd hdefs_lt hdefs_vt hdefs1_cb hcall_kind hnone_1
       hpb_bar hbo_res0 hbo_leaf hrn_taken_no_val hbo_taken_no_val hcleared_frame hexc_frame
       hkind_disj h0a
     have hbi_eq : bi1.val = biA.val + 1 := by
