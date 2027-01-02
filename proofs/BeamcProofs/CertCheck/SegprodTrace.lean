@@ -1366,7 +1366,7 @@ to the cold trampoline `MovRI r0, TERM_THE_NON_VALUE; Jmp l_chk`, `ops[rpos + 3]
 `ops[rpos + 4]` is `Label l_chk`, `ops[rpos + 5]` is `CmpRI cret, TERM_THE_NON_VALUE`, and
 `ops[rpos + 6]` is `Jcc Eq h1` where `h1 ≠ NONE`, `prop_block p mf h1 = ok false`, and
 `stub_at p mf h1 = ok none`. -/
-theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+private theorem resolver_handler_call_spec_aux {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {rpos : Usize} (h : mach_verify.segprod.resolver_handler_call_at p mf rpos = ok true) :
     mf.ops.val[rpos.val + 1]? = some (.CmpRI p.ri.cret 0#i32) ∧
       ∃ l_rerr l_chk h1,
@@ -1380,7 +1380,10 @@ theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : Be
           IScalar.hcast .U64 (IScalar.cast .I64 imm) = abi.TERM_THE_NON_VALUE) ∧
         mf.ops.val[rpos.val + 6]? = some (.Jcc .Eq h1) ∧
         mach_verify.segprod.prop_block p mf h1 = ok false ∧
-        mach_verify.segprod.stub_at p mf h1 = ok none := by
+        mach_verify.segprod.stub_at p mf h1 = ok none ∧
+        mach_verify.segprod.stub_at p mf l_rerr = ok none ∧
+        mach_verify.segprod.cut_of p l_rerr = ok opt_verify.seg.NONE ∧
+        mach_verify.segprod.cut_of p l_chk = ok opt_verify.seg.NONE := by
   unfold mach_verify.segprod.resolver_handler_call_at at h
   dsimp only at h
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1455,7 +1458,11 @@ theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : Be
     obtain ⟨⟨p4, tramp_ok⟩, htramp, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨not_stub, hns, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨rerr_not_stub, hrns, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨i7, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i8, hi8, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i9, hi9, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h; swap; · cases Result.ok_injective h
     rename_i hcmp0t
     split at h; swap; · cases Result.ok_injective h
@@ -1467,11 +1474,16 @@ theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : Be
     split at h; swap; · cases Result.ok_injective h
     rename_i hne_none
     split at h; swap; · cases Result.ok_injective h
+    rename_i hi8_none
+    split at h; swap; · cases Result.ok_injective h
+    rename_i hi9_none
     obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
     · cases Result.ok_injective h
     · rename_i hnb
-      have hnst : not_stub = true := Result.ok_injective h
+      split at h; swap; · cases Result.ok_injective h
+      rename_i hnst
+      have hrnst : rerr_not_stub = true := Result.ok_injective h
       have hp1 : p1 = p := by
         cases mo <;> simp only at hcmp0 <;> first | (cases Result.ok_injective hcmp0; rfl) | (
           obtain ⟨_, _, hcmp0⟩ := (bind_eq_ok _ _ _).mp hcmp0
@@ -1605,6 +1617,10 @@ theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : Be
         cases o with
         | none => rfl
         | some _ => simp only at hns; cases Result.ok_injective hns; cases hnst
+      have ho1_none : o1 = none := by
+        cases o1 with
+        | none => rfl
+        | some _ => simp only at hrns; cases Result.ok_injective hrns; cases hrnst
       rw [hcmp0_eq] at hmo_get
       rw [hjcc_rerr] at hmo1_get
       rw [hlbl_eq] at hmo3_get
@@ -1613,11 +1629,48 @@ theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : Be
       rw [hp4] at hb
       rw [ho_none] at ho
       rw [hp4] at ho
+      rw [ho1_none] at ho1
+      rw [hp4] at ho1
+      rw [hp4, hi8_none] at hi8
+      rw [hp4, hi9_none] at hi9
       exact ⟨hmo_get, l_rerr, l_chk, h1, htramp_ne.1, htramp_ne.2, hne, hmo1_get,
         by obtain ⟨sp, hsp⟩ := hcall_eq; rw [hsp] at hmo2_get; exact ⟨sp, hmo2_get⟩,
         hmo3_get,
         by obtain ⟨imm, himm, hnv⟩ := hcmp1_eq; rw [himm] at hmo4_get; exact ⟨imm, hmo4_get, hnv⟩,
-        hmo5_get, hb, ho⟩
+        hmo5_get, hb, ho, ho1, hi8, hi9⟩
+
+theorem resolver_handler_call_spec_tramp {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {rpos : Usize} (h : mach_verify.segprod.resolver_handler_call_at p mf rpos = ok true) :
+    mf.ops.val[rpos.val + 1]? = some (.CmpRI p.ri.cret 0#i32) ∧
+      ∃ l_rerr l_chk h1,
+        l_rerr ≠ opt_verify.seg.NONE ∧
+        l_chk ≠ opt_verify.seg.NONE ∧
+        h1 ≠ opt_verify.seg.NONE ∧
+        mf.ops.val[rpos.val + 2]? = some (.Jcc .Eq l_rerr) ∧
+        (∃ sp, mf.ops.val[rpos.val + 3]? = some (.CallInd p.ri.cret sp)) ∧
+        mf.ops.val[rpos.val + 4]? = some (.Label l_chk) ∧
+        (∃ imm, mf.ops.val[rpos.val + 5]? = some (.CmpRI p.ri.cret imm) ∧
+          IScalar.hcast .U64 (IScalar.cast .I64 imm) = abi.TERM_THE_NON_VALUE) ∧
+        mf.ops.val[rpos.val + 6]? = some (.Jcc .Eq h1) ∧
+        mach_verify.segprod.prop_block p mf h1 = ok false ∧
+        mach_verify.segprod.stub_at p mf h1 = ok none := by
+  obtain ⟨hcmp0, l_rerr, l_chk, h1, hlr, hlc, hh1, hj1, hci, hlbl, hcmp1, hj2, hpb, hst, -, -, -⟩ :=
+    resolver_handler_call_spec_aux h
+  exact ⟨hcmp0, l_rerr, l_chk, h1, hlr, hlc, hh1, hj1, hci, hlbl, hcmp1, hj2, hpb, hst⟩
+
+/-- `resolver_handler_call_at` guarantees neither cold-trampoline label `l_rerr` nor `l_chk` is a cut,
+and `l_rerr` is not a cold stub. -/
+theorem resolver_handler_call_not_cut_stub {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {rpos : Usize} (h : mach_verify.segprod.resolver_handler_call_at p mf rpos = ok true) :
+    ∃ l_rerr l_chk,
+      mf.ops.val[rpos.val + 2]? = some (.Jcc .Eq l_rerr) ∧
+      mf.ops.val[rpos.val + 4]? = some (.Label l_chk) ∧
+      mach_verify.segprod.stub_at p mf l_rerr = ok none ∧
+      mach_verify.segprod.cut_of p l_rerr = ok opt_verify.seg.NONE ∧
+      mach_verify.segprod.cut_of p l_chk = ok opt_verify.seg.NONE := by
+  obtain ⟨-, l_rerr, l_chk, -, -, -, -, hj1, -, hlbl, -, -, -, -, hrns, hrc, hcc⟩ :=
+    resolver_handler_call_spec_aux h
+  exact ⟨l_rerr, l_chk, hj1, hlbl, hrns, hrc, hcc⟩
 
 /-- **What `resolver_handler_call_at p mf rpos = ok true` guarantees**: `ops[rpos + 1]` is `CmpRI p.ri.cret 0`,
 `ops[rpos + 2]` is `Jcc Eq l_rerr` where `l_rerr ≠ NONE`, and `ops[rpos + 6]` is `Jcc Eq h1` where `h1 ≠ NONE`,

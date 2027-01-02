@@ -88823,7 +88823,13 @@ def mach_verify.segprod.resolver_handler_call_at
     let not_stub ← match o with
                      | none => ok true
                      | some _ => ok false
+    let o1 ← mach_verify.segprod.stub_at p4 mf l_rerr
+    let rerr_not_stub ← match o1 with
+                          | none => ok true
+                          | some _ => ok false
     let i7 ← mach_verify.segprod.cut_of p4 h1
+    let i8 ← mach_verify.segprod.cut_of p4 l_rerr
+    let i9 ← mach_verify.segprod.cut_of p4 l_chk
     if cmp0_ok
     then
       if call_ok
@@ -88836,10 +88842,18 @@ def mach_verify.segprod.resolver_handler_call_at
             then
               if i7 != opt_verify.seg.NONE
               then
-                let b ← mach_verify.segprod.prop_block p4 mf h1
-                if b
-                then ok false
-                else ok not_stub
+                if i8 = opt_verify.seg.NONE
+                then
+                  if i9 = opt_verify.seg.NONE
+                  then
+                    let b ← mach_verify.segprod.prop_block p4 mf h1
+                    if b
+                    then ok false
+                    else if not_stub
+                         then ok rerr_not_stub
+                         else ok false
+                  else ok false
+                else ok false
               else ok false
             else ok false
           else ok false
@@ -101664,6 +101678,267 @@ def mach_verify.segprod.arith_checked
       mach_verify.segprod.prop_at ops labels nblocks cret frame i
   else ok false
 
+/-- [beamc_core::mach_verify::segprod::label_of]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.label_of (op : beamc_core.mach.MachOp) : Result Std.U32 := do
+  match op with
+  | beamc_core.mach.MachOp.Label l => ok l
+  | beamc_core.mach.MachOp.MovRR _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.MovRI _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Load _ _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Store _ _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Lea _ _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.AluRR _ _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.AluRI _ _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.MulOvf _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Shift _ _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.CmpRR _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.CmpRI _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.SetCC _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Jmp _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Jcc _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.DivRem _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.CallFunc _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.CallRt _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.TailJmpFunc _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.GrowStack _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.FrameEnter _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.FrameExit _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Ret => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Trap => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.LeaSym _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.PrimDesc _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.CallInd _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.TailJmpInd _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.Bswap _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.RorRI _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.FloatNeg _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.IntToFloat _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.FloatToInt _ _ => ok opt_verify.seg.NONE
+  | beamc_core.mach.MachOp.FloatCmp _ _ => ok opt_verify.seg.NONE
+
+/-- [beamc_core::mach_verify::segprod::is_call_ind_of]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.is_call_ind_of
+  (op : beamc_core.mach.MachOp) (r : Std.U8) : Result Bool := do
+  match op with
+  | beamc_core.mach.MachOp.Label _ => ok false
+  | beamc_core.mach.MachOp.MovRR _ _ => ok false
+  | beamc_core.mach.MachOp.MovRI _ _ => ok false
+  | beamc_core.mach.MachOp.Load _ _ _ => ok false
+  | beamc_core.mach.MachOp.Store _ _ _ => ok false
+  | beamc_core.mach.MachOp.Lea _ _ _ => ok false
+  | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
+  | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
+  | beamc_core.mach.MachOp.MulOvf _ _ => ok false
+  | beamc_core.mach.MachOp.Shift _ _ _ => ok false
+  | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+  | beamc_core.mach.MachOp.CmpRI _ _ => ok false
+  | beamc_core.mach.MachOp.SetCC _ _ => ok false
+  | beamc_core.mach.MachOp.Jmp _ => ok false
+  | beamc_core.mach.MachOp.Jcc _ _ => ok false
+  | beamc_core.mach.MachOp.DivRem _ => ok false
+  | beamc_core.mach.MachOp.CallFunc _ _ => ok false
+  | beamc_core.mach.MachOp.CallRt _ _ => ok false
+  | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
+  | beamc_core.mach.MachOp.GrowStack _ => ok false
+  | beamc_core.mach.MachOp.FrameEnter _ => ok false
+  | beamc_core.mach.MachOp.FrameExit _ => ok false
+  | beamc_core.mach.MachOp.Ret => ok false
+  | beamc_core.mach.MachOp.Trap => ok false
+  | beamc_core.mach.MachOp.LeaSym _ _ => ok false
+  | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
+  | beamc_core.mach.MachOp.CallInd reg _ => ok (reg = r)
+  | beamc_core.mach.MachOp.TailJmpInd _ => ok false
+  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
+  | beamc_core.mach.MachOp.Bswap _ _ => ok false
+  | beamc_core.mach.MachOp.RorRI _ _ => ok false
+  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
+  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
+  | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
+  | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
+  | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
+  | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+
+/-- [beamc_core::mach_verify::segprod::is_apply_mfa]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.is_apply_mfa (op : beamc_core.mach.MachOp) : Result Bool := do
+  match op with
+  | beamc_core.mach.MachOp.Label _ => ok false
+  | beamc_core.mach.MachOp.MovRR _ _ => ok false
+  | beamc_core.mach.MachOp.MovRI _ _ => ok false
+  | beamc_core.mach.MachOp.Load _ _ _ => ok false
+  | beamc_core.mach.MachOp.Store _ _ _ => ok false
+  | beamc_core.mach.MachOp.Lea _ _ _ => ok false
+  | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
+  | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
+  | beamc_core.mach.MachOp.MulOvf _ _ => ok false
+  | beamc_core.mach.MachOp.Shift _ _ _ => ok false
+  | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+  | beamc_core.mach.MachOp.CmpRI _ _ => ok false
+  | beamc_core.mach.MachOp.SetCC _ _ => ok false
+  | beamc_core.mach.MachOp.Jmp _ => ok false
+  | beamc_core.mach.MachOp.Jcc _ _ => ok false
+  | beamc_core.mach.MachOp.DivRem _ => ok false
+  | beamc_core.mach.MachOp.CallFunc _ _ => ok false
+  | beamc_core.mach.MachOp.CallRt rs _ =>
+    match rs with
+    | beamc_core.mach.RtSym.Yield => ok false
+    | beamc_core.mach.RtSym.GcAlloc => ok false
+    | beamc_core.mach.RtSym.GrowStack => ok false
+    | beamc_core.mach.RtSym.Raise => ok false
+    | beamc_core.mach.RtSym.ApplyMfa => ok true
+    | beamc_core.mach.RtSym.Send => ok false
+    | beamc_core.mach.RtSym.RecvPeek => ok false
+    | beamc_core.mach.RtSym.RecvWait => ok false
+    | beamc_core.mach.RtSym.RecvRemove => ok false
+    | beamc_core.mach.RtSym.BifAdd => ok false
+    | beamc_core.mach.RtSym.BifSub => ok false
+    | beamc_core.mach.RtSym.BifMul => ok false
+    | beamc_core.mach.RtSym.BifDiv => ok false
+    | beamc_core.mach.RtSym.BifRem => ok false
+    | beamc_core.mach.RtSym.BifCmp => ok false
+    | beamc_core.mach.RtSym.ApplyFun => ok false
+    | beamc_core.mach.RtSym.MakeFun => ok false
+    | beamc_core.mach.RtSym.Prim => ok false
+    | beamc_core.mach.RtSym.BsStartMatch => ok false
+    | beamc_core.mach.RtSym.BsMatch => ok false
+  | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
+  | beamc_core.mach.MachOp.GrowStack _ => ok false
+  | beamc_core.mach.MachOp.FrameEnter _ => ok false
+  | beamc_core.mach.MachOp.FrameExit _ => ok false
+  | beamc_core.mach.MachOp.Ret => ok false
+  | beamc_core.mach.MachOp.Trap => ok false
+  | beamc_core.mach.MachOp.LeaSym _ _ => ok false
+  | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
+  | beamc_core.mach.MachOp.CallInd _ _ => ok false
+  | beamc_core.mach.MachOp.TailJmpInd _ => ok false
+  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
+  | beamc_core.mach.MachOp.Bswap _ _ => ok false
+  | beamc_core.mach.MachOp.RorRI _ _ => ok false
+  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
+  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
+  | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
+  | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
+  | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
+  | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+
+/-- [beamc_core::mach_verify::segprod::handler_tramp_at]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.handler_tramp_at
+  (ops : Slice beamc_core.mach.MachOp) (labels : Slice Std.Usize) (nblocks : Std.Usize)
+  (cret : Std.U8) (pos : Std.Usize) :
+  Result Bool
+  := do
+  let i ← pos + 6#usize
+  let i1 := Slice.len ops
+  if i >= i1
+  then ok false
+  else
+    let mo ← Slice.index_usize ops pos
+    let b ← mach_verify.segprod.is_apply_mfa mo
+    if b
+    then
+      let i2 ← pos + 1#usize
+      let mo1 ← Slice.index_usize ops i2
+      let b1 ← mach_verify.segprod.is_cmp_value mo1 cret 0#u64
+      if b1
+      then
+        let i3 ← pos + 3#usize
+        let mo2 ← Slice.index_usize ops i3
+        let b2 ← mach_verify.segprod.is_call_ind_of mo2 cret
+        if b2
+        then
+          let i4 ← pos + 5#usize
+          let mo3 ← Slice.index_usize ops i4
+          let b3 ←
+            mach_verify.segprod.is_cmp_value mo3 cret abi.TERM_THE_NON_VALUE
+          if b3
+          then
+            let i5 ← pos + 2#usize
+            let mo4 ← Slice.index_usize ops i5
+            let l_rerr ← mach_verify.segprod.eq_target mo4
+            let i6 ← pos + 4#usize
+            let mo5 ← Slice.index_usize ops i6
+            let l_chk ← mach_verify.segprod.label_of mo5
+            let mo6 ← Slice.index_usize ops i
+            let h1 ← mach_verify.segprod.eq_target mo6
+            if l_rerr = opt_verify.seg.NONE
+            then ok false
+            else
+              if l_chk = opt_verify.seg.NONE
+              then ok false
+              else
+                if h1 = opt_verify.seg.NONE
+                then ok false
+                else
+                  let i7 ← lift (UScalar.cast .Usize l_rerr)
+                  if i7 < nblocks
+                  then ok false
+                  else
+                    let i8 ← lift (UScalar.cast .Usize l_chk)
+                    if i8 < nblocks
+                    then ok false
+                    else
+                      let i9 ← lift (UScalar.cast .Usize l_rerr)
+                      let i10 := Slice.len labels
+                      if i9 >= i10
+                      then ok false
+                      else
+                        let i11 ← lift (UScalar.cast .Usize l_rerr)
+                        let lr ← Slice.index_usize labels i11
+                        if lr = mach_verify.segprod.NOPOS
+                        then ok false
+                        else
+                          let i12 ← lr + 2#usize
+                          let i13 := Slice.len ops
+                          if i12 >= i13
+                          then ok false
+                          else
+                            let i14 ← lr + 1#usize
+                            let mo7 ← Slice.index_usize ops i14
+                            let b4 ←
+                              mach_verify.segprod.is_mov_value mo7 cret
+                                abi.TERM_THE_NON_VALUE
+                            if b4
+                            then
+                              let mo8 ← Slice.index_usize ops i12
+                              let i15 ← mach_verify.segprod.jmp_target mo8
+                              if i15 = l_chk
+                              then
+                                mach_verify.segprod.not_prop ops labels cret h1
+                              else ok false
+                            else ok false
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+
+/-- [beamc_core::mach_verify::segprod::handler_checked]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.handler_checked
+  (ops : Slice beamc_core.mach.MachOp) (labels : Slice Std.Usize) (nblocks : Std.Usize)
+  (cret : Std.U8) («at» : Std.Usize) :
+  Result Bool
+  := do
+  let b ← mach_verify.segprod.handler_tramp_at ops labels nblocks cret «at»
+  if b
+  then ok true
+  else
+    if «at» >= 3#usize
+    then
+      let mo ← Slice.index_usize ops «at»
+      let b1 ← mach_verify.segprod.is_call_ind_of mo cret
+      if b1
+      then
+        let i ← «at» - 3#usize
+        mach_verify.segprod.handler_tramp_at ops labels nblocks cret i
+      else ok false
+    else ok false
+
 /-- [beamc_core::mach_verify::segprod::exc_checked]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.exc_checked
@@ -101679,7 +101954,12 @@ def mach_verify.segprod.exc_checked
     let b1 ← mach_verify.segprod.own_checked ops labels cret «at»
     if b1
     then ok true
-    else mach_verify.segprod.arith_checked ops labels nblocks cret frame «at»
+    else
+      let b2 ←
+        mach_verify.segprod.arith_checked ops labels nblocks cret frame «at»
+      if b2
+      then ok true
+      else mach_verify.segprod.handler_checked ops labels nblocks cret «at»
 
 /-- [beamc_core::mach_verify::segprod::leaves_at]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
