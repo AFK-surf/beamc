@@ -46,7 +46,10 @@ def Leads (P : WProg World) (st : Nat → MachEv.State World) (len : Option Nat)
 /-- **A resolver's call is done at `k`, and its `CallInd` entered no callee**: the frames at `k` are no deeper than at
 one of the four positions before it, which are the resolver's ops. -/
 def PastWindow (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop :=
-  AfterWindow P st k ∧ ∃ i, i < k ∧ k ≤ i + 6 ∧ (st k).frames.length ≤ (st i).frames.length
+  AfterWindow P st k ∧
+  ((∃ i, Resolved P st i ∧ (k = i + 4 ∨ (k = i + 3 ∧ AtTailResolver P (st i))) ∧
+      (st k).frames.length ≤ (st i).frames.length) ∨
+   (∃ i, TrampRaised P st i ∧ k = i + 6 ∧ (st k).frames.length ≤ (st i).frames.length))
 
 /-- **The machine came to `k` by a walk step that is not the arriving path's `End Edge`**: back from a stub, a
 resolver's call done, or past an op the producer pushed a step for, other than a `Jmp` (its step to a cut is the
@@ -121,9 +124,20 @@ theorem arr_enter {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} 
 ops. -/
 theorem pastWindow_enter {P : WProg World} {st : Nat → MachEv.State World} {k : Nat}
     (hf : ∀ i, i < k → k ≤ i + 6 → (st i).frames.length < (st k).frames.length) : ¬ PastWindow P st k := by
-  rintro ⟨-, i, h1, h2, h3⟩
-  have := hf i h1 h2
-  omega
+  rintro ⟨-, ⟨i, -, h, hle⟩ | ⟨i, -, h, hle⟩⟩
+  · have := hf i (by rcases h with rfl | ⟨rfl, _⟩ <;> omega) (by rcases h with rfl | ⟨rfl, _⟩ <;> omega)
+    omega
+  · have := hf i (by omega) (by omega)
+    omega
+
+/-- **Where a non-trampoline resolver's `CallInd` entered an export the call is not done.** -/
+theorem pastWindow_enter_res {P : WProg World} {st : Nat → MachEv.State World} {k : Nat}
+    (hf : ∀ i, i < k → k ≤ i + 4 → (st i).frames.length < (st k).frames.length)
+    (htr : ∀ i, TrampRaised P st i → k ≠ i + 6) : ¬ PastWindow P st k := by
+  rintro ⟨-, ⟨i, -, h, hle⟩ | ⟨i, ht, h, -⟩⟩
+  · have := hf i (by rcases h with rfl | ⟨rfl, _⟩ <;> omega) (by rcases h with rfl | ⟨rfl, _⟩ <;> omega)
+    omega
+  · exact htr i ht h
 
 /-- **After a `Jmp` nothing is left of the arriving path**, but where the `Jmp` brings the run back from a stub. -/
 theorem arr_jmp {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {l : Aeneas.Std.U32}

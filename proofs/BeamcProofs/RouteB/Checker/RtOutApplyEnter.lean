@@ -634,7 +634,14 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
       rw [E.func, E.pc]
       exact ⟨En.cut.lt, En.cut.pc0.symm⟩
     · show 0 = arr P R.T.st (j + 4)
-      exact (arr_enter (i := j + 3) back4 (pastWindow_enter deep) (deep (j + 3) (by omega) (by omega))).symm
+      have hnt6 : ∀ i0, TrampRaised P R.T.st i0 → j + 4 ≠ i0 + 6 := fun i0 ht0 heq => by
+        obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) ht0 (j := j) (by omega) (by omega)
+        change opOf P (R.T.st j) = some opm at hom
+        rw [hopj] at hom
+        cases hom
+        rcases resj with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;>
+          (rcases h5 with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h.symm.trans h')
+      exact (arr_enter (i := j + 3) back4 (pastWindow_enter_res deep hnt6) (deep (j + 3) (by omega) (by omega))).symm
   -- the source's step
   obtain ⟨evs, er2, hstep⟩ := enteredRow rfl rfl fun s mode => by
       rw [e4, e5]
@@ -1907,7 +1914,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
           | true => simp [noTramp] at himm_t
         subst htr_f
         have hnt := (BeamcProofs.RouteB.Checker.AbsorbedOf.resolver_tramp_at_congr
-          ((F.table.inv ci hs).ok _ _ A.call).pb.2).trans
+          ((F.table.inv ci hs).ok _ _ A.call).pb.2).symm.trans
           ((BeamcProofs.RouteB.Checker.AbsorbedOf.resolver_tramp_at_congr
             (one_op_ext cl.eq).rest).symm.trans htr)
         exact Bool.false_ne_true (Result.ok_injective (hnt.symm.trans ht'))
@@ -2171,7 +2178,14 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
     · show _ ∧ (R.T.st (j + 4)).m.pc = _
       rw [E.func, E.pc]; exact ⟨En.cut.lt, En.cut.pc0.symm⟩
     · show 0 = arr P R.T.st (j + 4)
-      exact (arr_enter (i := j + 3) back4 (pastWindow_enter deep) (deep (j + 3) (by omega) (by omega))).symm
+      have hnt6 : ∀ i0, TrampRaised P R.T.st i0 → j + 4 ≠ i0 + 6 := fun i0 ht0 heq => by
+        obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) ht0 (j := j) (by omega) (by omega)
+        change opOf P (R.T.st j) = some opm at hom
+        rw [hopj] at hom
+        cases hom
+        rcases resj with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;>
+          (rcases h5 with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h.symm.trans h')
+      exact (arr_enter (i := j + 3) back4 (pastWindow_enter_res deep hnt6) (deep (j + 3) (by omega) (by omega))).symm
   -- the source's step
   obtain ⟨evs, er2, hstep⟩ : ∃ evs, eraseInternalEvents evs = [] ∧
       FullSsa.step (P.X g).runtime (P.X g).code σ1 =
