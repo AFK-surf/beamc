@@ -323,8 +323,9 @@ theorem bsStart_exec_fail (rt : BeamcProofs.Spec.Runtime World)
     | bitstring slice => exact absurd rfl (hnbs slice)
     | matchCtx addr =>
       have hc := hnctx addr rfl
-      simp [BeamcProofs.Spec.Prim.eval]
-      change s.process.heap[addr]?.map (addr, ·) = none
+      change (if (s.process.heap[addr]?.map (addr, ·)).isSome then
+        BeamcProofs.Spec.PrimOutcome.values [.matchCtx addr] s.process
+      else BeamcProofs.Spec.PrimOutcome.failed BeamcProofs.Spec.FullMachine.badarg s.process) = _
       simp [hc]
     | _ => rfl
   simp [BeamcProofs.Spec.FullSsa.execPrim, hread, hev, BeamcProofs.Spec.TracedStep.prepend]
