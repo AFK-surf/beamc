@@ -228,7 +228,7 @@ theorem stepAt_call (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat} 
       exfalso
       have h' := Option.some.inj (ho'.symm.trans hop)
       rcases hk' with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;>
-        (rcases hc with ⟨_, _, hc'⟩ | ⟨_, hc'⟩ | ⟨_, hc'⟩ <;> cases h'.trans hc')
+        (rcases hc with ⟨_, _, hc'⟩ | ⟨_, hc'⟩ | ⟨_, hc'⟩ <;> cases h.symm.trans (h'.trans hc'))
 
 /-- **Where the machine is in a function with a runtime call that may raise, every frame is at its propagation site**
 (`RaiseSite.callers`; `RtcallClause`'s, for a direct builtin and a resolver). The call is anywhere in the
