@@ -881,7 +881,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             (fun _ he => absurd he hne)
           exact curZ.trans hn
         rcases tk with ⟨-, -, key', _, _, _, _, _, hkey', hp', -⟩ | ⟨-, -, key', _, _, _, _, hkey', hp', -⟩ <;>
-        · obtain ⟨bar', hb1, hbop, -⟩ := pair_barrier_op hp'
+        · obtain ⟨bar', hb1, hbop, -⟩ := pair_bar_op hp'
           obtain ⟨-, -, logZ, -, -⟩ := src_sync_facts_of hA hs (srcSync_row (b0 := 0) (hpc := hpc) (hpx := hpx) h1 h2)
             (by omega) (fun _ he => absurd he (by intro he; have := h2.blk; rw [he] at this; simp at this))
           rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, hnb0] at hb1
@@ -1111,7 +1111,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         obtain ⟨rfl, rfl⟩ := pos_uniq hMb h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hMk).1)
           (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hMpc.symm.trans at1.pc)
         obtain rfl := Option.some.inj (hMk.symm.trans hins)
-        rcases hbn with hbn1 | ⟨hbn_kind, key, psp, arp, rr, w1p, handler, hkey, hpb, novp, hhh, his, hbo⟩
+        rcases hbn with hbn1 | ⟨hbn_kind, key, psp, arp, rr, w1p, handler, hkey, hpb, novp, hhh, hor⟩
         · exfalso
           obtain ⟨hk1b, key1, ps11, ar31, r1, w11, ps21, ar41, hkey1, hpb1, -, hlen1, -, -⟩ := hbn1
           have htne := (prim_handler_ok S.struct small hMb hMk).1
@@ -1138,6 +1138,14 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           have hpair_eq := src_row_mapGet_some_len hrow (by rw [h2.hbu]; exact h2.hsb) hMk huses hsy hsym
             hk1b hkey1 hpb1 hexit htne
           omega
+        obtain ⟨his, hbo⟩ := hor.resolve_right fun ⟨his13, _⟩ => by
+          have hk13 : key.1 = certcheck_mach.path_check.B_BS_START := by
+            unfold certcheck_mach.path_check.is_bs_start_branch_only at his13
+            split at his13
+            · assumption
+            · exact absurd (Result.ok_injective his13) (by decide)
+          have hk7 := (mapGet_barrier_key hkey).1
+          exact absurd (hk7.symm.trans hk13) (by unfold certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_BS_START; decide)
         obtain ⟨hlen, hnov_bo, nd, hbinds, hdec_bo, -, -, -, -⟩ := prim_bo_row_next_facts hbo
         obtain ⟨bar1, hb1, hrr, henv, hread, hdec⟩ := pair_barrier_shape hpb
         have hbz : ps.bars.val[ps.next_bar.val]? = some { step, op, imm, args, results := resB2, epoch := st.epoch } := by
@@ -1661,7 +1669,17 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           have hlenE' : rE.val.length = s3.defs.val.length := by
             simpa [alloc.vec.Vec.len] using (congrArg UScalar.val hlenE).symm
           omega
-        obtain ⟨-, hx, keyP, rP, ar3P, ps1P, w1P, hkeyP, hpP, nov3P, hisP, hboP⟩ := tkP
+        obtain ⟨-, hx, keyP, rP, ar3P, ps1P, w1P, hkeyP, hpP, nov3P, horP⟩ := tkP
+        rcases horP with ⟨hisP, hboP⟩ | ⟨hisP, _⟩
+        swap
+        · exfalso
+          have hk13 : keyP.1 = certcheck_mach.path_check.B_BS_START := by
+            unfold certcheck_mach.path_check.is_bs_start_branch_only at hisP
+            split at hisP
+            · assumption
+            · exact absurd (Result.ok_injective hisP) (by decide)
+          have hk7 := (mapGet_barrier_key hkeyP).1
+          exact absurd (hk7.symm.trans hk13) (by unfold certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_BS_START; decide)
         obtain ⟨hlenP, -, -, -, hfreshP, ndP, hclP'⟩ := prim_bo_row_left_facts hboP
         have htt : tM = t' := by
           have hs3_ex : s3.exit = some tM := by
