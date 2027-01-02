@@ -106,6 +106,44 @@ theorem bsMatch_step {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
   exact ⟨bs_call_bar_op h1, h1⟩
 
+/-- Unpack `mach_verify.segprod.bs_call` when `collects = false` (`B_BS_START`). -/
+theorem bs_call_nc_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Usize} {sp : I64} {op : U32}
+    {b : U32} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
+    {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.bs_call p mf ar pos sp op false =
+      ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier b imm args roots) ws), ar')) :
+    b = op ∧ imm.val = [] ∧ roots.val = [] ∧
+      ∃ r1 r2 nMs nBin ar1 ar2,
+        p.ri.args.val[1]? = some r1 ∧
+        p.ri.args.val[2]? = some r2 ∧
+        mach_verify.segprod.reg p ar r1 sp = ok (nMs, ar1) ∧
+        mach_verify.segprod.reg p ar1 r2 sp = ok (nBin, ar2) ∧
+        args.val = [nBin, nMs] ∧
+        mach_verify.segprod.call_clobbers p ar2
+          (Array.make 1#usize [UScalar.cast .U32 p.ri.cret] (by decide)).to_slice = ok (ws, ar') := by
+  unfold mach_verify.segprod.bs_call at h
+  split at h
+  · exact absurd (Result.ok_injective h) (by simp)
+  · obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨nMs, ar1⟩, hreg1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨nBin, ar2⟩, hreg2, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨args1, hargs1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨args2, hargs2, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨c0, hc0, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨ws0, ar3⟩, hcc, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
+      opt_verify.seg.StepKind.Barrier.injEq] at e
+    obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ := e
+    simp only [alloc.vec.Vec.push_val, alloc.vec.Vec.new_val, List.nil_append] at hargs1 hargs2
+    subst hargs1 hargs2
+    have hcr : c0 = UScalar.cast .U32 p.ri.cret := by
+      unfold lift at hc0; exact Result.ok_injective hc0
+    subst hcr
+    exact ⟨rfl, rfl, rfl, r1, r2, nMs, nBin, ar1, ar2, hr1, hr2, hreg1, hreg2, rfl, hcc⟩
+
 /-! ## `atomTrue` / `atomFalse` facts -/
 
 /-- `ATOM_TRUE` (`(1 << 6) | 0x0B = 75`) encoded in `bs_start_bo_row` matches `MachEv.atomTrue`. -/
