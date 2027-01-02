@@ -9960,7 +9960,16 @@ theorem liftSsaExt_exec_drain_of_quiet
             rw [ht] at hnext
             have htev : tev = ev := by
               unfold LiftSsaExt.Program.finishTailCall at hnext
-              (repeat split at hnext) <;> exact (TracedStep.next.inj hnext).1
+              dsimp only at hnext
+              cases hret : p.tailBuiltinReturns runtime s (.callImport m f args .tail) with
+              | false => rw [hret] at hnext; exact (TracedStep.next.inj hnext).1
+              | true =>
+                rw [hret] at hnext
+                cases hst : s.stack with
+                | nil => rw [hst] at hnext; exact (TracedStep.next.inj hnext).1
+                | cons c rs =>
+                  rw [hst] at hnext; dsimp only at hnext
+                  split at hnext <;> exact (TracedStep.next.inj hnext).1
             subst tev
             rw [tailBuiltinReturns_drain_of_quiet hq ht]
             have ⟨htD, hp, hw⟩ := fullSsa_execTerm_drain_of_quiet (pending := pending) (w' := w') trivial hq ht
@@ -10000,7 +10009,16 @@ theorem liftSsaExt_exec_drain_of_quiet
             rw [ht] at hnext
             have htev : tev = ev := by
               unfold LiftSsaExt.Program.finishTailCall at hnext
-              (repeat split at hnext) <;> exact (TracedStep.next.inj hnext).1
+              dsimp only at hnext
+              cases hret : p.tailBuiltinReturns runtime s (.callApply m f args .tail) with
+              | false => rw [hret] at hnext; exact (TracedStep.next.inj hnext).1
+              | true =>
+                rw [hret] at hnext
+                cases hst : s.stack with
+                | nil => rw [hst] at hnext; exact (TracedStep.next.inj hnext).1
+                | cons c rs =>
+                  rw [hst] at hnext; dsimp only at hnext
+                  split at hnext <;> exact (TracedStep.next.inj hnext).1
             subst tev
             rw [tailBuiltinReturns_drain_of_quiet hq ht]
             have ⟨htD, hp, hw⟩ := fullSsa_execTerm_drain_of_quiet (pending := pending) (w' := w') trivial hq ht
@@ -10040,7 +10058,16 @@ theorem liftSsaExt_exec_drain_of_quiet
             rw [ht] at hnext
             have htev : tev = ev := by
               unfold LiftSsaExt.Program.finishTailCall at hnext
-              (repeat split at hnext) <;> exact (TracedStep.next.inj hnext).1
+              dsimp only at hnext
+              cases hret : p.tailBuiltinReturns runtime s (.callClosure fn args .tail) with
+              | false => rw [hret] at hnext; exact (TracedStep.next.inj hnext).1
+              | true =>
+                rw [hret] at hnext
+                cases hst : s.stack with
+                | nil => rw [hst] at hnext; exact (TracedStep.next.inj hnext).1
+                | cons c rs =>
+                  rw [hst] at hnext; dsimp only at hnext
+                  split at hnext <;> exact (TracedStep.next.inj hnext).1
             subst tev
             rw [tailBuiltinReturns_drain_of_quiet hq ht]
             have ⟨htD, hp, hw⟩ := fullSsa_execTerm_drain_of_quiet (pending := pending) (w' := w') trivial hq ht
@@ -10192,9 +10219,9 @@ theorem liftSsaExt_step_drain_of_quiet
         | control term =>
           cases term with
           | ret _ | retMany _ =>
-            simpa [LiftSsaExt.exec, LiftSsaExt.Program.returnInput] using hnext
+            simpa [LiftSsaExt.exec, FullSsa.exec, LiftSsaExt.Program.returnInput] using hnext
           | callImport _ _ _ mode | callApply _ _ _ mode | callClosure _ _ mode =>
-            cases mode <;> simpa [LiftSsaExt.exec, LiftSsaExt.Program.finishTailCall_reference] using hnext
+            cases mode <;> simpa [LiftSsaExt.exec, FullSsa.exec, LiftSsaExt.Program.finishTailCall_reference] using hnext
           | _ => exact hnext
       have ⟨hD, hp, hw⟩ := liftSsaExt_exec_drain_of_quiet (p := .reference code) hblk hq trivial hnext'
       refine ⟨?_, hp, hw⟩
@@ -10207,9 +10234,9 @@ theorem liftSsaExt_step_drain_of_quiet
       | control term =>
         cases term with
         | ret _ | retMany _ =>
-          simpa [LiftSsaExt.exec, LiftSsaExt.Program.returnInput] using hD
+          simpa [LiftSsaExt.exec, FullSsa.exec, LiftSsaExt.Program.returnInput] using hD
         | callImport _ _ _ mode | callApply _ _ _ mode | callClosure _ _ mode =>
-          cases mode <;> simpa [LiftSsaExt.exec, LiftSsaExt.Program.finishTailCall_reference] using hD
+          cases mode <;> simpa [LiftSsaExt.exec, FullSsa.exec, LiftSsaExt.Program.finishTailCall_reference] using hD
         | _ => exact hD
   | extended tables blocks =>
     dsimp only [LiftSsaExt.step] at hnext ⊢
@@ -10221,6 +10248,6 @@ theorem liftSsaExt_step_drain_of_quiet
       rw [LiftSsaExt.Program.fetch, show s.frame.point.modAtom = s.currentModule from rfl, hf] at hblock
       rw [LiftSsaExt.Program.fetch, show s.frame.point.modAtom = s.currentModule from rfl, hf] at hextra
       rw [hf] at hnext
-      exact liftSsaExt_exec_drain_of_quiet (p := .extended tables blocks) hblock hq hextra hnext
+      exact liftSsaExt_exec_drain_of_quiet (p := .extended tables blocks) hblock hq (by cases blk <;> exact hextra) hnext
 
 end BeamcProofs.Top.CutEndToEndSync
