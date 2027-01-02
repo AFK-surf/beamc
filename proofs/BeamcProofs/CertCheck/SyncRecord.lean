@@ -1017,8 +1017,8 @@ private theorem barrier_key_prim_eq {dsts : alloc.vec.Vec BeamcCore.Opt.ssa.ValI
             have e := Result.ok_injective hk; simp only [Option.some.injEq, Prod.mk.injEq] at e
             exact absurd e.1 (by unfold certcheck_mach.path_check.B_BS_START certcheck_mach.path_check.B_PRIM; decide)
           · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2_inner hk
-        · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2_inner hk
-      · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2_inner hk
+        · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2 hk
+      · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2 hk
     · obtain ⟨b2, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk; exact kill_b2 hk
   obtain ⟨b, hb, tail⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp tail
   cases b with
