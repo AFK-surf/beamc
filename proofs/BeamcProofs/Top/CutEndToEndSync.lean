@@ -10187,6 +10187,10 @@ theorem liftSsaExt_step_drain_of_quiet
     s'.process.world = s.process.world := by
   cases p with
   | reference code =>
+    have hretId : ∀ u : FullMachine.State World,
+        (LiftSsaExt.Program.reference code).returnInput u = u := by
+      intro u; rcases u with ⟨fr, stk, pr⟩
+      cases stk <;> simp [LiftSsaExt.Program.returnInput, LiftSsaExt.Program.returnCaller_reference]
     dsimp only [LiftSsaExt.step] at hnext ⊢
     cases hf : (code.blocks s.currentModule)[s.frame.point.pc]? with
     | none =>
@@ -10219,16 +10223,12 @@ theorem liftSsaExt_step_drain_of_quiet
         | control term =>
           cases term with
           | ret _ | retMany _ =>
-            have hret : (LiftSsaExt.Program.reference code).returnInput s = s := by
-              unfold LiftSsaExt.Program.returnInput
-              cases hs : s.stack <;> simp [LiftSsaExt.Program.returnCaller_reference]
-              cases s; simp_all
-            simpa [LiftSsaExt.exec, FullSsa.exec, hret, LiftSsaExt.Program.tables] using hnext
+            simpa [LiftSsaExt.exec, FullSsa.exec, hretId, LiftSsaExt.Program.tables] using hnext
           | callImport _ _ _ mode | callApply _ _ _ mode | callClosure _ _ mode =>
             cases mode <;> simpa [LiftSsaExt.exec, FullSsa.exec,
               LiftSsaExt.Program.finishTailCall_reference, LiftSsaExt.Program.tables] using hnext
           | _ => exact hnext
-      have ⟨hD, hp, hw⟩ := liftSsaExt_exec_drain_of_quiet (p := .reference code) hblk hq trivial hnext'
+      obtain ⟨hD, hp, hw⟩ := liftSsaExt_exec_drain_of_quiet (p := .reference code) hblk hq trivial hnext'
       refine ⟨?_, hp, hw⟩
       unfold FullSsa.step
       simp only [show (drainState s pending w').currentModule = s.currentModule from rfl,
@@ -10239,11 +10239,7 @@ theorem liftSsaExt_step_drain_of_quiet
       | control term =>
         cases term with
         | ret _ | retMany _ =>
-          have hret : (LiftSsaExt.Program.reference code).returnInput (drainState s pending w') =
-              drainState s pending w' := by
-            unfold LiftSsaExt.Program.returnInput
-            cases (drainState s pending w').stack <;> simp [LiftSsaExt.Program.returnCaller_reference]
-          simpa [LiftSsaExt.exec, FullSsa.exec, hret, LiftSsaExt.Program.tables] using hD
+          simpa [LiftSsaExt.exec, FullSsa.exec, hretId, LiftSsaExt.Program.tables] using hD
         | callImport _ _ _ mode | callApply _ _ _ mode | callClosure _ _ mode =>
           cases mode <;> simpa [LiftSsaExt.exec, FullSsa.exec,
             LiftSsaExt.Program.finishTailCall_reference, LiftSsaExt.Program.tables] using hD
@@ -10258,7 +10254,6 @@ theorem liftSsaExt_step_drain_of_quiet
       rw [LiftSsaExt.Program.fetch, show s.frame.point.modAtom = s.currentModule from rfl, hf] at hblock
       rw [LiftSsaExt.Program.fetch, show s.frame.point.modAtom = s.currentModule from rfl, hf] at hextra
       rw [hf] at hnext
-      dsimp only at hblock hextra
       cases blk with
       | reference rb =>
         cases rb with
