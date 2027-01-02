@@ -46,7 +46,8 @@ theorem smfFacts_dispatch
     {E : BeamcProofs.SsaSym.Env} {evVal : Std.U32 → Option FullVal}
     (hsmf : smfStep cfg y.1 ps st2 ev q st3 q')
     (hnf : BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 st2 vn)
-    (hbranch_ok : (∃ a b c, ev = certcheck_mach.Ev.Branch a b c) →
+    (hbranch_ok : ((∃ a b c, ev = certcheck_mach.Ev.Branch a b c) ∨
+        (∃ a b c d, ev = certcheck_mach.Ev.Barrier a b c d)) →
       (∀ w ∈ st2.terms.val, w.val < y.1.nodes.val.length) ∧
       (∀ (w ov : Std.U32) (v : FullVal),
         w ∈ st2.terms.val → y.1.nodes.val[w.val]? = some (.Val ov) →
@@ -65,37 +66,25 @@ theorem smfFacts_dispatch
           ok ((opt_verify.VALID, none), ar2, st2', ps2, cur2) →
         ar.nodes.val <+: ar2.nodes.val) ∧
       WalkRun s choices cfg x0 ps0 q0 n y ps q ∧
-      (∀ a a' sm (blk : Std.U32) b ins uses args isym env' (idx' : Std.Usize),
-        y.1.nodes.val <+: a'.nodes.val →
+      (∀ a s1' sm (blk : Std.U32) b ins r a' s' sm',
+        y.1.nodes.val <+: a.nodes.val →
         a.nodes.val.length ≤ 2 ^ 20 →
         (BeamcProofs.SsaSym.Ext.absArena a).WF →
+        s1'.terms = st2.terms → s1'.raw = st2.raw →
+        TagsSound a st2 evVal s1'.tags.val → SizesSound a st2 evVal s1'.sizes.val →
         SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a sm →
+        BeamcProofs.CertCheck.SmfExecLoop.IdxInBlock cfg.f cfg.pc sm →
         sm.done = false →
         cfg.pc.f_blocks.val[sm.bi.val]? = some blk →
         cfg.f.blocks.val[blk.val]? = some b →
         b.instrs.val[sm.idx.val]? = some ins →
-        ssa.verify.instr_uses ins (alloc.vec.Vec.new ValId) = ok uses →
-        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0
-          sm.env uses (alloc.vec.Vec.new Std.U32) false 0#usize = ok (args, false) →
-        certcheck_mach.path_check.instr_sym a cfg.f ins (alloc.vec.Vec.deref args) = ok (isym, a') →
-        a'.overflow = false →
-        isym.kind = BeamcCore.Opt.ssa_sym.ssa.Kind.Pure →
-        isym.fails = ssa_sym.sym.NONE →
-        isym.exit = none →
-        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1
-          sm.env isym.defs 0#usize = ok env' →
-        idx'.val = sm.idx.val + 1 →
-        SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a' { sm with idx := idx', env := env' } ∧
-          a'.nodes.val.length ≤ 2 ^ 20 ∧ (BeamcProofs.SsaSym.Ext.absArena a').WF) ∧
-      (∀ a sm (blk : Std.U32) b ins (idx' : Std.Usize),
-        SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a sm →
-        sm.done = false →
-        cfg.pc.f_blocks.val[sm.bi.val]? = some blk →
-        cfg.f.blocks.val[blk.val]? = some b →
-        b.instrs.val[sm.idx.val]? = some ins →
-        idx'.val = sm.idx.val + 1 →
-        (match ins with | .Line _ | .HeapCheck _ | .RedsCheck _ => True | _ => False) →
-        SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a { sm with idx := idx' }) ∧
+        certcheck_mach.path_check.smf_step_instr a cfg.f ps s1' sm ins = ok (r, a', s', sm') →
+        a.nodes.val <+: a'.nodes.val ∧ s'.terms = st2.terms ∧ s'.raw = st2.raw ∧
+          TagsSound a' st2 evVal s'.tags.val ∧ SizesSound a' st2 evVal s'.sizes.val ∧
+          SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a' sm' ∧
+          BeamcProofs.CertCheck.SmfExecLoop.IdxInBlock cfg.f cfg.pc sm' ∧
+          (sm'.done = false → a'.nodes.val.length ≤ 2 ^ 20 ∧ (BeamcProofs.SsaSym.Ext.absArena a').WF) ∧
+          sm'.env.val.length = sm.env.val.length) ∧
       (∀ a sm (blk next_blk : Std.U32) b sb target args vals env' (bi' : Std.Usize),
         SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a sm →
         sm.done = false →
@@ -108,9 +97,9 @@ theorem smfFacts_dispatch
         next_blk.val = target.val →
         sb.params.val.length = args.val.length →
         bi'.val = sm.bi.val + 1 →
-        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop58
+        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0
           sm.env args (alloc.vec.Vec.new Std.U32) 0#usize = ok vals →
-        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59
+        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1
           sm.env sb.params vals 0#usize = ok env' →
         SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a { sm with bi := bi', idx := 0#usize, env := env' }) ∧
       (∀ ar0 a s1' sm (blk : Std.U32) b cond then_bb then_args else_bb else_args
@@ -157,16 +146,16 @@ theorem smfFacts_dispatch
         (∀ a x, E'.view.stable a = some x → a + 8 ≤ 2 ^ 64) →
         BeamcProofs.CertCheck.Region.RegionFacts Zn E' ρ st2 →
         BeamcProofs.CertCheck.Region.RegionFacts Zn E' ρ st3) := by
-  by_cases hbr : ∃ a b c, ev = certcheck_mach.Ev.Branch a b c
+  by_cases hbr : (∃ a b c, ev = certcheck_mach.Ev.Branch a b c) ∨
+      (∃ a b c d, ev = certcheck_mach.Ev.Barrier a b c d)
   · obtain ⟨hterms, hagree, hnoOvf, hsmall, hwf, hty, hinv0, hidx_q, hsw0, hpre_iter, hpre_ev, hwy,
-      hpure, hmarker, hjump, htake, hstep_smf⟩ := hbranch_ok hbr
+      hstep, hjump, htake, hstep_smf⟩ := hbranch_ok hbr
     have hinv_y : SmfDenoteAt runtime p m cfg.f base entry cfg.pc E y.1 q.1 :=
       walkRun_smfDenoteAt hinv0 hpre_iter hpre_ev hstep_smf hwy
     exact smfFacts_of_maybe_advance_denote
-      hterms hagree hnoOvf hsmall hwf hty hinv_y hidx_q hsw0 hpure hmarker hjump htake hsmf hnf
-  · refine smfFacts_of_nonbranch_ev ?_ hsmf hnf
-    intro a b c heq
-    exact hbr ⟨a, b, c, heq⟩
+      hterms hagree hnoOvf hsmall hwf hty hinv_y hidx_q hsw0 hstep hjump htake hsmf hnf
+  · refine smfFacts_of_nonbranch_ev (fun a b c heq => hbr (Or.inl ⟨a, b, c, heq⟩))
+      (fun a b c d heq => hbr (Or.inr ⟨a, b, c, d, heq⟩)) hsmf hnf
 
 /-- Convenience wrapper for `StayRuns.smfFacts` extracting `hterms`, `hnoOvf`, `hsmall`, and `hwf`
 directly from `Facts y.1` and `CohAtP`. -/
@@ -191,7 +180,8 @@ theorem smfFacts_dispatch_of_facts
     (hco : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn npin ps.lits (y.1, st2))
     (hsmf : smfStep cfg y.1 ps st2 ev q st3 q')
     (hnf : BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 st2 vn)
-    (hbranch_ok : (∃ a b c, ev = certcheck_mach.Ev.Branch a b c) →
+    (hbranch_ok : ((∃ a b c, ev = certcheck_mach.Ev.Branch a b c) ∨
+        (∃ a b c d, ev = certcheck_mach.Ev.Barrier a b c d)) →
       (∀ (w ov : Std.U32) (v : FullVal),
         w ∈ st2.terms.val → y.1.nodes.val[w.val]? = some (.Val ov) →
         vn w.val = some (.Term, v) → evVal ov = some v) ∧
@@ -206,37 +196,25 @@ theorem smfFacts_dispatch_of_facts
           ok ((opt_verify.VALID, none), ar2, st2', ps2, cur2) →
         ar.nodes.val <+: ar2.nodes.val) ∧
       WalkRun s choices cfg x0 ps0 q0 n y ps q ∧
-      (∀ a a' sm (blk : Std.U32) b ins uses args isym env' (idx' : Std.Usize),
-        y.1.nodes.val <+: a'.nodes.val →
+      (∀ a s1' sm (blk : Std.U32) b ins r a' s' sm',
+        y.1.nodes.val <+: a.nodes.val →
         a.nodes.val.length ≤ 2 ^ 20 →
         (BeamcProofs.SsaSym.Ext.absArena a).WF →
+        s1'.terms = st2.terms → s1'.raw = st2.raw →
+        TagsSound a st2 evVal s1'.tags.val → SizesSound a st2 evVal s1'.sizes.val →
         SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a sm →
+        BeamcProofs.CertCheck.SmfExecLoop.IdxInBlock cfg.f cfg.pc sm →
         sm.done = false →
         cfg.pc.f_blocks.val[sm.bi.val]? = some blk →
         cfg.f.blocks.val[blk.val]? = some b →
         b.instrs.val[sm.idx.val]? = some ins →
-        ssa.verify.instr_uses ins (alloc.vec.Vec.new ValId) = ok uses →
-        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0
-          sm.env uses (alloc.vec.Vec.new Std.U32) false 0#usize = ok (args, false) →
-        certcheck_mach.path_check.instr_sym a cfg.f ins (alloc.vec.Vec.deref args) = ok (isym, a') →
-        a'.overflow = false →
-        isym.kind = BeamcCore.Opt.ssa_sym.ssa.Kind.Pure →
-        isym.fails = ssa_sym.sym.NONE →
-        isym.exit = none →
-        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1
-          sm.env isym.defs 0#usize = ok env' →
-        idx'.val = sm.idx.val + 1 →
-        SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a' { sm with idx := idx', env := env' } ∧
-          a'.nodes.val.length ≤ 2 ^ 20 ∧ (BeamcProofs.SsaSym.Ext.absArena a').WF) ∧
-      (∀ a sm (blk : Std.U32) b ins (idx' : Std.Usize),
-        SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a sm →
-        sm.done = false →
-        cfg.pc.f_blocks.val[sm.bi.val]? = some blk →
-        cfg.f.blocks.val[blk.val]? = some b →
-        b.instrs.val[sm.idx.val]? = some ins →
-        idx'.val = sm.idx.val + 1 →
-        (match ins with | .Line _ | .HeapCheck _ | .RedsCheck _ => True | _ => False) →
-        SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a { sm with idx := idx' }) ∧
+        certcheck_mach.path_check.smf_step_instr a cfg.f ps s1' sm ins = ok (r, a', s', sm') →
+        a.nodes.val <+: a'.nodes.val ∧ s'.terms = st2.terms ∧ s'.raw = st2.raw ∧
+          TagsSound a' st2 evVal s'.tags.val ∧ SizesSound a' st2 evVal s'.sizes.val ∧
+          SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a' sm' ∧
+          BeamcProofs.CertCheck.SmfExecLoop.IdxInBlock cfg.f cfg.pc sm' ∧
+          (sm'.done = false → a'.nodes.val.length ≤ 2 ^ 20 ∧ (BeamcProofs.SsaSym.Ext.absArena a').WF) ∧
+          sm'.env.val.length = sm.env.val.length) ∧
       (∀ a sm (blk next_blk : Std.U32) b sb target args vals env' (bi' : Std.Usize),
         SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a sm →
         sm.done = false →
@@ -249,9 +227,9 @@ theorem smfFacts_dispatch_of_facts
         next_blk.val = target.val →
         sb.params.val.length = args.val.length →
         bi'.val = sm.bi.val + 1 →
-        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop58
+        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0
           sm.env args (alloc.vec.Vec.new Std.U32) 0#usize = ok vals →
-        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59
+        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1
           sm.env sb.params vals 0#usize = ok env' →
         SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a { sm with bi := bi', idx := 0#usize, env := env' }) ∧
       (∀ ar0 a s1' sm (blk : Std.U32) b cond then_bb then_args else_bb else_args
@@ -301,10 +279,10 @@ theorem smfFacts_dispatch_of_facts
   refine smfFacts_dispatch (runtime := runtime) (p := p) (m := m) (base := base) (entry := entry)
     (s := s) (choices := choices) (x0 := x0) (ps0 := ps0) (q0 := q0) (n := n)
     (E := E) (evVal := evVal) hsmf hnf (fun hbr => ?_)
-  obtain ⟨hagree, hty, hinv0, hidx_q, hsw0, hpre_iter, hpre_ev, hwy, hpure, hmarker, hjump, htake, hstep_smf⟩ :=
+  obtain ⟨hagree, hty, hinv0, hidx_q, hsw0, hpre_iter, hpre_ev, hwy, hstep, hjump, htake, hstep_smf⟩ :=
     hbranch_ok hbr
   exact ⟨hco.2.2.1.2.1, hagree, hfa.2.2.1, hfa.2.2.2.1, hfa.1, hty,
-    hinv0, hidx_q, hsw0, hpre_iter, hpre_ev, hwy, hpure, hmarker, hjump, htake, hstep_smf⟩
+    hinv0, hidx_q, hsw0, hpre_iter, hpre_ev, hwy, hstep, hjump, htake, hstep_smf⟩
 
 end BeamcProofs.CertCheck.SmfStayWire
 
@@ -509,11 +487,8 @@ theorem smfFacts_close
     (hco : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn npin ps.lits (y.1, st2))
     (hsmf : smfStep cfg y.1 ps st2 ev q st3 q')
     (hnf : BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 st2 vn)
-    (hbranch_ok : (∃ a b c, ev = certcheck_mach.Ev.Branch a b c) →
-      (∀ (blk0 idx0 : Nat) (b0 : SsaBlock) (ins0 : SsaInstr),
-        cfg.f.blocks.val[blk0]? = some b0 → b0.instrs.val[idx0]? = some ins0 →
-        ∃ row, instrExt names cfg.f base entry ins0 link none = some row ∧
-          (p.blocks m)[blockPc cfg.f base blk0 + idx0]? = some row) ∧
+    (hbranch_ok : ((∃ a b c, ev = certcheck_mach.Ev.Branch a b c) ∨
+        (∃ a b c d, ev = certcheck_mach.Ev.Barrier a b c d)) →
       (∀ (w ov : Std.U32) (v : FullVal),
         w ∈ st2.terms.val → y.1.nodes.val[w.val]? = some (.Val ov) →
         vn w.val = some (.Term, v) → evVal ov = some v) ∧
@@ -524,28 +499,25 @@ theorem smfFacts_close
       (y.1.nodes.val.length ≤ 2 ^ 20 ∧ (BeamcProofs.SsaSym.Ext.absArena y.1).WF) ∧
       (∀ y1 z1, Iter s choices y1 z1 → y1.1.nodes.val <+: z1.1.nodes.val) ∧
       WalkRun s choices cfg x0 ps0 q0 n y ps q ∧
-      (∀ a a' sm (blk : Std.U32) b ins uses args isym env' (idx' : Std.Usize),
-        y.1.nodes.val <+: a'.nodes.val →
+      (∀ a s1' sm (blk : Std.U32) b ins r a' s' sm',
+        y.1.nodes.val <+: a.nodes.val →
         a.nodes.val.length ≤ 2 ^ 20 →
         (BeamcProofs.SsaSym.Ext.absArena a).WF →
+        s1'.terms = st2.terms → s1'.raw = st2.raw →
+        TagsSound a st2 evVal s1'.tags.val → SizesSound a st2 evVal s1'.sizes.val →
         SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a sm →
+        BeamcProofs.CertCheck.SmfExecLoop.IdxInBlock cfg.f cfg.pc sm →
         sm.done = false →
         cfg.pc.f_blocks.val[sm.bi.val]? = some blk →
         cfg.f.blocks.val[blk.val]? = some b →
         b.instrs.val[sm.idx.val]? = some ins →
-        ssa.verify.instr_uses ins (alloc.vec.Vec.new ValId) = ok uses →
-        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0
-          sm.env uses (alloc.vec.Vec.new Std.U32) false 0#usize = ok (args, false) →
-        certcheck_mach.path_check.instr_sym a cfg.f ins (alloc.vec.Vec.deref args) = ok (isym, a') →
-        a'.overflow = false →
-        isym.kind = BeamcCore.Opt.ssa_sym.ssa.Kind.Pure →
-        isym.fails = ssa_sym.sym.NONE →
-        isym.exit = none →
-        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1
-          sm.env isym.defs 0#usize = ok env' →
-        idx'.val = sm.idx.val + 1 →
-        SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a' { sm with idx := idx', env := env' } ∧
-          a'.nodes.val.length ≤ 2 ^ 20 ∧ (BeamcProofs.SsaSym.Ext.absArena a').WF) ∧
+        certcheck_mach.path_check.smf_step_instr a cfg.f ps s1' sm ins = ok (r, a', s', sm') →
+        a.nodes.val <+: a'.nodes.val ∧ s'.terms = st2.terms ∧ s'.raw = st2.raw ∧
+          TagsSound a' st2 evVal s'.tags.val ∧ SizesSound a' st2 evVal s'.sizes.val ∧
+          SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a' sm' ∧
+          BeamcProofs.CertCheck.SmfExecLoop.IdxInBlock cfg.f cfg.pc sm' ∧
+          (sm'.done = false → a'.nodes.val.length ≤ 2 ^ 20 ∧ (BeamcProofs.SsaSym.Ext.absArena a').WF) ∧
+          sm'.env.val.length = sm.env.val.length) ∧
       (∀ a sm (blk next_blk : Std.U32) b sb target args vals env' (bi' : Std.Usize),
         SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a sm →
         sm.done = false →
@@ -558,9 +530,9 @@ theorem smfFacts_close
         next_blk.val = target.val →
         sb.params.val.length = args.val.length →
         bi'.val = sm.bi.val + 1 →
-        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop58
+        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0
           sm.env args (alloc.vec.Vec.new Std.U32) 0#usize = ok vals →
-        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59
+        certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1
           sm.env sb.params vals 0#usize = ok env' →
         SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a { sm with bi := bi', idx := 0#usize, env := env' }) ∧
       (∀ ar0 a s1' sm (blk : Std.U32) b cond then_bb then_args else_bb else_args
@@ -610,16 +582,11 @@ theorem smfFacts_close
   refine smfFacts_dispatch_of_facts (runtime := runtime) (p := p) (m := m) (base := base)
     (entry := entry) (s := s) (choices := choices) (x0 := x0) (ps0 := ps0) (q0 := q0) (n := n)
     (E := E) (evVal := evVal) hfa hco hsmf hnf (fun hbr => ?_)
-  obtain ⟨hcode_ext, hagree, hty, hinv0, hidx_q, hsw0, hpre_iter, hwy, hpure, hjump, htake, hstep_smf⟩ :=
+  obtain ⟨hagree, hty, hinv0, hidx_q, hsw0, hpre_iter, hwy, hstep, hjump, htake, hstep_smf⟩ :=
     hbranch_ok hbr
   refine ⟨hagree, hty, hinv0, hidx_q, hsw0, hpre_iter,
     fun _ _ _ _ _ _ _ _ _ hte => tgt_event_prefix bar hte,
-    hwy, hpure,
-    fun _ _ _ _ ins _ hinv hdn hblk hb hins hidx hmk =>
-      marker_leaf (ins := ins) hinv hdn hblk hb hins hidx
-        (match ins, hmk with
-         | .Line _, _ | .HeapCheck _, _ | .RedsCheck _, _ => trivial) hcode_ext,
-    hjump, htake, hstep_smf⟩
+    hwy, hstep, hjump, htake, hstep_smf⟩
 
 end BeamcProofs.CertCheck.SmfBranchClose
 
