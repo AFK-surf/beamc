@@ -1837,7 +1837,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
                       ⟨rfl, ho, -⟩ | ⟨rfl, ho⟩ | ⟨rfl, ho, -⟩ | ⟨rfl, ho, -⟩
                     · dsimp only [trajOf] at ho; rw [ho] at hjo0; cases hjo0
                     · exfalso
-                      have ⟨_, hres1_j⟩ := BeamcProofs.Sim.F0.step_call' (by rw [hst_i]; exact hcalS)
+                      have ⟨_, hres1_j⟩ := BeamcProofs.Sim.F0.step_call' (c := .rt .ApplyMfa) (by rw [hst_i]; exact hcalS)
                         (R.T.step j (hin'.le (by omega)))
                       obtain ⟨hres1_j', -, -⟩ := hres1_j
                       rw [S.prod.next _ (by simp [ResolverCallee])] at hres1_j'
@@ -1886,19 +1886,35 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
                       obtain ⟨⟨c_, hcal_, hcr_⟩, q_, hq_, hshape_⟩ := atHR
                       have hq_eq : q_ = cl.pos := UScalar.eq_of_val_eq (by rw [← hq_, hst_i]; rfl)
                       have hmf_g := hfg_j
-                      have ⟨_, hlp_, hbelow_, huniq_, _⟩ := S.prod.tramp _ _ (by rw [hmf_g]; exact (by simp [MachEv.Prog.opAt] at opP; exact (F.table.code)))
-                      obtain ⟨_, _, _, _, lp_rerr_, d_nv_, imm_nv_, _, _, _, _, _, hmov_, _, hjmp_, _, _, _, _⟩ :=
-                        MacroWindow.resolver_tramp_spec (by rwa [hmf_g] at hshape_) (by rwa [hmf_g] at hlp_) (by rwa [hmf_g] at hbelow_)
+                      have ⟨hlp_, hbelow_, huniq_, _⟩ := S.prod.tramp g _ F.table.code
+                      obtain ⟨_, l_rerr_, _, _, lp_rerr_, d_nv_, imm_nv_, _, _, hlp_rerr_, hlbl_rerr_, _, hmov_, _, hjmp_, _, _, _, _⟩ :=
+                        MacroWindow.resolver_tramp_spec (by rwa [hfg_j] at hshape_) hlp_ hbelow_
                       have hp5 : (R.T.st (j + 5)).m.pc = lp_rerr_.val + 2 := by
                         have h4_ := (hops_q (j + 4) (by omega) (by omega)).2
                         have h3_ := (hops_q (j + 3) (by omega) (by omega)).2
+                        rcases h3_ with ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨_, h3o⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩
+                        all_goals (try omega)
                         rcases h4_ with ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨_, h4o, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩
                         all_goals (try omega)
-                        dsimp only [trajOf] at h4o
+                        dsimp only [trajOf] at h3o h4o
                         have hstep4 := R.T.step (j + 4) (hin'.le (by omega))
+                        have hf4 : (R.T.st (j + 4)).func = g := (hops_q (j + 4) (by omega) (by omega)).1.trans hfg_j
                         have hmov4 : P.prog.opAt (R.T.st (j + 4)).func (R.T.st (j + 4)).m.pc = some (.MovRI d_nv imm_nv) := h4o
-                        have e5 := MacroWindow.local_step_movRI (by rw [(hops_q (j + 4) (by omega) (by omega)).1, hfg_j]; exact F.table.code) hmov4 hstep4
-                        rw [e5]; simp only [MState.adv, MState.set]
+                        have e5 := MacroWindow.local_step_movRI (by rw [hf4]; exact F.table.code) hmov4 hstep4
+                        have hstep3 := R.T.step (j + 3) (hin'.le (by omega))
+                        have hf3 : (R.T.st (j + 3)).func = g := (hops_q (j + 3) (by omega) (by omega)).1.trans hfg_j
+                        have e4 := MacroWindow.local_step_label (by rw [hf3]; exact F.table.code) h3o hstep3
+                        have hp3 : (R.T.st (j + 3)).m.pc = lp_rerr_.val := by
+                          have h3l : (P.W g).mf.ops.val[(R.T.st (j + 3)).m.pc]? = some (.Label l_rerr) := by
+                            simpa [opOf, MachEv.Prog.opAt, hf3, F.table.code] using h3o
+                          have hlp_eq : l_rerr = l_rerr_ := by
+                            have := (hops_q (j + 2) (by omega) (by omega)).2
+                            rcases this with ⟨he, _, _⟩ | ⟨_, h2o, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩ | ⟨he, _⟩ | ⟨he, _, _⟩ | ⟨he, _, _⟩
+                            all_goals (try omega)
+                            dsimp only [trajOf] at h2o
+                            rw [hfg_j] at h2o; exact by cases h2o; rfl
+                          exact huniq_ l_rerr_ _ lp_rerr_.val (by rwa [hlp_eq] at h3l) hlbl_rerr_
+                        rw [e5, e4]; simp only [MState.adv, MState.set, hp3]
                         omega
                       have : p0 = lp_rerr_.val + 1 := by omega
                       rw [this, show (R.T.st (j + 5)).func = g from (hops_q (j + 5) (by omega) (by omega)).1.trans hfg_j, opP] at hcall0
@@ -1954,7 +1970,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
                   · obtain ⟨_, _, hc1, -, -⟩ := MacroWindow.resolver_ops hrC
                     simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hops0, hmf0, hc1] at hcal_j
                   · exact hnh0 ⟨⟨c0, hcal0, hcr0⟩, q0, hq0, hrH⟩
-                  · obtain ⟨_, _, hc1, -, -⟩ := MacroWindow.tail_mfa_ops htail
+                  · obtain ⟨_, _, hc1, -, -⟩ := MacroWindow.tail_ops htail
                     simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hops0, hmf0, hc1] at hcal_j
           exact PlainLand.noHandler_boundary S r hin' hB hnp_k' hg hfg_k' hinh
         · omega
@@ -2042,10 +2058,16 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         rcases which with ⟨rfl, -⟩ | ⟨rfl, -⟩
         · exact absurd hopB (by unfold mach_verify.segprod.B_TAIL_APPLY certcheck_mach.path_check.B_PRIM; decide)
         · exact absurd hopB (by unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM; decide)
+      have named : n ≠ opt_verify.seg.NONE := by
+        rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
+        · cases h.symm.trans hopP
+        · cases h.symm.trans hopP
+        · cases Option.some.inj (h.symm.trans hopP)
+          exact fun e => hn (by rw [e]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
       have nmd0 := apply_resNamed R0 S hg G H0 hcop nT fk hH al8 hnc
       refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H0 (.inr ⟨_, hcop⟩) named ha0 BS0
         (by omega : k.1 ≤ k'.1) hin' trav.1 pcT (σv := R.T.st k'.1) cbV
-        (cbV.rootsMove S.ret.row.collects) seenV
+        (cbV.rootsMove coll) seenV
         (MachEv.heapView_congr rfl rfl rfl) rfl (.inr ⟨hret_nv, nmd0, notMap⟩) resTy notMap, fun bar hbar => ?_⟩
       rw [seenV]
       exact held_core R0 S hg H0 ha0 BS0 (R' := Reads.ofState (R.T.st k'.1).m) rfl hbar notMap
