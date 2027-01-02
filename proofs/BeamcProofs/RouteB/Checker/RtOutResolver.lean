@@ -1277,9 +1277,9 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       rw [e4, e5] at rf
       refine .resolver ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR,
         fun cal h => ?_⟩ fun q hq hkq => ?_
-      · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := BL.res g cl.pos.val f n hopP hth (fun r ni l_chk ho3 ho4 => by
+      · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := BL.res g cl.pos.val f n hopP hth (.inl (fun r ni l_chk ho3 ho4 => by
           simp only [MachEv.Prog.opAt, F.table.code, Option.bind_eq_bind, Option.bind_some] at ho3 ho4
-          exact hnoInd _ r ni l_chk ho3 ho4)
+          exact hnoInd _ r ni l_chk ho3 ho4))
         refine ⟨ops, pcs, ⟨h1, ?_, ?_, h4, stack.1.2, ?_⟩, h5, h6⟩
         · show P.prog.funcs[(R.T.st k.1).func]? = some ops
           rw [fk]

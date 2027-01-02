@@ -165,7 +165,9 @@ private theorem trampShapeAt_rerr {ops : Slice beamc_core.mach.MachOp} {labels :
   | false => rw [if_neg (by decide)] at h; cases Result.ok_injective h
   | true =>
   rw [if_pos rfl] at h
-  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨i7, hi7, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have hi7_eq : i7 = UScalar.cast .Usize l_rerr := by simpa using Result.ok_injective hi7
+  subst hi7_eq
   by_cases hge_l : UScalar.cast .Usize l_rerr ≥ Slice.len labels
   · rw [if_pos hge_l] at h; cases Result.ok_injective h
   rw [if_neg hge_l] at h
@@ -227,7 +229,9 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
     UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
   have hlen_r : l_rerr.val < p.label_pos.val.length := (List.getElem?_eq_some_iff.mp hpos_rerr).1
   unfold mach_verify.segprod.prop_block at hp
-  obtain ⟨_, -, hp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp
+  obtain ⟨i0, hi0, hp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hp
+  have hi0_eq : i0 = UScalar.cast .Usize l_rerr := by simpa using Result.ok_injective hi0
+  subst hi0_eq
   have hlt_r : UScalar.cast .Usize l_rerr < alloc.vec.Vec.len p.label_pos := by
     change (UScalar.cast .Usize l_rerr).val < p.label_pos.val.length; rw [hcast]; exact hlen_r
   rw [if_pos hlt_r] at hp
@@ -536,7 +540,14 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
         have hpos_rerr : (W g).p0.label_pos.val[lp.val]? = some at_ := heq_lab lp at_ hat'
         have hpos_chk : ∀ (t : Usize), (W g).p0.label_pos.val[l_chk'.val]? = some t → t.val = q.val + 4 := by
           intro t ht
-          have hlast := (A.calls g hg).scan.2 l_chk' t ht
+          obtain ⟨nl, n1, t0, y, hnl, hn1, hres, hloop, hy2, hlp⟩ := (A.calls g hg).scan
+          have htbl := BeamcProofs.RouteB.Checker.LabelTables.scan_table hres hloop hy2
+          have hlt_c : l_chk'.val < nl.val := by
+            have := (List.getElem?_eq_some_iff.mp ht).1
+            have hb_chk := F.below l_chk' (q.val + 4) (by rw [← em]; exact h4')
+            exact Nat.lt_of_lt_of_le hb_chk hnl
+          have hty : y.1.val[l_chk'.val]? = some t := by rw [← hlp l_chk'.val hlt_c]; exact ht
+          have hlast := htbl.2 l_chk'.val t hty
           rcases hlast with ⟨_, ⟨l', hl', heq'⟩, _⟩ | ⟨_, hno⟩
           · have : l' = l_chk' := UScalar.eq_of_val_eq heq'
             subst this
