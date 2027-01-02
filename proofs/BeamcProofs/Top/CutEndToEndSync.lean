@@ -8975,7 +8975,8 @@ theorem fullSsa_execPrim_drain_of_quiet
         simp only [hb, FullMachine.State.advance, FullMachine.State.withRegs,
           TracedStep.next.injEq] at hnext
         obtain ⟨rfl, rfl⟩ := hnext
-        have ⟨hdev, hpid, hworld⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w') hnm hq).1 he
+        have ⟨hdev, hpid, hworld⟩ := (prim_eval_drain_of_quiet (exc := ⟨.error, .nil, .nil⟩)
+          (pending := pending) (w' := w') hnm hq).1 he
         simp only [show (drainState s pending w').currentModule = s.currentModule from rfl, hdev,
           hb, FullMachine.State.advance, FullMachine.State.withRegs, drainState, drainProc]
         exact ⟨rfl, hpid, hworld⟩
@@ -8989,7 +8990,7 @@ theorem fullSsa_execPrim_drain_of_quiet
         · simp only [hle, ↓reduceIte, TracedStep.prepend, TracedStep.next.injEq] at hnext
           obtain ⟨rfl, rfl⟩ := hnext
           rw [eraseInternalEvents_append] at hq
-          have ⟨hdev, hpid, hworld⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w')
+          have ⟨hdev, hpid, hworld⟩ := (prim_eval_drain_of_quiet (defs := []) (pending := pending) (w' := w')
             hnm (List.append_eq_nil_iff.mp hq).1).2 he
           simp only [show (drainState s pending w').currentModule = s.currentModule from rfl, hdev,
             hf, FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc,
@@ -8998,7 +8999,7 @@ theorem fullSsa_execPrim_drain_of_quiet
         · simp only [hle, ↓reduceIte, TracedStep.prepend, TracedStep.next.injEq] at hnext
           obtain ⟨rfl, rfl⟩ := hnext
           rw [eraseInternalEvents_append] at hq
-          have ⟨hdev, hpid, hworld⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w')
+          have ⟨hdev, hpid, hworld⟩ := (prim_eval_drain_of_quiet (defs := []) (pending := pending) (w' := w')
             hnm (List.append_eq_nil_iff.mp hq).1).2 he
           simp only [show (drainState s pending w').currentModule = s.currentModule from rfl, hdev,
             hf, FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc,
@@ -9009,10 +9010,11 @@ theorem fullSsa_execPrim_drain_of_quiet
         obtain ⟨_, b, hb, hbQ⟩ := eraseInternalEvents_prepend_left hnext hq
         have ⟨huD, hpid, hworld⟩ := unwind_drain (pending := pending) (w' := w') hb
         have htrQ : eraseInternalEvents tr = [] := by
+          rw [hb] at hnext
           simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
           rw [← hnext.1, eraseInternalEvents_append] at hq
           exact (List.append_eq_nil_iff.mp hq).1
-        have ⟨hdev, hpid0, hworld0⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w')
+        have ⟨hdev, hpid0, hworld0⟩ := (prim_eval_drain_of_quiet (defs := []) (pending := pending) (w' := w')
           hnm htrQ).2 he
         simp only [show (drainState s pending w').currentModule = s.currentModule from rfl, hdev,
           hf, FullMachine.State.raise, drainState, drainProc]
@@ -9052,6 +9054,7 @@ theorem fullSsa_execPrim_drain_of_quiet
                   exact ih cont.frame mb hu
           exact hgen s.stack s.frame (CertCheck.WorldAhead.enqueueAll s.process.mailbox pending) hb
         have htr : tr ++ b = ev := by
+          rw [hb] at hnext
           simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
           exact hnext.1
         exact ⟨by rw [huD']; simp [TracedStep.prepend, htr], hpid.trans hpid0, hworld.trans hworld0⟩
