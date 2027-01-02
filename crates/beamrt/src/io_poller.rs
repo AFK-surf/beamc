@@ -690,7 +690,6 @@ impl Poller {
         if self.tracked
             && self.integrated
             && !self.netpoll_claimed.load(Ordering::SeqCst)
-            && !crate::scheduler::on_normal_scheduler()
         {
             crate::scheduler::wake_for_netpoll();
         }
@@ -880,7 +879,6 @@ impl Poller {
         if self.tracked
             && self.integrated
             && !self.netpoll_claimed.load(Ordering::SeqCst)
-            && !crate::scheduler::on_normal_scheduler()
         {
             crate::scheduler::wake_for_netpoll();
         }

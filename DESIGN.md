@@ -102,6 +102,99 @@ elimination. The [certified build](#certified-build) uses a narrower pipeline.
   BIFs, NIFs, ETS and ETF. Compile-time `size_of` and `offset_of` assertions
   guard cross-crate ABI layouts.
 
+#### Native scheduler handoff
+
+The loop owner publishes a numbered turn before process preparation and
+closes it after switch-out, including GC, signal handling and exit work.
+Solo continuations and successive island processes advance the number.
+The timer wheel queues idle heap collections as process turns so the
+collector runs with the same protection, without resuming the receive.
+
+Only bounded work belongs in the even phase between turns. This is
+where the owner dispatches controls, advances timers and polls for I/O.
+Operations that scale with user data belong in open (odd) turns. In
+particular, reclaiming retired persistent terms gets its own turn for
+both the process scan and fragment destruction. In an island the runner
+already covers that work. One existing exception is a cross-Scope
+`TimerKind::Send`. The timer loop can decode the entire message during
+the even phase, where a replacement cannot take over.
+
+The monitor reads turn numbers every 2 ms. If it sees the same open
+turn again, it samples the owner's CPU time and checks for queued work,
+pending controls, due timers or integrated I/O to poll. With work waiting,
+a blocked owner can be replaced immediately. For a runnable owner the
+monitor checks again every 0.5 ms until the owner uses at least 0.25 ms of
+CPU after the first sample. This gives a preempted thread time to run.
+Late scans still count. A successful launch reserves that ticket until
+it changes, even if the new thread starts late.
+
+After observing all schedulers asleep for 10 ms the monitor sets its
+park flag and rechecks the sleeper count. The first scheduler out of
+sleep decrements that count before checking the flag. Sequential
+consistency ensures that the monitor sees the change or gets a wake.
+Normal queue publications never need to signal the monitor.
+
+Linux reads the thread CPU clock and checks procfs for a suspected stall.
+Only S and D count as blocked. An externally stopped or traced thread
+(T or t) keeps its process until resumed. On macOS Mach thread_info
+supplies CPU and state together. Without platform support (including
+OpenBSD), two unchanged intervals with demand suffice. Ownership changes
+invalidate the sampled kernel identifiers through the turn number.
+
+On a busy Linux x86-64 host (16 logical CPUs, load average 46–50), one
+scheduler pinned to two CPUs took 3.414 / 8.859 / 11.060 ms (p50 / p95 /
+maximum, 32 trials) to run another process during a blocked stdout write.
+Successive ETS lock contenders waited 3.564 / 7.308 / 21.378 ms across
+96 observations. These times include OS scheduling and thread startup.
+The OS can delay any of these steps.
+
+The winner owns the loop and the scheduler's
+wall-time counter. The interrupted process keeps its original thread
+and stack until it switches out. It can still send, requeue, park or
+exit. Queue affinity alone never permits skipping a wake.
+
+A replacement starts a fresh scheduler loop. The original call to
+`beamrt_ctx_switch_in` always returns on its own OS thread. Its scope and
+account guards, ticket and local caches stay on that thread through
+`after_switch_out`. A suspended **process** can resume on a different
+thread, both after work stealing and after handoff. A compiler can retain
+a TLS address in a register or stack slot even across a function call.
+Retiring the previous thread then makes that address invalid.
+
+Native Rust adapters use `asm_ctx::drive`. Each step returns before the
+driver switches stacks or enters compiled code. An opaque, non-inlined
+step call keeps TLS access inside one thread even under LTO. Only the
+process context, owned adapter state and a compiled return word cross
+the boundary. The scope runner enters and leaves the island inside one
+OS-stack thunk. A spawned apply has no Rust continuation and tail-calls
+the compiled entry adapter. Exiting and hibernating discard their stacks.
+Stackful Rust closures and `Proc` are test-only. Their methods are kept
+out of line, and test bodies must isolate their own thread-local access
+and drop thread-bound guards before suspending.
+
+A Rust step can call any registered builtin through `bif::call_entry`,
+including the I/O server's `put_chars` callback. A dirty builtin returns
+a trap with a job in the process. The driver requests migration only
+after the step returns. The dirty worker runs the job on its OS stack
+and stores the result for the next normal step. A compiled NIF instead
+resumes its compiled continuation. Tests assert at the boundaries that
+no builtin is live and inspect the linked driver for TLS instructions.
+The fuzz generators and their nested calls share one pinned future.
+Each poll finishes before its process gives up the thread.
+
+A backlog on other queues alone does not trigger a handoff for stealing.
+The owners of those queues can still schedule their processes. An extra
+thread competing with a CPU-bound owner would contend for the same cores.
+
+With N normal schedulers, at most max(4, N) extra scheduler threads can
+exist, including those still exiting. This allows several blocked callers
+even on small hosts and reserves at most one extra set of scheduler
+stacks on hosts with four or more schedulers. Threads are joined before
+their slots are reused so their thread-local pools are released. When
+all slots are in use or thread creation fails, current owners continue
+and the monitor retries on later samples. Handoff cannot release a lock
+held by another process or guarantee CPU time from the OS.
+
 ### Frozen binary ABI
 
 The [ABI module](crates/beamc-core/src/abi.rs) defines the bit-level constants.

@@ -1200,6 +1200,7 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("scheduler.rs", "EXIT_WAITERS", InWorld("exit_waiters")),
     ("scheduler.rs", "EXT_SEND", FIXED),
     ("scheduler.rs", "SCHED_ID", CACHE),
+    ("scheduler/handoff.rs", "TICKET", CACHE),
     ("scheduler.rs", "STALE_RECV_TIMERS", Inside("a count of the runtime's own mishaps: erts_debug alone tells")),
     ("scheduler.rs", "USER_EXIT", Inside("wakes the executable's main thread when the last process ends: `processes`")),
     ("scheduler_diag.rs", "WALL_TIME", WORD),

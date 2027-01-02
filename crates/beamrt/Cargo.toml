@@ -9,7 +9,12 @@ license.workspace = true
 # runtime's global allocator (`fatal::FailStop`).
 crate-type = ["rlib"]
 
+# Enable stackful test bodies for integration tests without exporting them in libbeamrt.a.
+[dev-dependencies]
+beamrt = { path = ".", features = ["test-process"] }
+
 [features]
+test-process = []
 # Opt in for embedders that need the complete registry without a program descriptor.
 all-bif-families = []
 

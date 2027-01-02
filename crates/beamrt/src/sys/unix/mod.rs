@@ -48,8 +48,119 @@ pub(crate) mod clock {
 
 pub(crate) mod thread {
     pub(crate) use std::thread::{
-        available_parallelism, current, park, park_timeout, sleep, yield_now, Builder, Thread,
+        available_parallelism, current, park, park_timeout, sleep, yield_now, Builder, JoinHandle, Thread,
     };
+
+    /// Kernel identifiers only. No pthread pointer survives the call on its
+    /// own thread. The scheduler validates the ticket before using a sample.
+    #[derive(Clone, Copy)]
+    pub(crate) struct Probe {
+        #[cfg(target_os = "linux")]
+        tid: libc::pid_t,
+        #[cfg(target_os = "linux")]
+        clock: Option<libc::clockid_t>,
+        #[cfg(target_os = "macos")]
+        port: libc::mach_port_t,
+    }
+
+    impl Probe {
+        pub(crate) fn current() -> Self {
+            #[cfg(target_os = "linux")]
+            {
+                let mut id = 0;
+                // SAFETY: this pthread is alive and id is writable.
+                let ok = unsafe { libc::pthread_getcpuclockid(libc::pthread_self(), &mut id) };
+                Self { tid: unsafe { libc::gettid() }, clock: (ok == 0).then_some(id) }
+            }
+            #[cfg(target_os = "macos")]
+            {
+                // Borrow the current pthread's Mach port name, without acquiring a send right.
+                Self { port: unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) } }
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            Self {}
+        }
+
+        // The slow state query is needed only for a suspected stall with
+        // an unchanged ticket. Mach supplies both fields in the same call.
+        pub(crate) fn sample(self) -> Option<Sample> {
+            #[cfg(target_os = "linux")]
+            {
+                let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+                if unsafe { libc::clock_gettime(self.clock?, &mut ts) } != 0 {
+                    return None;
+                }
+                let cpu_ns = ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64;
+                Some(Sample { cpu_ns, tid: self.tid })
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let mut info = std::mem::MaybeUninit::<libc::thread_basic_info>::uninit();
+                let mut count = libc::THREAD_BASIC_INFO_COUNT;
+                // SAFETY: count describes the buffer in integer_t units.
+                let ret = unsafe {
+                    libc::thread_info(self.port, libc::THREAD_BASIC_INFO as _, info.as_mut_ptr().cast(), &mut count)
+                };
+                if ret != libc::KERN_SUCCESS || count != libc::THREAD_BASIC_INFO_COUNT {
+                    return None;
+                }
+                let info = unsafe { info.assume_init() };
+                let ns = |t: libc::time_value_t| t.seconds as u64 * 1_000_000_000 + t.microseconds as u64 * 1000;
+                Some(Sample {
+                    cpu_ns: ns(info.user_time) + ns(info.system_time),
+                    state: match info.run_state {
+                        _ if info.suspend_count != 0 => State::Stopped,
+                        libc::TH_STATE_RUNNING => State::Running,
+                        libc::TH_STATE_WAITING | libc::TH_STATE_UNINTERRUPTIBLE => State::Blocked,
+                        _ => State::Stopped,
+                    },
+                })
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            None
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    pub(crate) struct Sample {
+        pub(crate) cpu_ns: u64,
+        #[cfg(target_os = "linux")]
+        tid: libc::pid_t,
+        #[cfg(target_os = "macos")]
+        state: State,
+    }
+
+    #[derive(Clone, Copy)]
+    pub(crate) enum State {
+        Running,
+        Blocked,
+        Stopped,
+        Unknown,
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn linux_state(stat: &[u8]) -> State {
+        // comm can contain ')' and non-UTF8 bytes. State follows the last ')'.
+        match stat.rsplit(|&b| b == b')').next() {
+            Some([b' ', b'R', b' ', ..]) => State::Running,
+            Some([b' ', b'S' | b'D', b' ', ..]) => State::Blocked,
+            _ => State::Stopped,
+        }
+    }
+
+    impl Sample {
+        pub(crate) fn state(self) -> State {
+            #[cfg(target_os = "linux")]
+            {
+                std::fs::read(format!("/proc/self/task/{}/stat", self.tid))
+                    .map_or(State::Unknown, |stat| linux_state(&stat))
+            }
+            #[cfg(target_os = "macos")]
+            { self.state }
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            { State::Unknown }
+        }
+    }
 }
 
 pub(crate) mod signal {

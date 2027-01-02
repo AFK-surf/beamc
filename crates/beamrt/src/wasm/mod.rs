@@ -203,6 +203,7 @@ pub(crate) unsafe fn run_slice(ctx: *mut ProcessCtx) {
                 crate::scope::step(p);
                 return;
             }
+            #[cfg(any(test, feature = "test-process"))]
             Entry::Rust(_) => unreachable!("Wasm processes use explicit root state"),
         };
         if let Some(entry) = next {

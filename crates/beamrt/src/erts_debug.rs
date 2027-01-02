@@ -3,7 +3,7 @@
 use crate::atom::{atom, name};
 use crate::bif::{charge, BifResult, Exc};
 use crate::heap::{self, make_list, make_tuple, make_uint, TermAlloc};
-use crate::process::{Process, ST_EXITED, ST_RUNNABLE, ST_RUNNING, ST_WAITING};
+use crate::process::{Process, ST_EXITED, ST_IDLE_GC, ST_RUNNABLE, ST_RUNNING, ST_WAITING};
 use crate::{binary, scheduler, Eterm};
 use beamc_core::abi;
 use std::collections::HashMap;
@@ -333,7 +333,7 @@ pub(crate) fn get_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
             scheduler::lookup(arg.pid_id()).map(|target| target.sh.state.load(Ordering::Acquire));
         return Ok(match status {
             Some(ST_RUNNING) => atom("running"),
-            Some(ST_RUNNABLE) => atom("runnable"),
+            Some(ST_RUNNABLE | ST_IDLE_GC) => atom("runnable"),
             Some(ST_WAITING) => atom("waiting"),
             Some(ST_EXITED) | None => Eterm::UNDEFINED,
             _ => return Err(Exc::badarg()),
@@ -507,27 +507,29 @@ fn run_dirty(p: &mut Process, kind: SchedulerType, operation: Eterm, value: Eter
     match kind {
         SchedulerType::Normal => dirty_operation(p, kind, operation, value),
         SchedulerType::Io | SchedulerType::Cpu => {
-            // run_dirty switches out from the process stack. The generic compiled
-            // BIF trampoline calls on the scheduler stack and only handles normal
-            // traps. It requires a separate migration continuation.
+            use crate::process::DirtyCall;
+            // The compiled BIF trampoline still only handles normal traps.
+            // Rust adapters can return a job to the driver, then retry on a
+            // normal scheduler. No BIF frame survives either transition.
             let here = &operation as *const Eterm as usize;
             if !(p.stack_lo()..p.stack_hi()).contains(&here) {
                 return Err(Exc::error(atom("notsup")));
             }
-            let result = std::sync::Arc::new(std::sync::OnceLock::new());
-            let out = result.clone();
-            scheduler::run_dirty(
-                p,
-                matches!(kind, SchedulerType::Io),
-                Box::new(move |p| {
-                    let _ = out.set(dirty_operation(p, kind, operation, value));
-                    0
+            if let Some(call) = p.dirty.take() {
+                let DirtyCall::Done(result) = call else { unreachable!() };
+                return result.map(Eterm);
+            }
+            #[cfg(test)]
+            let origin = std::thread::current().id();
+            p.dirty = Some(DirtyCall::Job {
+                io: matches!(kind, SchedulerType::Io),
+                work: Box::new(move |p| {
+                    #[cfg(test)]
+                    assert_ne!(origin, std::thread::current().id());
+                    dirty_operation(p, kind, operation, value).map(|term| term.0)
                 }),
-            );
-            result
-                .get()
-                .copied()
-                .unwrap_or_else(|| Err(Exc::system_limit()))
+            });
+            Err(Exc::trap())
         }
     }
 }

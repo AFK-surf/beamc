@@ -12,7 +12,7 @@ use crate::atom;
 use crate::bignum::{operand, Int};
 use crate::heap::{self, OwnedTerm, TermAlloc};
 use crate::map;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-process")))]
 use crate::process::Proc;
 use crate::process::{Process, Trap};
 use crate::record;
@@ -69,7 +69,6 @@ pub const EXC_TRAP: u64 = 0x7F;
 pub const EXC_HIBERNATE: u64 = 0x7E;
 pub(crate) const EXC_WAIT: u64 = 0x7D;
 pub(crate) const EXC_FALLBACK: u64 = 0x7C;
-#[cfg(target_arch = "wasm32")]
 pub(crate) const EXC_KILL: u64 = 0x7B;
 /// Returned only by [`gated_bif`], the stand-in of a builtin a certified image does not admit;
 /// [`call_entry`] ends the instance on it, naming the builtin (R-RT-BIF-GATE).
@@ -2815,13 +2814,9 @@ fn exit_signal(p: &mut Process, args: &[Eterm], legacy: bool) -> BifResult {
     }
     if legacy && target == p.pid() && (!p.trap_exit || reason == Eterm::KILL) {
         scheduler::fetch_signals(p);
-        #[cfg(not(target_arch = "wasm32"))]
-        scheduler::die_now(p);
         #[cfg(target_arch = "wasm32")]
-        {
-            scheduler::mark_exit(p);
-            return Err(Exc { class: EXC_KILL, reason: Eterm::NIL });
-        }
+        scheduler::mark_exit(p);
+        return Err(Exc { class: EXC_KILL, reason: Eterm::NIL });
     }
     Ok(Eterm::TRUE)
 }
@@ -5187,6 +5182,7 @@ const fn same_name(a: &str, b: &str) -> bool {
 }
 
 /// Calls BIF `idx` once (may return a trap request).
+#[inline(always)]
 pub fn call(p: &mut Process, idx: usize, args: &[Eterm]) -> BifResult {
     call_entry(p, &index().entries[idx], args)
 }
@@ -5225,11 +5221,21 @@ pub(crate) fn call_entry(p: &mut Process, b: &BifEntry, args: &[Eterm]) -> BifRe
     charge(p, 1);
     #[cfg(all(test, not(target_arch = "wasm32")))]
     crate::rt_calls::happened(p.id, || crate::rt_calls::Event::Builtin(format!("{}:{}/{}", b.module, b.name, b.arity)));
+    #[cfg(test)]
+    let outer = std::mem::replace(&mut p.in_bif, true);
     let mut result = (b.f)(p, args);
     if let Err(e) = &result {
         if e.class == EXC_GATED {
             result = gated_call(p, b, args);
         }
+    }
+    #[cfg(test)]
+    { p.in_bif = outer; }
+    // A self-exit is terminal. First leave the builtin, including the
+    // certified argument gate, then discard the stack at the boundary.
+    #[cfg(not(target_arch = "wasm32"))]
+    if matches!(result, Err(e) if e.class == EXC_KILL) {
+        scheduler::die_now(p);
     }
     // A BIF that returns (or raises) has taken its continuation: none stays pending past a
     // call that does not trap or wait (`Process::put_trap`).
@@ -5246,17 +5252,35 @@ pub(crate) fn call_entry(p: &mut Process, b: &BifEntry, args: &[Eterm]) -> BifRe
 }
 
 /// Calls a BIF by name from a Rust-native process, yielding through traps.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-process")))]
 pub fn call_by_name(h: &mut Proc, m: &str, f: &str, args: &[Eterm]) -> BifResult {
     let idx = lookup(atom::atom(m), atom::atom(f), args.len())
         .ok_or_else(|| Exc::error(Eterm::from_atom(abi::ATOM_UNDEF)))?;
-    loop {
-        match call(h.process(), idx, args) {
-            Err(e) if e.is_trap() => h.yield_now(),
-            Err(e) if e.class == EXC_WAIT => h.wait_bif(),
-            r => return r,
+    drive_bif(h, |p| call(p, idx, args))
+}
+
+/// Keep registry lookups, the builtin itself and all its thread-local
+/// accesses in a single step even when the caller retries it many times.
+#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-process")))]
+#[inline(never)]
+pub(crate) fn drive_bif(h: &mut Proc, mut attempt: impl FnMut(&mut Process) -> BifResult) -> BifResult {
+    use crate::asm_ctx::{drive, Step};
+    let ctx = h.process().ctx_ptr();
+    let mut resumed = false;
+    let step = |_| {
+        if resumed {
+            h.check_kill();
         }
-    }
+        let p = h.process();
+        p.yield_reason = match attempt(p) {
+            Err(e) if e.is_trap() => crate::process::Y_YIELD,
+            Err(e) if e.class == EXC_WAIT => crate::process::Y_WAIT,
+            answer => return Step::Done(answer),
+        };
+        resumed = true;
+        Step::Suspend
+    };
+    unsafe { drive(ctx, None, step) }
 }
 
 #[cfg(test)]

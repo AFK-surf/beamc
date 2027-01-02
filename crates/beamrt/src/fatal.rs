@@ -748,11 +748,16 @@ pub(crate) mod fail_next {
         static AT_LEAST: Cell<usize> = const { Cell::new(usize::MAX) };
     }
 
+    // As with account::allocations::active, the allocator can be inlined
+    // into any test body, including a frame that suspends. Never let it
+    // retain the address of a previous scheduler thread's injection flag.
+    #[inline(never)]
     pub(crate) fn arm(bytes: usize) {
         AT_LEAST.with(|a| a.set(bytes));
     }
 
     /// Whether an allocation of `bytes` fails now (disarming it).
+    #[inline(never)]
     pub(crate) fn take(bytes: usize) -> bool {
         AT_LEAST
             .try_with(|a| bytes >= a.get() && a.replace(usize::MAX) != usize::MAX)

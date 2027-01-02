@@ -78,6 +78,7 @@ dependencies = [
  "allocator-api2",
  "beamc-core",
  "beamc-wasm-abi",
+ "beamrt",
  "fips204",
  "hashbrown",
  "libc",

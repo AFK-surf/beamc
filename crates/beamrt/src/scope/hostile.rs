@@ -476,14 +476,10 @@ pub(super) fn ballast(h: &mut Proc, n: usize) -> Vec<u8> {
 
 /// Calls `entry` and waits for its answer.
 pub(super) fn call(h: &mut Proc, entry: &BifEntry, args: &[Eterm]) -> BifResult {
-    loop {
+    bif::drive_bif(h, |p| {
         crate::account::unasked::anew();
-        match bif::call_entry(h.process(), entry, args) {
-            Err(e) if e.is_trap() => h.yield_now(),
-            Err(e) if e.class == bif::EXC_WAIT => h.wait_bif(),
-            answer => return answer,
-        }
-    }
+        bif::call_entry(p, entry, args)
+    })
 }
 
 pub(super) fn builtin(name: &str) -> &'static BifEntry {
@@ -939,8 +935,12 @@ pub(super) fn alone(name: &str) -> bool {
     command.args(["--exact", &format!("scope::{name}"), "--nocapture"]).env(ALONE, "1").env("MALLOC_ARENA_MAX", "1");
     // What a thread's own bins keep counts as taken.
     command.env("GLIBC_TUNABLES", "glibc.malloc.tcache_count=0");
-    let out = command.output().unwrap();
-    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let out = if name.starts_with("fuzz::") {
+        super::fuzz::record_cases(&mut command)
+    } else {
+        command.output().unwrap()
+    };
+    assert!(out.status.success(), "{name}: {}\n{}{}", out.status, String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     false
 }
 

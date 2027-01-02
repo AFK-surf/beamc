@@ -192,10 +192,12 @@ crate::os_thunk!(
 /// The native entry of a scope's process.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) extern "C" fn runner_entry(ctx: *mut ProcessCtx) -> u64 {
-    while unsafe { beamrt_rt_scope_step(ctx) } == 0 {
-        unsafe { asm_ctx::beamrt_ctx_switch_out(ctx) };
-    }
-    Eterm::NORMAL.0
+    use asm_ctx::Step;
+    let step = |_| match unsafe { beamrt_rt_scope_step(ctx) } {
+        0 => Step::Suspend,
+        _ => Step::Done(Eterm::NORMAL.0),
+    };
+    unsafe { asm_ctx::drive(ctx, None, step) }
 }
 
 impl Runner {
@@ -231,6 +233,10 @@ impl Runner {
             };
             if let Some((_, pr)) = next {
                 p.ctx.reds_left -= self.turn(p, pr, worked);
+                #[cfg(not(target_arch = "wasm32"))]
+                if !current_scheduler(p).continue_turn() {
+                    return Some(Y_YIELD);
+                }
             } else if self.ending.is_none() {
                 // What the processes let go of in this turn: nothing brings the scope back for it.
                 crate::ets::pterm::reap(scope);
@@ -462,7 +468,7 @@ pub(crate) mod tests {
     pub(crate) const MB: u64 = 1 << 20;
 
     pub(crate) fn body(f: impl FnOnce(&mut Proc) + Send + 'static) -> Entry {
-        Entry::Rust(Some(Box::new(f)))
+        Entry::rust(Box::new(f))
     }
 
     /// Runs `f` as a process of the root scope, whose failure is the test's.
@@ -924,11 +930,10 @@ pub(crate) mod tests {
         extern "C" fn hibernate(ctx: *mut ProcessCtx) -> u64 {
             let p = unsafe { from_ctx(ctx) };
             scheduler::recv_wait_body(p, 60_000);
-            unsafe { asm_ctx::beamrt_ctx_switch_out(ctx) };
+            unsafe { asm_ctx::suspend(ctx) };
             let p = unsafe { from_ctx(ctx) };
             p.yield_reason = Y_HIBERNATE;
-            unsafe { asm_ctx::beamrt_ctx_switch_out(ctx) };
-            unreachable!("hibernate discarded the stack");
+            unsafe { asm_ctx::discard(ctx) }
         }
 
         owner(|h| {
