@@ -11173,4 +11173,82 @@ noncomputable def midHopSyncAt_of_quietClose_relR
         hpairNoWait hpairNoBoot htgtQ hsrcQ hsrcNQ (hpairPW hsrc) hstop
       exact quietCloseRel_append hsegD hrawQ hcl)
 
+/-- **Any non-quiet `Runtime.callBif` remains non-quiet under `drainProc`** (unconditional:
+`pureOutcome` is independent of `drainProc`, so the `none` branch still emits `BifRequest.event`). -/
+theorem callBif_nonquiet_drain
+    {runtime : Runtime World} {proc proc' : Process World}
+    {callerMod modAtom funAtom : Nat} {args : List FullVal}
+    {out : Spec.BifOutcome} {tr : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hne : eraseInternalEvents tr ≠ [])
+    (hc : runtime.callBif proc callerMod modAtom funAtom args = (out, proc', tr)) :
+    ∃ outD proc'D trD,
+      runtime.callBif (drainProc proc pending w') callerMod modAtom funAtom args =
+        (outD, proc'D, trD) ∧
+      eraseInternalEvents trD ≠ [] := by
+  have hba : runtime.bifArgs (drainProc proc pending w') modAtom funAtom args =
+      runtime.bifArgs proc modAtom funAtom args := by
+    unfold Runtime.bifArgs bitstringSizeArgs
+    cases args with
+    | nil => rfl
+    | cons a rest =>
+      cases a <;> cases rest <;> simp [drainProc]
+  unfold Runtime.callBif Runtime.bifCall Runtime.bifStep at hc ⊢
+  rw [hba]
+  cases hp : pureOutcome runtime.atomNames modAtom funAtom
+      (runtime.bifArgs proc modAtom funAtom args) with
+  | some outcome =>
+    rw [hp] at hc
+    simp only [Prod.mk.injEq] at hc
+    obtain ⟨_, _, rfl⟩ := hc
+    simp [eraseInternalEvents] at hne
+  | none =>
+    exact ⟨_, _, _, rfl, by simp [eraseInternalEvents, BifRequest.event]⟩
+
+/-- Prepending a non-quiet trace prefix to a `.next` step yields a non-quiet `.next` step. -/
+theorem eraseInternalEvents_prepend_ne {a ev : Trace}
+    {x : TracedStep (FullMachine.State World)} {s : FullMachine.State World}
+    (ha : eraseInternalEvents a ≠ [])
+    (h : TracedStep.prepend a x = .next ev s) :
+    eraseInternalEvents ev ≠ [] := by
+  cases x with
+  | next b s' =>
+    simp only [TracedStep.prepend, TracedStep.next.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rw [eraseInternalEvents_append]
+    intro heq
+    exact ha (List.append_eq_nil_iff.mp heq).1
+  | done _ _ => simp [TracedStep.prepend] at h
+  | blocked _ _ => simp [TracedStep.prepend] at h
+  | stuck => simp [TracedStep.prepend] at h
+
+/-- **Every quiet `.next` step on `target` commutes with `drainState` under `resumeStep`
+whenever `target` does not emit a quiet `.blocked` step.** -/
+theorem resumeStep_drain_of_quiet
+    {step : Opt.FullPassSound.StepFn (FullMachine.State World)}
+    {x y : FullMachine.State World} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hnotBlk : ∀ ev' y', step x ≠ .blocked ev' y')
+    (hcomm : ∀ x' y' ev', step x' = .next ev' y' → eraseInternalEvents ev' = [] →
+      step (drainState x' pending w') = .next ev' (drainState y' pending w') ∧
+      y'.process.pid = x'.process.pid ∧
+      y'.process.world = x'.process.world)
+    (hnext : resumeStep step x = .next ev y)
+    (hq : eraseInternalEvents ev = []) :
+    resumeStep step (drainState x pending w') = .next ev (drainState y pending w') ∧
+    y.process.pid = x.process.pid ∧
+    y.process.world = x.process.world := by
+  unfold resumeStep at hnext ⊢
+  cases hs : step x with
+  | next ev' y' =>
+    rw [hs] at hnext
+    simp only [TracedStep.next.injEq] at hnext
+    obtain ⟨rfl, rfl⟩ := hnext
+    obtain ⟨hD, hp, hw⟩ := hcomm x y ev hs hq
+    rw [hD]
+    exact ⟨rfl, hp, hw⟩
+  | blocked ev' y' => exact absurd hs (hnotBlk ev' y')
+  | done _ _ => rw [hs] at hnext; cases hnext
+  | stuck => rw [hs] at hnext; cases hnext
+
 end BeamcProofs.Top.CutEndToEndSync
