@@ -2158,6 +2158,18 @@ private theorem bsStart_barrier_key_op_bv {ds pa : alloc.vec.Vec BeamcCore.Opt.s
       have := ho_none ho1; subst this; simp at hkey
     · simp at hkey
 
+private theorem callDirect_barrier_key_op_bv {ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {fn : Std.U32} {xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : Option BeamcCore.Opt.ssa.BlockId}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (hkey : certcheck_mach.path_check.barrier_key (.CallDirect ds fn xs t) = ok (some key)) :
+    key.1 = certcheck_mach.path_check.B_CALL_DIRECT := by
+  unfold certcheck_mach.path_check.barrier_key at hkey
+  obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+  obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+  obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+  have hk := Option.some.inj (Result.ok_injective hkey)
+  rw [← hk]
+
 private theorem not_mapGet_taken_bv
     {ar ar' ara arb : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
@@ -3437,33 +3449,26 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
       intro ds1 pa1 t1 heq; subst heq
       obtain ⟨tne, -, -, -⟩ := prim_handler_ok S.struct small h2.hsb hins
       exact not_mapGet_taken_bv hrow (by rw [h2.hbu]; exact h2.hsb) hins huses hsy hsym hkind hkey hpb hexit hlen_tk tne
+    have hop_eq_key : op = key.1 := by
+      obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
+      rw [hbz] at hb1; exact (Option.some.inj hb1 ▸ hbop)
     have notBs : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .BsStartMatch pa1 (some t1)) := by
       intro ds1 pa1 t1 hbs
-      obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
-      rw [hbz] at hb1; cases hb1
       have hins_eq : ins = .Prim ds1 .BsStartMatch pa1 (some t1) := Option.some.inj (hins.symm.trans hbs)
       have hkey' := hkey; rw [hins_eq] at hkey'
-      have h13 : op = certcheck_mach.path_check.B_BS_START := hbop.trans (bsStart_barrier_key_op_bv hkey')
+      have h13 : op = certcheck_mach.path_check.B_BS_START := hop_eq_key.trans (bsStart_barrier_key_op_bv hkey')
       exact absurd (by simpa [certcheck_mach.path_check.B_BS_START, mach_verify.segprod.B_BS_START] using h13) nbs
     have notPrim : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .MapGetElements pa1 (some t1)) :=
       fun ds1 pa1 t1 hpr => hnotMap ds1 pa1 t1 (Option.some.inj (hins.symm.trans hpr))
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := (raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais).resolve_right
       (by
         rintro (⟨ds1, fn1, xs1, t1, he, -⟩ | ⟨ds1, pa1, t1, hpr⟩ | ⟨ds1, pa1, t1, hbs⟩)
-        · obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
-          rw [hbz] at hb1; cases hb1
-          have hins_eq : ins = .CallDirect ds1 fn1 xs1 t1 := Option.some.inj (hins.symm.trans he)
+        · have hins_eq : ins = .CallDirect ds1 fn1 xs1 t1 := Option.some.inj (hins.symm.trans he)
           have hkey' := hkey; rw [hins_eq] at hkey'
-          have h1 : key.1 = certcheck_mach.path_check.B_CALL_DIRECT := by
-            unfold certcheck_mach.path_check.barrier_key at hkey'
-            obtain ⟨_, -, hkey'⟩ := (bind_eq_ok _ _ _).mp hkey'
-            obtain ⟨_, -, hkey'⟩ := (bind_eq_ok _ _ _).mp hkey'
-            obtain ⟨_, -, hkey'⟩ := (bind_eq_ok _ _ _).mp hkey'
-            have hk := Option.some.inj (Result.ok_injective hkey')
-            rw [← hk]
+          have h1 : key.1 = certcheck_mach.path_check.B_CALL_DIRECT := callDirect_barrier_key_op_bv hkey'
           exact absurd (by
             simpa [certcheck_mach.path_check.B_CALL_DIRECT, mach_verify.segprod.B_CALL_DIRECT] using
-              hbop.trans h1) nd
+              hop_eq_key.trans h1) nd
         · exact absurd hpr (notPrim ds1 pa1 t1)
         · exact absurd hbs (notBs ds1 pa1 t1))
     obtain rfl := Option.some.inj (hins0.symm.trans hins)
