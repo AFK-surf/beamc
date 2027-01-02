@@ -3094,4 +3094,191 @@ theorem walkRun_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
     have h1 := src_block_notStartRd hblk hnb_o hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne hbp_ne h0a
     exact ih h1
 
+/-- Along any deterministic `ContStep body` run, if `s0 ->* s1` and `s0 ->* s2` with `s2` unable
+to take another `ContStep`, then `s1 ->* s2`. -/
+private theorem contStep_subchain {α β : Type} {body : α → Result (ControlFlow α β)}
+    {s0 s1 s2 : α}
+    (h1 : Relation.ReflTransGen (ContStep body) s0 s1)
+    (h2 : Relation.ReflTransGen (ContStep body) s0 s2)
+    (hstop : ∀ x, ¬ ContStep body s2 x) :
+    Relation.ReflTransGen (ContStep body) s1 s2 := by
+  induction h1 generalizing s2 with
+  | refl => exact h2
+  | @head a b hab rest ih =>
+    rcases Relation.ReflTransGen.cases_head h2 with rfl | ⟨c, hac, rest2⟩
+    · exact (hstop b hab).elim
+    · have : b = c := by
+        have e := Result.ok_injective (hab.symm.trans hac)
+        exact ControlFlow.cont.inj e
+      subst this
+      exact ih rest2
+
+/-- From any `SrcRows` position inside a block (or at the start of a block), `NotStartRd` is
+preserved to the end of `src_walk` (`xe`). -/
+theorem srcRows_notStartRd_to_end {X : CutCtx World} {pi : Std.Usize} {b0 b k : Nat}
+    {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 psS : certcheck_mach.path_check.P}
+    {wS0 : Std.U64} {xe : WSt} {ye}
+    (sy : SrcRows X pi b0 arS0 psS0 wS0 b k arS psS)
+    (hne : X.cert.cut.paths.val[pi.val].f_blocks.val ≠ [])
+    (chE : Relation.ReflTransGen
+      (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]))
+      (arS0, psS0, wS0, certcheck_mach.path_check.SrcOut.Bad certcheck.CC_END, 0#usize, true) xe)
+    (last : walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] xe = ok (done ye))
+    (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e)
+    (hne_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
+      ∀ r0, bar.results.val[0]? = some r0 → r0.val ≠ BeamcProofs.SsaSym.NONE)
+    (hlen_res : ∀ (ps : certcheck_mach.path_check.P) bar, ps.bars.val[ps.next_bar.val]? = some bar →
+      bar.results.val ≠ [])
+    (hres_ne : ∀ ar1 px ps1 key w1 r ar2 ps2 w2,
+      certcheck_mach.path_check.pair_barrier ar1 X.f px ps1 key w1 = ok (some r, ar2, ps2, w2) →
+      ∀ x ∈ r.val, x.val ≠ BeamcProofs.SsaSym.NONE)
+    (hdefs_lt : ∀ (ps : certcheck_mach.path_check.P) (d : BeamcCore.Opt.ssa.ValId),
+      d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+    (hdefs_ne : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 X.f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.2.val ≠ BeamcProofs.SsaSym.NONE)
+    (hintern_ne : ∀ ar2 n i4 a',
+      ssa_sym.sym.Arena.intern ar2 n = ok (i4, a') → i4.val ≠ BeamcProofs.SsaSym.NONE)
+    (hbp_ne : ∀ ar1 f px ps1 bu i2 w1 t a ar2 ps3 w2,
+      certcheck_mach.path_check.src_term ar1 f px ps1 bu i2 w1 = ok (.Edge t a, ar2, ps3, w2) →
+      ∀ x ∈ a.val, x.val ≠ BeamcProofs.SsaSym.NONE)
+    {v : Nat} (h0 : NotStartRd psS v) : NotStartRd xe.2.1 v := by
+  obtain ⟨_, _, ⟨he, -⟩ | ⟨arB, psB, wB, out, bi, h1, hbk, h⟩⟩ := sy
+  · exact absurd he hne
+  have hrest := rtg_to_last h1 chE last
+  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨wS, kk, sb, arm, fr, bu, hbu, hsb, harm, hfr, rows, rfl⟩
+  · exact walkRun_notStartRd hrest nb hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne hbp_ne h0
+  · rcases Relation.ReflTransGen.cases_head hrest with rfl | ⟨y, hs, rest⟩
+    · exact absurd (last_not_going last rfl hbk) id
+    have hnb_o : ∀ e, y.2.2.2.1 ≠ .Bad e := step_nb hs rest nb
+    obtain ⟨-, -, o, more, ar1, ps1, w1, bi1, hblk, -, rfl⟩ := walk_cont hs
+    obtain ⟨b', ps2, body, tail⟩ := src_block_spec hblk hnb_o
+    obtain ⟨_, arm', sb', fr', nfail, arR, psR, wR, left, k1, hb', harm', hsb', hfr', -, chain, hstop, hmid⟩ := body
+    have hbeq : b' = bu := by
+      apply UScalar.eq_of_val_eq
+      rw [hb', hbu]
+      simpa using hbk
+    subst hbeq
+    have hsb_eq : sb' = sb := Option.some.inj (hsb'.symm.trans hsb)
+    subst hsb_eq
+    have harm_eq : arm' = arm := Option.some.inj (harm'.symm.trans harm)
+    subst harm_eq
+    have hfr_eq : fr' = fr := Result.ok_injective (hfr'.symm.trans hfr)
+    subst hfr_eq
+    have htail_rows := contStep_subchain rows chain (fun x hx => by
+      obtain ⟨hklt, hln, -⟩ := blk_cont hx
+      rcases hstop with hge | hne_l
+      · omega
+      · exact hne_l hln)
+    have hps2 : NotStartRd ps2 v := by
+      rcases hmid with ⟨hl, -, rfl, -⟩ | ⟨hl, -, ps3, st3, ⟨i2, -, hterm⟩, -, rfl⟩
+      · rcases Relation.ReflTransGen.cases_tail htail_rows with e | ⟨mid, hpre, hlast⟩
+        · simp only [Prod.mk.injEq] at e
+          rw [e.2.1]; exact h0
+        · rcases mid with ⟨arM, psM, wM, kM, lM⟩
+          obtain ⟨_, hlm, takes, r, arX, psX, wX, leftX, stX, kX, -, hrow, hleft, -, -, heq⟩ :=
+            blk_cont hlast
+          simp only [Prod.mk.injEq] at heq
+          obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := heq
+          have hmid0 : NotStartRd psM v :=
+            blkRun_notStartRd hpre rfl hlm hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne h0
+          have hleft' : certcheck_mach.path_check.row_left r = ok (some o) := by
+            rwa [hl] at hleft
+          cases takes
+          · cases r with
+            | Next => simp [certcheck_mach.path_check.row_left] at hleft'
+            | Bad e =>
+              simp only [certcheck_mach.path_check.row_left, Result.ok.injEq, Option.some.injEq] at hleft'
+              exact absurd hleft'.symm (hnb_o _)
+            | Left t a => exact (BeamcProofs.SsaSym.Ext.src_row_not_left hrow).elim
+          · cases r with
+            | Next => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
+            | Bad e =>
+              simp only [certcheck_mach.path_check.row_left, Result.ok.injEq, Option.some.injEq] at hleft'
+              exact absurd hleft'.symm (hnb_o _)
+            | Left t a =>
+              simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf] using notStartRd_of_src_row_taken hrow hmid0
+      · have hpsR : NotStartRd psR v :=
+          blkRun_notStartRd htail_rows rfl hl hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne h0
+        rcases tail with ⟨t, a, ho_eq, _⟩ | ⟨hxr, -, rfl⟩
+        · rw [ho_eq] at hterm
+          rcases (BeamcProofs.SsaSym.Ext.src_term_edge hterm hsb).2 with hj | hsw | ⟨args, htd⟩
+          · simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf] using
+              src_term_edge_notStartRd hsb (.inl hj) hterm hpsR
+          · simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf] using
+              src_term_edge_notStartRd hsb (.inr hsw) hterm hpsR
+          · unfold certcheck_mach.path_check.src_term at hterm
+            obtain ⟨sb', hsb', hterm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hterm
+            obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb'
+            have heq : X.f.blocks.val[bu.val]'lt = sb :=
+              Option.some.inj ((List.getElem?_eq_getElem lt).symm.trans hsb)
+            obtain ⟨_, -, hterm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hterm
+            obtain ⟨⟨_, arS'⟩, -, hterm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hterm
+            cases hov : arS'.overflow
+            case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov hterm) (fun e => by cases Result.ok_injective e)
+            replace hterm := BeamcProofs.SsaSym.Ext.iteB_f hov hterm
+            have hn : (X.f.blocks.val[bu.val]'lt).term = .TailCallDirect X.f.id args := by rw [heq, htd]
+            rw [hn] at hterm; dsimp only at hterm
+            obtain ⟨b1, -, hterm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hterm
+            cases hb1 : b1
+            case true =>
+              have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t hb1 hterm)
+              simp at e
+            replace hterm := BeamcProofs.SsaSym.Ext.iteB_f hb1 hterm
+            obtain ⟨ts, hts, hterm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hterm
+            simp only [ssa_sym.ssa.term_sym] at hts
+            obtain ⟨vts, -, hts⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hts
+            ok_inj hts; subst hts; dsimp only at hterm
+            split at hterm
+            · have e := Result.ok_injective hterm; simp only [Prod.mk.injEq] at e; cases e.1
+            · obtain ⟨_, -, hterm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hterm
+              have e := Result.ok_injective hterm
+              simp only [Prod.mk.injEq] at e
+              simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, e.2.2.1] using hpsR
+        · rcases hxr with ⟨t, ho_eq⟩ | ⟨c, r, ho_eq⟩
+          · rw [ho_eq] at hterm
+            by_cases hlt : BeamcProofs.SsaSym.Ext.LeftTerm sb.term
+            · obtain ⟨_, _, _, _, _, _, hpb, -, -, -⟩ := BeamcProofs.SsaSym.Ext.src_term_left hterm hsb hlt
+              obtain ⟨_, _, hp_eq⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
+              simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp_eq] using hpsR
+            · obtain ⟨_, _, -, -, -, -, -, hps_eq, -⟩ := BeamcProofs.SsaSym.Ext.src_term_exit hterm hsb hlt
+              simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hps_eq] using hpsR
+          · rw [ho_eq] at hterm
+            obtain ⟨_, _, _, -, -, -, -, -, -, hps_eq⟩ := BeamcProofs.SsaSym.Ext.src_term_raise hterm hsb
+            simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hps_eq] using hpsR
+    have hps1 : NotStartRd ps1 v := by
+      rcases tail with ⟨t, a, rfl, ⟨-, -, -, hbp⟩ | ⟨-, -, rfl⟩⟩ | ⟨-, -, rfl⟩
+      · exact bind_params_notStartRd hbp
+          (fun x hx => by
+            rcases hmid with ⟨hl, -, rfl, -⟩ | ⟨_, -, ps3, st3, ⟨i2, -, hterm⟩, -, rfl⟩
+            · rcases Relation.ReflTransGen.cases_tail chain with e | ⟨mid, -, hlast⟩
+              · simp only [Prod.mk.injEq] at e; rw [e.2.2.2.2] at hl; simp at hl
+              · rcases mid with ⟨arM, psM, wM, kM, lM⟩
+                obtain ⟨_, -, takes, r, _, _, _, _, _, _, -, hrow, hleft, -, -, heq⟩ := blk_cont hlast
+                simp only [Prod.mk.injEq] at heq
+                obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := heq
+                have hleft' : certcheck_mach.path_check.row_left r = ok (some (.Edge t a)) := by
+                  rwa [hl] at hleft
+                cases takes
+                · cases r with
+                  | Next => simp [certcheck_mach.path_check.row_left] at hleft'
+                  | Bad e => simp [certcheck_mach.path_check.row_left] at hleft'
+                  | Left t' a' => exact (BeamcProofs.SsaSym.Ext.src_row_not_left hrow).elim
+                · cases r with
+                  | Next => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
+                  | Bad e => simp [certcheck_mach.path_check.row_left] at hleft'
+                  | Left t' a' =>
+                    simp only [certcheck_mach.path_check.row_left, Result.ok.injEq, Option.some.injEq,
+                      certcheck_mach.path_check.SrcOut.Edge.injEq] at hleft'
+                    obtain ⟨_, rfl⟩ := hleft'
+                    obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, _, _, -, -, -, ha_empty⟩ :=
+                      BeamcProofs.SsaSym.Ext.src_row_taken hrow
+                    simp [BeamcProofs.Ssa.deref_val, ha_empty] at hx
+            · exact hbp_ne arR X.f X.cert.paths.val[pi.val] psR bu i2 wR t a ar1 ps3 w1 hterm x
+                (by simpa [BeamcProofs.Ssa.deref_val] using hx))
+          hps2
+      · exact hps2
+      · exact hps2
+    exact walkRun_notStartRd rest nb hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne hbp_ne hps1
+
 end BeamcProofs.CertCheck.CutWalk
