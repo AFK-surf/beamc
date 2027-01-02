@@ -7689,6 +7689,7 @@ mod path_check {
         ps.env.resize(f.val_types.len(), NONE);
         ps.readable.resize(f.val_types.len(), false);
         mark_readable(f, k, &mut ps.readable);
+        let start_rd = ps.readable.clone();
         // Start facts: a fixnum fact on a value is the tag-test literal on its word.
         start_facts(ar, &c.inv[ci].facts, &mut ps.lits);
         // Barrier results: `Val(dst)` of the src row each tgt barrier is paired with.
@@ -7744,6 +7745,9 @@ mod path_check {
                 if ps.next_bar != ps.bars.len() || ps.next_dec != px.decisions.len() || ps.next_pair != px.pairs.len() {
                     return CC_SYNC;
                 }
+                if !src_projs_start_ok(&ps, &start_rd) {
+                    return CC_SYNC;
+                }
                 return match end {
                     Some(e) => {
                         let c = exit_ok(ar, &ps, &t, &e, work);
@@ -7760,6 +7764,9 @@ mod path_check {
                 if ps.next_bar != ps.bars.len() || ps.next_dec != px.decisions.len() || ps.next_pair != px.pairs.len() {
                     return CC_SYNC;
                 }
+                if !src_projs_start_ok(&ps, &start_rd) {
+                    return CC_SYNC;
+                }
                 return match end {
                     Some(e) => {
                         let c = raise_ok(ar, &ps, class, reason, &e, work);
@@ -7774,6 +7781,9 @@ mod path_check {
             }
         };
         if ps.next_bar != ps.bars.len() || ps.next_dec != px.decisions.len() || ps.next_pair != px.pairs.len() {
+            return CC_SYNC;
+        }
+        if !src_projs_start_ok(&ps, &start_rd) {
             return CC_SYNC;
         }
         // 3. End at a cut.
@@ -8338,6 +8348,28 @@ mod path_check {
             ss += 1;
         }
         out
+    }
+
+    /// Every barrier-keyed projection (`at != NONE`) whose object value was readable from the
+    /// start contract must keep `env[u] == NONE && readable[u] == true` through the end of
+    /// `src_walk`. Because `readable` only transitions `true -> false` and both `clear_defs` and
+    /// `join_row` clear `readable[u] = false`, this guarantees no row or edge redefined `u` before
+    /// the barrier step, so `term_val_lookup` never reads a stale start-contract `.Val(u)` node.
+    fn src_projs_start_ok(ps: &P, start_rd: &[bool]) -> bool {
+        let mut i = 0;
+        while i < ps.src_projs.len() {
+            let p = ps.src_projs[i];
+            if p.at != NONE {
+                let u = p.obj as usize;
+                if u < start_rd.len() && start_rd[u] {
+                    if u >= ps.env.len() || ps.env[u] != NONE || u >= ps.readable.len() || !ps.readable[u] {
+                        return false;
+                    }
+                }
+            }
+            i += 1;
+        }
+        true
     }
 
     fn apply_src_projs(ar: &mut Arena, st: &mut MState, ps: &mut P, at: u32) {
