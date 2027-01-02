@@ -244,8 +244,8 @@ private theorem tramp_rerr_facts {p : mach_verify.segprod.Prod} {mf : BeamcCore.
   have hcf : ∃ f n, mf.ops.val[pos.val]? = some (.CallFunc f n) := by
     cases mo0 with
     | CallFunc f n =>
-      obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo0
-      exact ⟨f, n, List.getElem?_eq_getElem lt⟩
+      obtain ⟨lt, hm_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmo0
+      exact ⟨f, n, hm_eq ▸ List.getElem?_eq_getElem lt⟩
     | _ => simp at hpk; subst hpk; cases hp
   exact ⟨hcf, l_rerr, op_at hi3 hmo2, hi7⟩
 
@@ -327,7 +327,7 @@ theorem tramp_not_boundary (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j 
       rw [f3, p3, atj]; exact hlab
     by_cases hk3 : k = j + 3
     · subst hk3
-      have hcut_l := (CL _ hlt e he).2 l_rerr' (by rw [f3] at hpc; rw [← hpc, p3]; exact hlab_at_mf)
+      have hcut_l := (CL _ hlt e he).2 l_rerr' (by rw [f3] at hpc ⊢; rw [← hpc, p3]; exact hlab_at_mf)
       rw [f3] at hcut_l
       obtain ⟨cc, hcc, hne⟩ := hcut_l
       exact hne (Result.ok_injective (hcc.symm.trans hcut_none))
