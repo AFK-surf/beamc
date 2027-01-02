@@ -9155,8 +9155,8 @@ private theorem invokeResolved_mailbox_eq_of_quiet
               cases hw : s.frame.regs.writeMany (d :: d2 :: ds2) [val] with
               | none => simp at hb
               | some regs =>
-                simp only [TracedStep.next.injEq] at hb
-                exact congrArg (fun x => x.process.mailbox) hb.2.symm
+                cases hb
+                rfl
 
 private theorem invokeExport_mailbox_eq_of_quiet
     {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
@@ -9290,11 +9290,15 @@ theorem fullSsa_step_drain_of_quiet
                     obtain ⟨_, b2, hb2, _⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
                     simpa [FullMachine.State.charge] using unwind_mailbox_eq hb2
                   · rw [if_neg hlen] at hnext
-                    cases hfun : p.funs m idx <;> simp [hfun] at hnext
-                    · obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
+                    cases hfun : p.funs m idx with
+                    | none =>
+                      simp [hfun] at hnext
+                      obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
                       obtain ⟨_, b2, hb2, _⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
                       simpa [FullMachine.State.charge] using unwind_mailbox_eq hb2
-                    · by_cases hsig : _ = _
+                    | some entry =>
+                      simp only [hfun] at hnext
+                      by_cases hsig : entry.signature = ⟨arity, caps.length⟩
                       · simp only [hsig, ↓reduceIte, FullMachine.enterCall, TracedStep.prepend] at hnext
                         cases mode <;> simp only [TracedStep.next.injEq] at hnext <;>
                           first | (obtain ⟨-, rfl⟩ := hnext; rfl) | (cases hs : _ <;> simp [hs] at hnext; obtain ⟨-, rfl⟩ := hnext; rfl)
@@ -9330,10 +9334,11 @@ theorem fullSsa_step_drain_of_quiet
           repeat (first
             | rfl
             | (exact unwind_mailbox_eq hnext)
-            | (cases hnext; rfl)
             | (obtain ⟨-, rfl⟩ := hnext; rfl)
+            | (cases hnext; rfl)
             | (simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext)
             | (split at hnext <;> (try simp at hnext) <;> (try rfl)))
+          all_goals first | rfl | exact unwind_mailbox_eq hnext | (cases hnext; rfl)
       have hst : drainState s' pending w' =
           { s' with process := { pid := s'.process.pid, reds := s'.process.reds, heap := s'.process.heap, mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending, world := w' } } := by
         simp [drainState, drainProc, hmb]
