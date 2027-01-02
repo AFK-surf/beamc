@@ -1419,8 +1419,7 @@ theorem bsStart_machine_half
     (S : BeamcProofs.RouteB.Checker.WholeStep.ProgStat P BeamcProofs.Sim.F0.AbiWitness.abiReal row sigs)
     (r : BeamcProofs.RouteB.Checker.WholeStep.RunStat R)
     {g : Nat} (hg : g < P.nfun)
-    {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core.mach.Cond → Bool}
-    (cs : BeamcProofs.RouteB.Checker.RunGuard.CodeStatic P.prog P.tbl dep fl)
+    {dep : Nat → Nat → Bool}
     (here : ∀ m, BeamcProofs.Top.InLen R.T.len m →
       (R.T.st m).outcome = .running → BeamcProofs.RouteB.Checker.StoreRun.RunHere P dep (R.T.st m))
     {c k0 i : Nat} {k k' : Nat × Nat} {ev : List (BeamcProofs.RouteB.Checker.CutWhole.semM P BeamcProofs.Sim.F0.AbiWitness.abiReal).Ev}
@@ -1540,7 +1539,7 @@ theorem bsStart_landed_bundle
   have F := S.fn g hg
   obtain ⟨-, -, -, -, -, eF⟩ := S.shared g hg
   have fk : (R.T.st k.1).func = g := A.pos.1.trans eF
-  obtain ⟨coll, next, sem, _⟩ := bsStart_row_abi S
+  have ⟨_, next, sem, _⟩ := bsStart_row_abi S
   have br := r.branch S hg trav hop hI ⟨p, hp, hx⟩
   have cb := BeamcProofs.RouteB.Checker.CallContract.rowSat_callBack sat next hereS.extra
   have nf := bsStart_not_atFail hcop hri fE pE
@@ -1577,7 +1576,7 @@ theorem bsStart_landed_bundle
 /-- Final `StepArm.resume_arm` wrapper producing the exact `StepFacts.bsStart` conclusion. -/
 theorem out_bsStart_finish
     {P : BeamcProofs.RouteB.Checker.CutWhole.WProg World}
-    {row : MachEv.AbiRow} {sigs : BeamcProofs.SsaSym.Sigs}
+    {row : MachEv.AbiRow}
     {R : BeamcProofs.RouteB.Checker.CutWhole.WRun P BeamcProofs.Sim.F0.AbiWitness.abiReal}
     {g c k0 i : Nat} {k k' : Nat × Nat} {π : Nat → Nat}
     {ev : List (BeamcProofs.RouteB.Checker.CutWhole.semM P BeamcProofs.Sim.F0.AbiWitness.abiReal).Ev}
@@ -1758,5 +1757,28 @@ theorem bsStart_fullRepr_bitstring_iff {arch : MachEv.Arch} {abi : MachEv.Abi} {
   rcases ht h1 with hbs | ⟨addr, ha⟩
   · exact hbs
   · exact absurd ha (fullRepr_ne_matchCtx hv addr)
+
+/-- At a `CallRt .BsStartMatch` step, `bs_call` yields a `B_BS_START` barrier with `imm = []`,
+`roots = []`, `args = [nBin, nMs]`, and `args.take (args.length - 1) = [nBin]`. -/
+theorem bsStart_call_shape
+    {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {pos start : Usize} {sp sp' : I64} {on_path on_path' : alloc.vec.Vec U32}
+    {first first' prev prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {n0 b : U32} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
+    {roots : alloc.vec.Vec opt_verify.seg.Loc} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .BsStartMatch n0) pos sp start on_path first prev sub =
+      ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier b imm args roots) ws),
+        p', ar', sp', on_path', first', prev', sub')) :
+    b = mach_verify.segprod.B_BS_START ∧
+    imm.val = [] ∧
+    roots.val = [] ∧
+    ∃ (r1 r2 : U8) (nMs nBin : U32) (ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena),
+      args.val = [nBin, nMs] ∧
+      args.val.take (args.val.length - 1) = [nBin] := by
+  obtain ⟨rfl, hbs⟩ := bsStart_step h
+  obtain ⟨_, himm, hroots, r1, r2, nMs, nBin, ar1, ar2, hargs, -⟩ := bs_call_nc_spec hbs
+  exact ⟨rfl, himm, hroots, r1, r2, nMs, nBin, ar1, ar2, hargs, (bsStart_args_drop_sp hargs).2.2.2.2⟩
 
 end BeamcProofs.RouteB.Checker.RtOutBs
