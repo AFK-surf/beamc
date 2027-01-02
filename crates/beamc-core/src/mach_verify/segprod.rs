@@ -2452,8 +2452,24 @@ fn resolver_handler_call_at(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool
         None => true,
         Some(_) => false,
     };
+    let rerr_not_stub = match stub_at(p, mf, l_rerr) {
+        None => true,
+        Some(_) => false,
+    };
     let h1_is_cut = cut_of(p, h1) != NONE;
-    cmp0_ok && call_ok && cmp1_ok && tramp_ok && h1 != NONE && h1_is_cut && !prop_block(p, mf, h1) && not_stub
+    let rerr_not_cut = cut_of(p, l_rerr) == NONE;
+    let chk_not_cut = cut_of(p, l_chk) == NONE;
+    cmp0_ok
+        && call_ok
+        && cmp1_ok
+        && tramp_ok
+        && h1 != NONE
+        && h1_is_cut
+        && rerr_not_cut
+        && chk_not_cut
+        && !prop_block(p, mf, h1)
+        && not_stub
+        && rerr_not_stub
 }
 
 /// Emits one `B_CALL_APPLY` barrier with `imm = [1]` (handler-edge mode) for a `try/catch`
@@ -3533,7 +3549,75 @@ fn returned_as_is(ops: &[MachOp], frame: u32, at: usize) -> bool {
 /// The function sees the exception of the call at `at`: the folded check follows (`check_follows`), or
 /// its own (`own_checked`).
 fn exc_checked(ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, frame: u32, k: u64, at: usize) -> bool {
-    check_follows(ops, labels, nblocks, cret, frame, k, at) || own_checked(ops, labels, cret, at) || arith_checked(ops, labels, nblocks, cret, frame, at)
+    check_follows(ops, labels, nblocks, cret, frame, k, at)
+        || own_checked(ops, labels, cret, at)
+        || arith_checked(ops, labels, nblocks, cret, frame, at)
+        || handler_checked(ops, labels, nblocks, cret, at)
+}
+
+fn is_apply_mfa(op: &MachOp) -> bool {
+    matches!(op, MachOp::CallRt { sym: RtSym::ApplyMfa, .. })
+}
+
+fn is_call_ind_of(op: &MachOp, r: u8) -> bool {
+    match op {
+        MachOp::CallInd { reg, .. } => *reg == r,
+        _ => false,
+    }
+}
+
+fn label_of(op: &MachOp) -> u32 {
+    match op {
+        MachOp::Label(l) => *l,
+        _ => NONE,
+    }
+}
+
+/// `CallRt ApplyMfa` at `pos` inside a `try/catch` handler: the cold trampoline redirects resolver
+/// failure (`0`) to `l_rerr: MovRI cret, THE_NON_VALUE; Jmp l_chk` and both paths converge at
+/// `Label(l_chk); CmpRI cret, THE_NON_VALUE; Jcc Eq, h1` into a non-propagation label `h1`.
+fn handler_tramp_at(ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, pos: usize) -> bool {
+    if pos + 6 >= ops.len() {
+        return false;
+    }
+    if !is_apply_mfa(&ops[pos])
+        || !is_cmp_value(&ops[pos + 1], cret, 0)
+        || !is_call_ind_of(&ops[pos + 3], cret)
+        || !is_cmp_value(&ops[pos + 5], cret, TERM_THE_NON_VALUE)
+    {
+        return false;
+    }
+    let l_rerr = eq_target(&ops[pos + 2]);
+    let l_chk = label_of(&ops[pos + 4]);
+    let h1 = eq_target(&ops[pos + 6]);
+    if l_rerr == NONE
+        || l_chk == NONE
+        || h1 == NONE
+        || (l_rerr as usize) < nblocks
+        || (l_chk as usize) < nblocks
+        || (l_rerr as usize) >= labels.len()
+    {
+        return false;
+    }
+    let lr = labels[l_rerr as usize];
+    if lr == NOPOS || lr + 2 >= ops.len() {
+        return false;
+    }
+    is_mov_value(&ops[lr + 1], cret, TERM_THE_NON_VALUE)
+        && jmp_target(&ops[lr + 2]) == l_chk
+        && not_prop(ops, labels, cret, h1)
+}
+
+/// Either `CallRt ApplyMfa` at `at` or its paired `CallInd cret` at `at` (with `ApplyMfa` at `at - 3`)
+/// is checked by the `try/catch` cold trampoline.
+fn handler_checked(ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, at: usize) -> bool {
+    if handler_tramp_at(ops, labels, nblocks, cret, at) {
+        true
+    } else if at >= 3 && is_call_ind_of(&ops[at], cret) {
+        handler_tramp_at(ops, labels, nblocks, cret, at - 3)
+    } else {
+        false
+    }
 }
 
 /// The call at `at` is a term `+` / `-` whose folded check follows the reloads (`restored_check`). What
@@ -5395,6 +5479,16 @@ mod tests {
             })
             .expect("handler branch");
         assert!(matches!(seg.steps[br_then as usize].kind, StepKind::End));
+        // Both CallRt ApplyMfa and CallInd must pass CALL-PROP-CHECK (`calls_checked`).
+        assert_eq!(refused(alloc::vec![m.ops.clone()]), None);
+        // Breaking the trampoline (wrong MovRI immediate) must be refused.
+        let mut bad_imm = m.ops.clone();
+        bad_imm[16] = MachOp::MovRI { dst: ri.rets[0], imm: 0 };
+        assert_eq!(refused(alloc::vec![bad_imm]), Some(0));
+        // Pointing h1 to a propagation block (`MovRI cret, nv`) must be refused.
+        let mut bad_prop = m.ops.clone();
+        bad_prop[12] = MachOp::MovRI { dst: ri.cret, imm: nv };
+        assert_eq!(refused(alloc::vec![bad_prop]), Some(0));
     }
 
     #[test]
