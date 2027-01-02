@@ -355,7 +355,7 @@ private theorem propFromLoop_ne_three_of_pastLabels
             have hxlt : x.val < mf.ops.val.length := by simpa [alloc.vec.Vec.len] using hlt_x
             obtain ⟨x1', hx1', hv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1 (Usize.add_spec (x := x) (y := 1#usize)
               (by have := mf.ops.property; omega))
-            have : x1.val = x.val + 1 := by
+            have : x'.val = x.val + 1 := by
               rw [Result.ok_injective (hx1.symm.trans hx1')]; simpa [h1v] using hv
             omega
       · simp at hx
