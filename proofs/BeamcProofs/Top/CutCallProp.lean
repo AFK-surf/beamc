@@ -757,7 +757,7 @@ theorem trampShapeAt_rerr {ops : Slice beamc_core.mach.MachOp} {labels : Slice S
     | _ =>
       have e : opt_verify.seg.NONE = i14 := Result.ok_injective (by simpa [mach_verify.segprod.jmp_target] using hi14)
       exact (hne_c (e.trans hi14_eq).symm).elim
-  refine ⟨atPos, by rw [← hi9v, sget hatPos], by rw [← add_val' hi11]; exact hlt11,
+  refine ⟨atPos, by rw [← hi9v, sget hatPos], by rw [show atPos.val + 2 = i11.val from (add_val' hi11).symm]; exact hlt11,
     ⟨mo7, by rw [show atPos.val + 1 = i13.val from (add_val' hi13).symm, sget hmo7], hb5⟩,
     by rw [show atPos.val + 2 = i11.val from (add_val' hi11).symm, sget hmo8, hjmp]⟩
 
