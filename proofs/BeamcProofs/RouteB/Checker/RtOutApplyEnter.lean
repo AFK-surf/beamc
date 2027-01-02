@@ -2017,7 +2017,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
       refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
       · rw [hkj9]; exact fun ⟨_, _, _, _, h⟩ => absurd h (by simp)
       · rw [hkj9]; exact hfn9.trans hfn_j1
-      · rw [hkj9]; dsimp only [trajOf] at hfr9; rw [hfr9]; exact hfr_j1
+      · rw [hkj9]; dsimp only [trajOf] at hfr9; exact (congrArg List.length hfr9).trans hfr_j1
       · rw [hkj9]; exact fun _ => False.elim (by exact absurd hH (by simp))
       · rw [hkj9]
         exact fun ⟨i0, hi0, hlt0, hres0, _⟩ => by
@@ -2026,7 +2026,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           · have hs0 := (MacroWindow.handler_state (τ := trajOf R) S.prod (hin'.le (by omega))
               (by omega : j < i0) (by omega : i0 < j + 9) atHR hzero_j).2.1
             dsimp only [trajOf] at hs0
-            obtain ⟨⟨c0, hcal0, -⟩, -⟩ := hres0
+            obtain ⟨⟨⟨c0, hcal0, -⟩, -⟩, -⟩ := hres0
             rw [hs0] at hcal0; cases hcal0
       · rw [hkj9]
         exact fun ⟨i0, hi0, hlt0, hHR0, _⟩ => by
@@ -2053,8 +2053,29 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         (Or.inl ⟨h_nt, ⟨trs, hs1, her'.trans (congrArg eraseInternalEvents hev_eq.symm)⟩, ?_⟩)
         (fun R' st2 res held hreg =>
           .inl ⟨.inr (BeamcProofs.CertCheck.BifReturn.callRaised_callBif rs hret_nv held), hreg⟩) ?_)
-      (fun _ => GcRun.entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcalS next sat_k homes
-        (fun h => by rw [coll] at h; cases h) stack.2.1 csrs)
+      (fun _ => by
+        have h_j1 : EntryCsr P abiReal (homeCsr P.arch P.prog (R.T.st (j + 1))) ks (R.T.st (j + 1)) :=
+          GcRun.entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcalS next sat_k homes
+            (fun h => by rw [coll] at h; cases h) stack.2.1 csrs
+        have hPP : RtOutResolver.Past P.prog (R.T.st (j + 1)) (R.T.st (j + 9)) :=
+          ⟨hfn9, hfr9, hout9, hent9, hproc9,
+            fun r hr => hregs9 r (by rw [e0]; exact hr),
+            fun a _ => by rw [hmem9],
+            by rw [x86] at hmem9 hregs9 hproc9 henv9 hfn9 hfr9 ⊢; exact MachEv.heapView_congr rfl rfl (by simp [hmem9]),
+            by simp [RtOutResolver.lim, hregs9, hproc9]⟩
+        rw [hkj9]
+        cases ks with
+        | nil => trivial
+        | cons K0 ks0 =>
+          obtain ⟨h1, h2⟩ := h_j1
+          have hhome : homeCsr P.arch P.prog (R.T.st (j + 9)) = homeCsr P.arch P.prog (R.T.st (j + 1)) := by
+            funext r
+            simp only [homeCsr, hfn9, hfr9, hsp9, hlo9, hmem9, hregs9]
+          rw [hhome]
+          refine ⟨⟨?_, ?_, ?_⟩, h2⟩
+          · exact h1.keep
+          · exact h1.root
+          · exact h1.move.congr fun _ _ _ _ => rfl)
     · exact stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [Ks.terms]; nofun) (by rw [Ks.terms]; rfl) sat_k
         ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩
         (fun a sa ka => ka) stack pk hst' (fun _ => hhd') free (.of_eq rfl) (fun _ _ => by exact ⟨rfl, rfl, rfl⟩)
