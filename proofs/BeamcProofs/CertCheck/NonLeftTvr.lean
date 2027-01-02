@@ -1928,6 +1928,12 @@ theorem src_term_edge_env_readable_frame {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Are
     replace h := BeamcProofs.SsaSym.Ext.iteB_f hov h
     have hn : (f.blocks.val[bu.val]'lt).term = .Switch val kind cs df da := by rw [heq, htm]
     rw [hn] at h; dsimp only at h
+    obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases hb1 : b1
+    case true =>
+      have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t hb1 h)
+      simp at e
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hb1 h
     obtain ⟨he, hr⟩ := src_switch_env_readable_eq h
     exact ⟨by simp [BeamcProofs.SsaSym.Ext.envOf, he], by rw [hr]⟩
 
