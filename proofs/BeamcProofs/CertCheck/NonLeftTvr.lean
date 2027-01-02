@@ -1041,4 +1041,48 @@ theorem barBinds_val_in_env {ps1 ps' : BeamcCore.CertCheck.certcheck_mach.path_c
   rw [hb.binds.1, ← hdv]
   exact foldl_set_getElem?_of_nodup hzip_nd hzip_mem (hbd d (List.mem_of_getElem? hd))
 
+/-- On a `call_bif_apply_row` returning `Next` (with `takes = false`), the single `.Val v`
+result node `r0` is bound in `envOf ps'` to itself, and `ps'.readable = ps.readable`. -/
+theorem callBifApply_val_in_env {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {dst : BeamcCore.Opt.ssa.ValId} {mod_atom fun_atom : Std.U32}
+    {bargs : Aeneas.Std.Slice BeamcCore.Opt.ssa.ValId} {args : Aeneas.Std.Slice Std.U32}
+    {ins : BeamcCore.Opt.ssa.SsaInstr} {w w' : Std.U64}
+    (h : certcheck_mach.path_check.call_bif_apply_row
+      ar f px ps dst mod_atom fun_atom bargs args ins false w = ok (.Next, ar', ps', w'))
+    (hdefs1 : ∀ ar3 s ar'', certcheck_mach.path_check.instr_sym ar3 f ins args = ok (s, ar'') →
+      s.defs.val.map (·.1) = [dst])
+    (hbd : dst.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+    (hnone : ar'.nodes.val.length < BeamcProofs.SsaSym.NONE) :
+    ps'.readable = ps.readable ∧
+    ∀ b x v, ps.bars.val[ps.next_bar.val]? = some b →
+      x ∈ b.results.val → ar'.nodes.val[x.val]? = some (.Val v) →
+      (BeamcProofs.SsaSym.Ext.envOf ps')[v.val]? = some x.val ∧
+      x.val ≠ BeamcProofs.SsaSym.NONE := by
+  obtain ⟨_, _, b0, res, s, ar3, -, hb0, -, -, -, -, -, hres_eq, hlen_eq, -, his, -, hnamed,
+    -, -, -, -, hset, heq⟩ := BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full h
+  refine ⟨by rw [heq], ?_⟩
+  intro b x v hb hx hval
+  rw [hb0] at hb; cases hb
+  rw [← hres_eq] at hx
+  obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hx
+  have hsd : s.defs.val.map (·.1) = [dst] := hdefs1 ar3 s ar' his
+  have hslen : s.defs.val.length = 1 := by
+    have := congrArg List.length hsd
+    simpa [List.length_map] using this
+  have hj0 : j = 0 := by
+    have := (List.getElem?_eq_some_iff.mp hj).1
+    omega
+  subst hj0
+  unfold certcheck_mach.path_check.results_named at hnamed
+  simp only [Bool.false_eq_true, ↓reduceIte] at hnamed
+  have hd0 : (s.defs.val.map (·.1))[0]? = some dst := by rw [hsd]; rfl
+  have hleaf := BeamcProofs.SsaSym.Ext.results_are_dsts_at hnamed 0 hd0 hj
+  rw [hval] at hleaf; cases hleaf
+  have hlt_x : x.val < ar'.nodes.val.length := (List.getElem?_eq_some_iff.mp hval).1
+  refine ⟨?_, by omega⟩
+  rw [hset x hj, List.getElem?_set_self hbd]
+
 end BeamcProofs.CertCheck.CutWalk
