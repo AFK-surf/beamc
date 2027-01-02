@@ -1679,7 +1679,7 @@ theorem bsStart_next_bundle {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
     bsStart_src_hit_step rows hb md pc hk hd hpa hnoExc hread hsrc_ok
   have hpreA : BeamcProofs.SsaSym.Ext.absArena arS <+: BeamcProofs.SsaSym.Ext.absArena arS' := by
     simpa [BeamcProofs.SsaSym.Ext.absArena] using pre.map _
-  have henv' := envDenote_bsStart_next env hpreA hb hk hd henv_eq hread_eq hslot hd_none hd_not_live uniq
+  have henv' := envDenote_bsStart_next (v := vctx) env hpreA hb hk hd henv_eq hread_eq hslot hd_none hd_not_live uniq
   rw [← hregs'] at henv'
   exact ⟨σ', vctx, hstep, hmd', hpc', hregs', hpk, hcaught, henv',
     bsStart_valLinkV_prefix pre hlink hvin,
