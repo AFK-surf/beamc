@@ -88,14 +88,14 @@ theorem recAt_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
         { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }) (y, psT, qT)
         ((arE, stE, curE, .End stp e, false), psE, qE) →
-      ∃ qZ, Relation.ReflTransGen (MStep X.segs.val[ci.val]
+      ∃ st3 qZ, Relation.ReflTransGen (MStep X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
         { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }) (y, psT, qT)
-        ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps', qZ) ∧
+        ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps', qZ) ∧
         Relation.ReflTransGen (MStep X.segs.val[ci.val]
           (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
           { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] })
-          ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps', qZ)
+          ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps', qZ)
           ((arE, stE, curE, .End stp e, false), psE, qE) := by
     intro qT qE arE stE curE stp e psE hrun
     rcases Relation.ReflTransGen.cases_head hrun with h | ⟨_, h1, hrest⟩
@@ -113,8 +113,7 @@ theorem recAt_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
             have e2 := Result.ok_injective (hte'.symm.trans hte)
             simp only [Prod.mk.injEq, true_and] at e2
             obtain ⟨rfl, rfl, rfl, rfl⟩ := e2
-            obtain ⟨rfl, -⟩ := hsmf'.nonbranch (fun _ _ _ h => by cases h)
-            exact ⟨_, (Relation.ReflTransGen.single (.iter hi')).tail (.event hte' hsmf'), hrest2⟩
+            exact ⟨_, _, (Relation.ReflTransGen.single (.iter hi')).tail (.event hte' hsmf'), hrest2⟩
       | event _ _ => exfalso; simp at *
   obtain ⟨upy, -, ⟨stE, lat, mE, pE, eE⟩, -, ovf⟩ :=
     srcStart_rec (z := ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps'))

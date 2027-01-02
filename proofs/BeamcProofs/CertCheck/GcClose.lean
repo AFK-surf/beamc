@@ -78,7 +78,7 @@ theorem gc_epochs (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
             have e2 := Result.ok_injective (hte2.symm.trans hte)
             simp only [Prod.mk.injEq] at e2
             obtain ⟨-, rfl, rfl, rfl, rfl⟩ := e2
-            obtain ⟨rfl, -⟩ := hsmf2.nonbranch (fun _ _ _ h => by cases h)
+            obtain ⟨rfl, -⟩ := hsmf2.nonbranch (fun _ _ _ h => by cases h) (fun _ _ _ _ h => by cases h)
             exact ⟨q2, (Relation.ReflTransGen.single (.iter hi)).tail (.event hte hsmf2), r2⟩
       | event _ _ => cases hy
   have evz := iter_evEp R hi (.inr (fun k hk => by cases hk)) (.inr ⟨.inl hy, rfl⟩)

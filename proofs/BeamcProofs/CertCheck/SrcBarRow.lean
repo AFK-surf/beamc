@@ -159,10 +159,10 @@ theorem tgt_bar_pend (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
   obtain ⟨vals, ar1, res, nw, prev, hv, l1, g1, -, -, -, hb1⟩ := barrier_alive gcG.2 hte
   -- the src walk's record has this very barrier
   obtain ⟨_, hpx, _, arE, stE, curE, stp, e, psE, qT, qE, run, hlog, -, -, -⟩ := tgt_rest R ht (iter_running hi) hs
-  have ⟨q2, rest⟩ : ∃ q2, Relation.ReflTransGen (MStep X.segs.val[ci.val]
+  have ⟨st3, q2, rest⟩ : ∃ st3 q2, Relation.ReflTransGen (MStep X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
       { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] })
-      ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps', q2)
+      ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps', q2)
       ((arE, stE, curE, .End stp e, false), psE, qE) := by
     rcases Relation.ReflTransGen.cases_head run with h | ⟨⟨m1, p1, q1⟩, h1, r1⟩
     · have : y.2.2.2.2 = false := congrArg (fun z => z.1.2.2.2.2) h
@@ -180,8 +180,7 @@ theorem tgt_bar_pend (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
             have e2 := Result.ok_injective (hte2.symm.trans hte)
             simp only [Prod.mk.injEq] at e2
             obtain ⟨-, rfl, rfl, rfl, rfl⟩ := e2
-            obtain ⟨rfl, -⟩ := hsmf2.nonbranch (fun _ _ _ h => by cases h)
-            exact ⟨q2, r2⟩
+            exact ⟨_, q2, r2⟩
       | event _ _ => exact absurd (iter_running hi) (by simp)
   obtain ⟨C, hC⟩ := bars_grow R rest
   simp only at hC
