@@ -323,7 +323,7 @@ theorem absorbed_inside (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : 
     (hin : InLen τ.len (i + 1)) (nb : ¬ B P τ.st (i + 1)) : AbsorbedAt P τ.st g i :=
   absorbedAt_of hin T.code T.below T.uniq
     (fun _ _ _ _ hf hp hr ok' hop => indirect_of hP h0 hz hin R.thunk R.noEntry
-      (fun j e rs _ => (nb (.inr (.inr (.inl ⟨j, rs, .inl (by omega)⟩)))).elim) T hf hp hr ok' hop)
+      (fun j e rs _ => (nb (.inr (.inr (.inl (.inl ⟨j, rs, .inl (by omega)⟩))))).elim) T hf hp hr ok' hop)
     (fun _ _ _ _ hf hp hr np ok' hop => not_produced_of_fold T hf hp hr np ok' hop)
 
 /-- **After a tail resolver's `FrameExit` / `TailJmpInd`** the run is at a boundary. -/

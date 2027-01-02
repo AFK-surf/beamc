@@ -132,11 +132,11 @@ theorem lead_window {len : Option Nat} {k i : Nat} (hki : k ≤ i) (abs : ∀ m,
   · exact hl hj
   · by_cases ht : AtTailResolver P (st i)
     · by_cases h3 : j < i + 3
-      · exact nw ⟨i, h, by omega, hr, fun _ => h3⟩
-      · exact nb (i + 3) (by omega) (by omega) (.inr (.inr (.inl ⟨i, hr, .inr ⟨rfl, ht⟩⟩)))
+      · exact nw (.inl ⟨i, h, by omega, hr, fun _ => h3⟩)
+      · exact nb (i + 3) (by omega) (by omega) (.inr (.inr (.inl (.inl ⟨i, hr, .inr ⟨rfl, ht⟩⟩))))
     · by_cases h4 : j < i + 4
-      · exact nw ⟨i, h, h4, hr, fun h' => absurd h' ht⟩
-      · exact nb (i + 4) (by omega) (by omega) (.inr (.inr (.inl ⟨i, hr, .inl rfl⟩)))
+      · exact nw (.inl ⟨i, h, h4, hr, fun h' => absurd h' ht⟩)
+      · exact nb (i + 4) (by omega) (by omega) (.inr (.inr (.inl (.inl ⟨i, hr, .inl rfl⟩))))
 
 /-- The ops the producer goes over without a step, `Label` and `Jmp`, are no `LeadOp` (`lead_zero`'s `abs`). -/
 theorem not_leadOp_goto {s : MachEv.State World} {l : Aeneas.Std.U32}
