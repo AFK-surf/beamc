@@ -103,7 +103,9 @@ theorem stop_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Beam
         | barrier _ _ _ _ h1 _ _ h4 _ _ _ _ => exact ⟨h4.symm, by rw [← he1, h1, hst]; omega⟩
     have hep3 : st3.epoch = st2.epoch := by
       unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hfr; rw [hfr]
-    obtain ⟨_, -, -, -, ⟨A, hA, lA⟩, -⟩ := run_rec R r' (.inr (fun k hk => by cases hk)) (by simpa [hep3] using ev1) rk1
+    have ev1' : EvEp (ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) e1 :=
+      .inr ⟨.inl rfl, by rw [hep3]; exact ev1.of_run rfl⟩
+    obtain ⟨_, -, -, -, ⟨A, hA, lA⟩, -⟩ := run_rec R r' (.inr (fun k hk => by cases hk)) ev1' rk1
     simp only at hA
     have hlA : l = A := by
       rw [hA, ← key.1] at el
