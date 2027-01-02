@@ -8918,12 +8918,34 @@ theorem extPrim_eval_drain_of_quiet
                  obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
           · exact (prim_eval_drain_of_quiet (op := .bsSkip unit) (defs := defs)
               (pending := pending) (w' := w') trivial hq).2 h
+          · simp [FullSsa.ExtPrim.eval] at h
   | bsTestTail width =>
     exact prim_eval_drain_of_quiet (op := .bsTestTail width) (pending := pending) (w' := w') trivial hq
-  | _ =>
+  | comparison names kind =>
     constructor <;> intro h <;>
-      ((try dsimp only [FullSsa.ExtPrim.eval] at h ⊢);
-       (try simp only [FullSsa.ExtPrim.eval] at h ⊢);
-       repeat (first | exact ⟨rfl, rfl, rfl⟩ | (simp_all [drainProc]; done) | split at h <;> simp_all [drainProc]))
+      (rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rs⟩⟩⟩ <;> simp only [FullSsa.ExtPrim.eval] at h ⊢) <;>
+      (try simp at h) <;>
+      (cases hk : kind.result names a b <;> simp [hk] at h ⊢;
+       obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
+  | isAtom | isTuple | isMap | isCons | isNil =>
+    constructor <;> intro h <;>
+      (rcases args with _ | ⟨a, _ | ⟨b, rs⟩⟩ <;> simp only [FullSsa.ExtPrim.eval] at h ⊢) <;>
+      (try simp at h) <;>
+      (cases a <;> simp at h ⊢ <;> obtain ⟨rfl, rfl, rfl⟩ := h <;> exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
+  | tupleArity n =>
+    constructor <;> intro h <;>
+      (rcases args with _ | ⟨a, _ | ⟨b, rs⟩⟩ <;> simp only [FullSsa.ExtPrim.eval] at h ⊢) <;>
+      (try simp at h) <;>
+      (cases a <;> simp at h ⊢; obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
+  | makeCons =>
+    constructor <;> intro h <;>
+      (rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rs⟩⟩⟩ <;> simp only [FullSsa.ExtPrim.eval] at h ⊢) <;>
+      (try simp at h) <;>
+      (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
+  | raise kind =>
+    constructor <;> intro h <;>
+      (rcases args with _ | ⟨a, _ | ⟨b, rs⟩⟩ <;> simp only [FullSsa.ExtPrim.eval] at h ⊢) <;>
+      (try simp at h) <;>
+      (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
 
 end BeamcProofs.Top.CutEndToEndSync
