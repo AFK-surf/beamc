@@ -187,7 +187,7 @@ theorem key_arithRow_any {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
-    rcases BeamcProofs.CertCheck.SrcSteps.barrier_key_prim_op h with h1 | h1 | h1 <;>
+    rcases BeamcProofs.CertCheck.CutWalk.barrier_key_prim_op h with h1 | h1 | h1 <;>
     · rw [h1] at ia
       exact absurd ia (by
         unfold IsAnyArith IsArith certcheck_mach.path_check.B_BS_START certcheck_mach.path_check.B_BS_MATCH
