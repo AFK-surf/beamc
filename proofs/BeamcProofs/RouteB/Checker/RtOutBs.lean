@@ -809,6 +809,7 @@ theorem bsStart_barrier_key_inv {ins : BeamcCore.Opt.ssa.SsaInstr}
             · obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
               obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
               obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+              obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
               have e := Option.some.inj (Result.ok_injective hkey)
               rw [← e] at hop
               exact ne_bm hop
