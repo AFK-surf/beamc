@@ -300,7 +300,7 @@ theorem terms_val_of_applyGc (R : BeamcProofs.SsaSym.W.Reads)
         · obtain ⟨r, -, -, hcsr⟩ := hc2.2.2.1
           have hlt : w.val < ar1.nodes.val.length := by
             have := (List.getElem?_eq_some_iff.mp (hcsr hno1)).1
-            simpa [wArena] using this
+            simpa [BeamcProofs.RouteB.Checker.MachInv.wArena] using this
           exact absurd (Nat.lt_of_lt_of_le hlt (hge hno2)) (Nat.lt_irrefl _)
         · obtain ⟨e', he', heq⟩ := hc3.2.2.2.1 hno1
           have hlt := (bm1 e' he').2; rw [heq] at hlt
