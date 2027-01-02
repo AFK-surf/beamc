@@ -15046,6 +15046,14 @@ theorem enqueueAll_clearMarker (ref : EntityId) :
     change (CertCheck.WorldAhead.enqueueAll (mb.enqueue p v) msgs).clearMarker ref = _
     rw [enqueueAll_clearMarker ref msgs (mb.enqueue p v), Mailbox.enqueue_clearMarker]; rfl
 
+theorem enqueueAll_reset : ∀ (msgs : List (Bool × FullVal)) (mb : Mailbox),
+    (CertCheck.WorldAhead.enqueueAll mb msgs).reset =
+      CertCheck.WorldAhead.enqueueAll mb.reset msgs
+  | [], _ => rfl
+  | (p, v) :: msgs, mb => by
+    change (CertCheck.WorldAhead.enqueueAll (mb.enqueue p v) msgs).reset = _
+    rw [enqueueAll_reset msgs (mb.enqueue p v), Mailbox.enqueue_reset]; rfl
+
 /-- **Unconditional `drainProc` commutation for the 5 non-look mailbox primitives**
 (`.recvMarkerBind`, `.recvMarkerUse`, `.recvMarkerClear`, `.recvNext`, `.recvTimeout`). -/
 theorem prim_eval_mailbox_quiet_drain
@@ -15074,7 +15082,7 @@ theorem prim_eval_mailbox_quiet_drain
             obtain ⟨rfl, rfl, rfl⟩ := h
             first
             | (split_ifs <;> simp [enqueueAll_bind])
-            | simp [enqueueAll_bind]
+            | simp
   · cases args with
     | nil => simp [Prim.eval] at h
     | cons a rest =>
@@ -15105,7 +15113,7 @@ theorem prim_eval_mailbox_quiet_drain
     | nil =>
       simp [Prim.eval, drainProc] at h ⊢
       obtain ⟨rfl, rfl, rfl⟩ := h
-      simp [Sim.RecvWaitPoll.enqueueAll_reset]
+      simp [enqueueAll_reset]
     | cons _ _ => simp [Prim.eval] at h
 
 end BeamcProofs.Top.CutEndToEndSync
