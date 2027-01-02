@@ -641,7 +641,7 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     have shown := funUnwrap_shown P.prog.isApply ⟨_, X.func⟩ (shown_of_args X.args)
     have zero := fun_zero hh X.func X.arity X.args BL.xret0 AL.nonzero AL.code0 hz
     refine .resolver (fun_raised_site S hg BL K AL A.call hcop (s := movePc (R.T.st k.1) cl.pos.val) (hpid k.1 hin) ft rfl stack.1.2
-      (callers k.1 cl.pos.val (.rt .ApplyFun) hin (by rw [fk]; exact hcal) (fun h => h)) atR (by
+      (fun fr hfr => .inr (callers k.1 cl.pos.val (.rt .ApplyFun) hin (by rw [fk]; exact hcal) (fun h => h) fr hfr)) atR (by
         rintro ⟨-, q', hq', hrh⟩
         have hfn : (movePc (R.T.st k.1) cl.pos.val).func = g := ft
         rw [hfn] at hrh
@@ -1059,7 +1059,7 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
       have u2 := (cs.run.depth.next _ _ _ ((opP _).trans o2) (by unfold BeamcProofs.Top.DepthKeeping; simp)).symm.trans u3
       exact (cs.run.depth.next _ _ _ ((opP _).trans o1) (by unfold BeamcProofs.Top.DepthKeeping; simp)).symm.trans u2
     refine .resolver (fun_raised_site S hg BL K AL A.call hcop (s := movePc (R.T.st k.1) cl.pos.val) (hpid k.1 hin) ft rfl stack.1.2
-      (callers k.1 cl.pos.val (.rt .ApplyFun) hin (by rw [fk]; exact hcal) (fun h => h)) atR (by
+      (fun fr hfr => .inr (callers k.1 cl.pos.val (.rt .ApplyFun) hin (by rw [fk]; exact hcal) (fun h => h) fr hfr)) atR (by
         rintro ⟨-, q', hq', hrh⟩
         have hfn : (movePc (R.T.st k.1) cl.pos.val).func = g := ft
         rw [hfn] at hrh

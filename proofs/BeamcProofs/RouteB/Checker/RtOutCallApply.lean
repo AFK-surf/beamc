@@ -469,7 +469,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         ⟨_, cRow.hk, rfl, by nofun, by nofun⟩,
         fun atR nh hn hcalS sat hz => apply_raised_site S hg BL K AL A.call hcop
           (s := movePc (R.T.st k.1) cl.pos.val) (hpid k.1 hin) ft rfl stack.1.2
-          (callers k.1 cl.pos.val (.rt .ApplyMfa) hin (by rw [fk]; exact hcal) (fun h => h))
+          (fun fr hfr => .inr (callers k.1 cl.pos.val (.rt .ApplyMfa) hin (by rw [fk]; exact hcal) (fun h => h) fr hfr))
           atR nh X (callApplyRow_step cRow X.md) hn hcalS sat hz⟩
     · have free : σ1.frame.caught = none := by
         obtain ⟨rq, qq, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.row_at bRow.code bRow.hb bRow.hk
