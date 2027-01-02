@@ -1724,7 +1724,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
               exact .inr ⟨hpc, hpx, _, t', a, bi1, false, h1.tail hs1,
                 by unfold walkBody certcheck_mach.path_check.src_walk_loop1.body; simp, ha,
                 ⟨bb, arm, fr, sb, t', hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn,
-                  .inr (.inr (.inr (.inr ⟨dsM, paM, by rw [frv, ← htt]; exact hins⟩)))⟩, rfl, rfl⟩
+                  .inr (.inr (.inl ⟨dsM, paM, by rw [frv, ← htt]; exact hins⟩))⟩, rfl, rfl⟩
           obtain ⟨⟨novL, bdL, fuL⟩, -, logL, -, -⟩ := src_sync_facts_of hA hs sync hnb0 (fun _ he => absurd he hne)
           obtain ⟨kids1, wf1, -⟩ := fuL _ (List.prefix_refl _)
           have p3 : BeamcProofs.SsaSym.Ext.absArena ar3P <+: BeamcProofs.SsaSym.Ext.absArena z'.1 :=
