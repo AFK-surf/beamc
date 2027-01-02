@@ -210,6 +210,11 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   have after := fun (σ' σ0 : State World) sil0 => srcPart_barrier_row (c := c) R gcG hA ht hpc hsg sf ct hi hte fa2.2.2.1
     (pw := pw) (npin := npin) hs S hnames (hpx := hpx) (σ' := σ') (σ0 := σ0) sil0 h1 h2 hstep hl
     hq hn at1 link vin hnd pend
+    (hnoBs := by
+      intro h; rw [h] at ia
+      unfold IsAnyArith BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_BS_START
+        mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL at ia
+      decide)
   have hleft := h2.left
   have hsb := h2.hsb
   have hbu := h2.hbu
@@ -236,24 +241,38 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
           mach_verify.segprod.B_MUL certcheck_mach.path_check.B_CALL_APPLY at ia
         simp at ia)
   rcases hresB with ⟨hkind, key, psp, a3p, rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ |
-    ⟨-, key, _, _, _, _, handler, _, hpb, -, -, hisbo, -⟩
+    ⟨-, key, _, _, _, _, handler, _, hpb, -, -, horbo⟩
   swap
   · exfalso
     have hop := hopOf hpb
     have ia' : IsAnyArith key.1 := hop ▸ ia
-    rcases ia' with (hadd | hsub) | hmul
-    · rw [hadd] at hisbo
-      unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
-        mach_verify.segprod.B_ADD at hisbo
-      simp at hisbo
-    · rw [hsub] at hisbo
-      unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
-        mach_verify.segprod.B_SUB at hisbo
-      simp at hisbo
-    · rw [hmul] at hisbo
-      unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
-        mach_verify.segprod.B_MUL at hisbo
-      simp at hisbo
+    rcases horbo with ⟨hisbo, -⟩ | ⟨hisbo, -⟩
+    · rcases ia' with (hadd | hsub) | hmul
+      · rw [hadd] at hisbo
+        unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
+          mach_verify.segprod.B_ADD at hisbo
+        simp at hisbo
+      · rw [hsub] at hisbo
+        unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
+          mach_verify.segprod.B_SUB at hisbo
+        simp at hisbo
+      · rw [hmul] at hisbo
+        unfold certcheck_mach.path_check.is_prim_branch_only certcheck_mach.path_check.B_PRIM
+          mach_verify.segprod.B_MUL at hisbo
+        simp at hisbo
+    · rcases ia' with (hadd | hsub) | hmul
+      · rw [hadd] at hisbo
+        unfold certcheck_mach.path_check.is_bs_start_branch_only certcheck_mach.path_check.B_BS_START
+          mach_verify.segprod.B_ADD at hisbo
+        simp at hisbo
+      · rw [hsub] at hisbo
+        unfold certcheck_mach.path_check.is_bs_start_branch_only certcheck_mach.path_check.B_BS_START
+          mach_verify.segprod.B_SUB at hisbo
+        simp at hisbo
+      · rw [hmul] at hisbo
+        unfold certcheck_mach.path_check.is_bs_start_branch_only certcheck_mach.path_check.B_BS_START
+          mach_verify.segprod.B_MUL at hisbo
+        simp at hisbo
   rw [hbu, hsb] at hbk
   cases hbk
   have hop := hopOf hpb
