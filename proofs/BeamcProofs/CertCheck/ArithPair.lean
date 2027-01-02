@@ -175,7 +175,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
       rcases hkind with ⟨rfl, -⟩ | ⟨rfl, -⟩
       · exact key_notAnyArith.2.1 ia
       · exact key_notAnyArith.2.2.2.2.2.2.2 ia
-    · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
+    · obtain ⟨-, _, _, _, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
         BeamcProofs.SsaSym.Ext.src_term_apply hst (fun _ h => by cases h) hsb hterm
       have e := hopOf hpb
       rw [e] at ia

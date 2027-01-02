@@ -7438,8 +7438,76 @@ theorem srcGoto_not_raise {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {b
       have e' := Result.ok_injective h
       simp at e'
 
-/-- **What `src_tail_apply` answers**: it fails, or, at its one arm, the barrier `(op, [], operands)`
-is paired with one result symbol `r`, and the exit returns it. -/
+/-- `tail_args_loop` appends `operands.val.drop i.val` to `out`. -/
+private theorem tail_args_loop_val {operands : Slice ssa.ValId}
+    {out res : alloc.vec.Vec ssa.ValId} {i : Usize}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.tail_args_loop operands out i = ok res) :
+    res.val = out.val ++ operands.val.drop i.val := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.tail_args_loop at h
+  have aux : ∀ n (out : alloc.vec.Vec ssa.ValId) (i : Usize),
+      operands.val.length - i.val = n →
+      loop (fun (o, j) => BeamcCore.CertCheck.certcheck_mach.path_check.tail_args_loop.body operands o j) (out, i) = ok res →
+      res.val = out.val ++ operands.val.drop i.val := by
+    intro n
+    induction n with
+    | zero =>
+      intro out i hlen hloop
+      rw [loop.eq_1] at hloop
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.tail_args_loop.body at hloop
+      obtain ⟨cf, hcf, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
+      by_cases hif : i < Slice.len operands
+      · have : i.val < operands.val.length := by
+          have := UScalar.lt_equiv i (Slice.len operands)
+          rw [this] at hif
+          simpa [Slice.len] using hif
+        omega
+      · simp only [hif, ite_false] at hcf
+        have e := Result.ok_injective hcf
+        subst e
+        simp only at hloop
+        have eres := Result.ok_injective hloop
+        subst eres
+        have hdrop : operands.val.drop i.val = [] := List.drop_eq_nil_of_le (by omega)
+        simp [hdrop]
+    | succ k ih =>
+      intro out i hlen hloop
+      rw [loop.eq_1] at hloop
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.tail_args_loop.body at hloop
+      obtain ⟨cf, hcf, hloop⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hloop
+      have hlt : i.val < operands.val.length := by omega
+      have hif : i < Slice.len operands := by
+        have := UScalar.lt_equiv i (Slice.len operands)
+        rw [this]
+        simpa [Slice.len] using hlt
+      simp only [hif, ite_true] at hcf
+      obtain ⟨vi, hvi, hcf⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcf
+      obtain ⟨out1, ho1, hcf⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcf
+      obtain ⟨i2, hi2, hcf⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcf
+      have ecf : cf = ControlFlow.cont (out1, i2) := (Result.ok_injective hcf).symm
+      subst ecf
+      obtain ⟨_, hvi'⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hvi
+      have ho1' : out1.val = out.val ++ [vi] := BeamcProofs.Ssa.push_ok _ _ _ ho1
+      have hi2' : i2.val = i.val + 1 := by
+        have := UScalar.add_equiv i 1#usize
+        rw [hi2] at this
+        simp at this
+        omega
+      have rec_eq := ih out1 i2 (by omega) hloop
+      rw [rec_eq, ho1', hvi', hi2', List.append_assoc, List.singleton_append]
+      congr 1
+      exact List.cons_getElem_drop_succ (h := hlt)
+  exact aux (operands.val.length - i.val) out i rfl h
+
+/-- `tail_args` returns `operands.val.drop 2`. -/
+theorem tail_args_val {operands : Slice ssa.ValId} {res : alloc.vec.Vec ssa.ValId}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.tail_args operands = ok res) :
+    res.val = operands.val.drop 2 := by
+  have := tail_args_loop_val h
+  simpa [alloc.vec.Vec.new] using this
+
+/-- **What `src_tail_apply` answers**: it fails, or, at its one arm, the barrier `(op, imm, args)`
+is paired with one result symbol `r`, and the exit returns it: either unpacked `(op, [], us)` or,
+for `B_TAIL_APPLY` with constant-atom `m` and `fun`, packed `(B_TAIL_APPLY, [m, fun], us[2..])`. -/
 theorem src_tail_apply_out {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {arm : U32}
     {w w' : U64}
@@ -7447,10 +7515,22 @@ theorem src_tail_apply_out {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_tail_apply ar f px ps op us arm w = ok (o, ar', ps',
     w')) :
     (∃ e, o = .Bad e) ∨ (arm = 0#u32 ∧ ∃ (ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym)
+      (ar1 : ssa_sym.sym.Arena) (imm : alloc.vec.Vec U64) (pargs : alloc.vec.Vec ssa.ValId)
       (res : alloc.vec.Vec U32) (r : U32), o = .Exit ts ∧
-      BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar f px ps
-        (op, alloc.vec.Vec.new U64, us) w =
-        ok (some res, ar', ps', w') ∧ res.val = [r] ∧ absTermSym ts = .ret [r.val]) := by
+      BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar1 f px ps
+        (op, imm, pargs) w =
+        ok (some res, ar', ps', w') ∧
+      (((ar1 = ar ∨ (op = BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_APPLY ∧
+          ∃ v0 v1, us.val[0]? = some v0 ∧ us.val[1]? = some v1 ∧
+            BeamcCore.CertCheck.certcheck_mach.path_check.const_mfa ar f ps v0 v1 = ok (none, ar1)))
+          ∧ imm.val = [] ∧ pargs = us) ∨
+        (op = BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_APPLY ∧
+          ∃ (v0 v1 : ssa.ValId) (m fn : U64),
+            us.val[0]? = some v0 ∧ us.val[1]? = some v1 ∧
+            BeamcCore.CertCheck.certcheck_mach.path_check.const_mfa ar f ps v0 v1 = ok (some (m, fn), ar1) ∧
+            imm.val = [m, fn] ∧
+            pargs.val = us.val.drop 2)) ∧
+      res.val = [r] ∧ absTermSym ts = .ret [r.val]) := by
   have bad : ∀ {c : U8} {a : ssa_sym.sym.Arena} {q : BeamcCore.CertCheck.certcheck_mach.path_check.P} {d : U64},
       ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Bad c, a, q, d) = ok (o, ar', ps', w') → ∃ e, o = .Bad e
         := fun e => by
@@ -7461,7 +7541,22 @@ theorem src_tail_apply_out {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   cases c1 : (arm != 0#u32)
   case true => exact .inl (bad (iteB_t c1 h))
   replace h := iteB_f c1 h
-  bindv h as ⟨paired, ar2, ps1, w1⟩ with hpb
+  obtain ⟨⟨ps1, packed⟩, hpk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have hps1 : ps1 = ps := by
+    by_cases h1 : op = BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_APPLY
+    · simp only [h1, ite_true] at hpk
+      by_cases h2 : alloc.vec.Vec.len us ≥ 2#usize
+      · simp only [h2, ite_true] at hpk
+        obtain ⟨b, hb_, hpk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hpk
+        exact (Prod.mk.inj (Result.ok_injective hpk)).1.symm
+      · simp only [h2, ite_false] at hpk
+        exact (Prod.mk.inj (Result.ok_injective hpk)).1.symm
+    · simp only [h1, ite_false] at hpk
+      exact (Prod.mk.inj (Result.ok_injective hpk)).1.symm
+  subst ps1
+  obtain ⟨⟨ar1, mfa⟩, hmfa, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨imm, pargs⟩, hkey, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨paired, ar2, ps2, w1⟩, hpb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases c3 : ar2.overflow
   case true => exact .inl (bad (iteB_t c3 h))
   replace h := iteB_f c3 h
@@ -7479,7 +7574,63 @@ theorem src_tail_apply_out {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       have hlen : res.val.length = 1 := by
         have := congrArg (fun x : Usize => x.val) c4
         simpa [alloc.vec.Vec.len] using this
-      refine .inr ⟨by simpa using c1, _, res, res.val[0], rfl, hpb, ?_, ?_⟩
+      refine .inr ⟨by simpa using c1, _, ar1, imm, pargs, res, res.val[0], rfl, hpb, ?_, ?_, ?_⟩
+      · cases mfa with
+        | none =>
+          have ek := Result.ok_injective hkey
+          simp only [Prod.mk.injEq] at ek
+          obtain ⟨rfl, rfl⟩ := ek
+          cases packed
+          · simp only [Bool.false_eq_true, ite_false] at hmfa
+            have em := Result.ok_injective hmfa
+            exact .inl ⟨.inl (Prod.mk.inj em).1.symm, rfl, rfl⟩
+          · simp only [ite_true] at hmfa
+            by_cases h1 : op = BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_APPLY
+            · bindv hmfa as v0 with hv0
+              bindv hmfa as v1 with hv1
+              bindv hmfa as ⟨mfa1, ar2'⟩ with hcm
+              have em := Result.ok_injective hmfa
+              simp only [Prod.mk.injEq] at em
+              obtain ⟨rfl, rfl⟩ := em
+              obtain ⟨lt0', rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hv0
+              obtain ⟨lt1', rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hv1
+              exact .inl ⟨.inr ⟨h1, us.val[0], us.val[1],
+                by simp [List.getElem?_eq_getElem lt0'],
+                by simp [List.getElem?_eq_getElem lt1'], hcm⟩, rfl, rfl⟩
+            · simp only [h1, ite_false] at hpk
+              exact absurd (Prod.mk.inj (Result.ok_injective hpk)).2 (by decide)
+        | some p =>
+          obtain ⟨m, fn⟩ := p
+          cases packed
+          · simp only [Bool.false_eq_true, ite_false] at hmfa
+            have em := Result.ok_injective hmfa
+            cases (Prod.mk.inj em).2
+          · simp only [ite_true] at hmfa
+            by_cases h1 : op = BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_APPLY
+            · bindv hmfa as v0 with hv0
+              bindv hmfa as v1 with hv1
+              bindv hmfa as ⟨mfa1, ar2'⟩ with hcm
+              have em := Result.ok_injective hmfa
+              simp only [Prod.mk.injEq] at em
+              obtain ⟨rfl, rfl⟩ := em
+              bindv hkey as imm0 with him0
+              bindv hkey as imm1 with him1
+              bindv hkey as v2 with hv2
+              have ek := Result.ok_injective hkey
+              simp only [Prod.mk.injEq] at ek
+              obtain ⟨rfl, rfl⟩ := ek
+              obtain ⟨lt0', rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hv0
+              obtain ⟨lt1', rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hv1
+              refine .inr ⟨h1, us.val[0], us.val[1], m, fn,
+                by simp [List.getElem?_eq_getElem lt0'],
+                by simp [List.getElem?_eq_getElem lt1'],
+                hcm, ?_, ?_⟩
+              · have p0 := BeamcProofs.Ssa.push_ok _ _ _ him0
+                have p1 := BeamcProofs.Ssa.push_ok _ _ _ him1
+                simp [p1, p0, alloc.vec.Vec.new]
+              · simpa [BeamcProofs.Ssa.deref_val] using tail_args_val hv2
+            · simp only [h1, ite_false] at hpk
+              exact absurd (Prod.mk.inj (Result.ok_injective hpk)).2 (by decide)
       · apply List.ext_getElem (by simp [hlen])
         intro n h1 h2
         have : n = 0 := by simp at h2; omega
@@ -7536,11 +7687,11 @@ theorem src_term_raise {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   case TailCallApply m fn args =>
     exfalso
     bindv h6 as v with hv
-    rcases src_tail_apply_out h6 with ⟨e, he⟩ | ⟨-, ts, _, _, he, -⟩ <;> cases he
+    rcases src_tail_apply_out h6 with ⟨e, he⟩ | ⟨-, ts, _, _, _, _, _, he, -⟩ <;> cases he
   case TailCallFun fn args =>
     exfalso
     bindv h6 as v with hv
-    rcases src_tail_apply_out h6 with ⟨e, he⟩ | ⟨-, ts, _, _, he, -⟩ <;> cases he
+    rcases src_tail_apply_out h6 with ⟨e, he⟩ | ⟨-, ts, _, _, _, _, _, he, -⟩ <;> cases he
   all_goals
     obtain ⟨ts0, hts, h7⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h6
     cases ts0
@@ -7733,7 +7884,8 @@ theorem src_term_bif {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     · exact absurd (iteP_f c4 h6) (fun e => by have e' := Result.ok_injective e; simp at e')
 
 /-- `src_term` on a `TailCallApply` that did not fail: its one arm, the operands' symbols, and the paired barrier of
-the call, whose one result symbol the exit returns. -/
+the call (either unpacked `(B_TAIL_APPLY, [], us)` or packed `(B_TAIL_APPLY, [m, fun], us[2..])`), whose one result
+symbol the exit returns. -/
 theorem src_term_apply {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w w' : U64}
     {o : BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut} {blk : ssa.SsaBlock} {m fn : ssa.ValId}
@@ -7741,13 +7893,22 @@ theorem src_term_apply {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (o, ar', ps', w'))
     (nb : ∀ e, o ≠ .Bad e)
     (hb : f.blocks.val[b.val]? = some blk) (happ : blk.term = .TailCallApply m fn args) :
-    arm = 0#u32 ∧ ∃ (uses : alloc.vec.Vec ssa.ValId) (ops : alloc.vec.Vec U32) (ar1 : ssa_sym.sym.Arena)
-      (ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym) (us : alloc.vec.Vec ssa.ValId) (res : alloc.vec.Vec U32) (r : U32),
+    arm = 0#u32 ∧ ∃ (uses : alloc.vec.Vec ssa.ValId) (ops : alloc.vec.Vec U32) (ar1 ar2 : ssa_sym.sym.Arena)
+      (ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym) (us : alloc.vec.Vec ssa.ValId)
+      (imm : alloc.vec.Vec U64) (pargs : alloc.vec.Vec ssa.ValId) (res : alloc.vec.Vec U32) (r : U32),
       BeamcCore.CertCheck.certcheck_mach.path_check.syms ar f ps uses.deref = ok (ops, ar1) ∧ o = .Exit ts ∧
       BeamcCore.CertCheck.certcheck_mach.path_check.apply_operands m fn args.deref = ok us ∧
-      BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar1 f px ps
-        (BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_APPLY, alloc.vec.Vec.new U64, us) w =
-        ok (some res, ar', ps', w') ∧ res.val = [r] ∧ absTermSym ts = .ret [r.val] := by
+      BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar2 f px ps
+        (BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_APPLY, imm, pargs) w =
+        ok (some res, ar', ps', w') ∧
+      (((ar2 = ar1 ∨ ∃ v0 v1, us.val[0]? = some v0 ∧ us.val[1]? = some v1 ∧
+          BeamcCore.CertCheck.certcheck_mach.path_check.const_mfa ar1 f ps v0 v1 = ok (none, ar2)) ∧
+          imm.val = [] ∧ pargs = us) ∨
+        (∃ (v0 v1 : ssa.ValId) (ma fa : U64),
+          us.val[0]? = some v0 ∧ us.val[1]? = some v1 ∧
+          BeamcCore.CertCheck.certcheck_mach.path_check.const_mfa ar1 f ps v0 v1 = ok (some (ma, fa), ar2) ∧
+          imm.val = [ma, fa] ∧ pargs.val = us.val.drop 2)) ∧
+      res.val = [r] ∧ absTermSym ts = .ret [r.val] := by
   have bad : ∀ {c : U8} {a : ssa_sym.sym.Arena} {q : BeamcCore.CertCheck.certcheck_mach.path_check.P} {d : U64},
       ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Bad c, a, q, d) ≠ ok (o, ar', ps', w') := fun e => by
     have e' := Result.ok_injective e
@@ -7769,9 +7930,12 @@ theorem src_term_apply {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   replace h := iteB_f hb1f h
   rw [eb, happ] at h
   bindv h as us with h2
-  rcases src_tail_apply_out h with ⟨e, he⟩ | ⟨h0, ts, res, r, h1, h3, h4, h5⟩
+  rcases src_tail_apply_out h with ⟨e, he⟩ | ⟨h0, ts, ar2, imm, pargs, res, r, h1, h3, hmode, h4, h5⟩
   · exact absurd he (nb e)
-  · exact ⟨h0, uses, ops, ar1, ts, us, res, r, hs, h1, h2, h3, h4, h5⟩
+  · refine ⟨h0, uses, ops, ar1, ar2, ts, us, imm, pargs, res, r, hs, h1, h2, h3, ?_, h4, h5⟩
+    rcases hmode with ⟨ha, hi, hp⟩ | ⟨-, v0, v1, ma, fa, h0', h1', hcm, hi, hp⟩
+    · exact .inl ⟨ha.elim .inl (fun ⟨_, v0, v1, h0', h1', hcm⟩ => .inr ⟨v0, v1, h0', h1', hcm⟩), hi, hp⟩
+    · exact .inr ⟨v0, v1, ma, fa, h0', h1', hcm, hi, hp⟩
 
 /-- `src_term` on a `TailCallFun` that did not fail: its one arm, the operands' symbols, and the paired barrier of
 the call, whose one result symbol the exit returns. -/
@@ -7810,9 +7974,19 @@ theorem src_term_fun {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   replace h := iteB_f hb1f h
   rw [eb, hfun] at h
   bindv h as us with h2
-  rcases src_tail_apply_out h with ⟨e, he⟩ | ⟨h0, ts, res, r, h1, h3, h4, h5⟩
+  rcases src_tail_apply_out h with ⟨e, he⟩ | ⟨h0, ts, ar2, imm, pargs, res, r, h1, h3, hmode, h4, h5⟩
   · exact absurd he (nb e)
-  · exact ⟨h0, uses, ops, ar1, ts, us, res, r, hs, h1, h2, h3, h4, h5⟩
+  · have hne : BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_FUN ≠
+        BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_APPLY := by
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_FUN
+        BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_APPLY; decide
+    rcases hmode with ⟨ha, hi, hp⟩ | ⟨heq, _⟩
+    · have har2 : ar2 = ar1 := ha.elim id (fun ⟨heq, _⟩ => absurd heq hne)
+      have himm : imm = alloc.vec.Vec.new U64 :=
+        alloc.vec.Vec.ext _ _ (by simpa [alloc.vec.Vec.new] using hi)
+      rw [har2, himm, hp] at h3
+      exact ⟨h0, uses, ops, ar1, ts, us, res, r, hs, h1, h2, h3, h4, h5⟩
+    · exact absurd heq hne
 
 /-- **`src_term` at a terminator that leaves** (`LeftTerm`) ending in `Exit ts`: one paired barrier gave one result
 symbol `r`, and `ts` returns it. -/
@@ -7831,9 +8005,10 @@ theorem src_term_left {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   rcases hl with ⟨m, fn, a, hl⟩ | ⟨m, fn, a, hl⟩ | ⟨fn, a, hl⟩
   · obtain ⟨ar1, op, imm, res, r, h1, h2, h3, hk⟩ := src_term_bif h hb hl
     exact ⟨ar1, op, imm, a, res, r, h1, h2, h3, hk.elim (fun x => .inl x.1) (fun x => .inr (.inl x.1))⟩
-  · obtain ⟨-, _, _, ar1, ts', us, res, r, -, h0, -, h1, h2, h3⟩ := src_term_apply h (fun e he => by cases he) hb hl
+  · obtain ⟨-, _, _, _, ar2, ts', us, imm, pargs, res, r, -, h0, -, h1, -, h2, h3⟩ :=
+      src_term_apply h (fun e he => by cases he) hb hl
     cases h0
-    exact ⟨ar1, _, _, us, res, r, h1, h2, h3, .inr (.inl rfl)⟩
+    exact ⟨ar2, _, imm, pargs, res, r, h1, h2, h3, .inr (.inl rfl)⟩
   · obtain ⟨-, _, _, ar1, ts', us, res, r, -, h0, -, h1, h2, h3⟩ := src_term_fun h (fun e he => by cases he) hb hl
     cases h0
     exact ⟨ar1, _, _, us, res, r, h1, h2, h3, .inr (.inr rfl)⟩

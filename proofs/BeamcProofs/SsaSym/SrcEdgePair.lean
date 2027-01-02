@@ -854,11 +854,11 @@ theorem src_term_edge {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   case TailCallApply m fn args =>
     exfalso
     bindv h6 as v with hv
-    rcases src_tail_apply_out h6 with ⟨e, he⟩ | ⟨-, ts, _, _, he, -⟩ <;> cases he
+    rcases src_tail_apply_out h6 with ⟨e, he⟩ | ⟨-, ts, _, _, _, _, _, he, -⟩ <;> cases he
   case TailCallFun fn args =>
     exfalso
     bindv h6 as v with hv
-    rcases src_tail_apply_out h6 with ⟨e, he⟩ | ⟨-, ts, _, _, he, -⟩ <;> cases he
+    rcases src_tail_apply_out h6 with ⟨e, he⟩ | ⟨-, ts, _, _, _, _, _, he, -⟩ <;> cases he
   all_goals
     obtain ⟨ts0, hts, h7⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h6
     have heq := term_sym_eq hts

@@ -993,7 +993,7 @@ theorem arith_resTy {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize}
       rcases hkind with ⟨rfl, -⟩ | ⟨rfl, -⟩
       · exact BeamcProofs.CertCheck.ArithStep.key_notAnyArith.2.1 ia
       · exact BeamcProofs.CertCheck.ArithStep.key_notAnyArith.2.2.2.2.2.2.2 ia
-    · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
+    · obtain ⟨-, _, _, _, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
         BeamcProofs.SsaSym.Ext.src_term_apply hst (fun _ h => by cases h) hsb hterm
       have e := hopOf hpb; rw [e] at ia
       exact BeamcProofs.CertCheck.ArithStep.key_notAnyArith.2.2.2.2.2.2.2 ia
@@ -2460,7 +2460,7 @@ theorem rtPre_arith {P : WProg World} {s0 : MachEv.State World} {σ0 : State Wor
       rcases hkind with ⟨rfl, -⟩ | ⟨rfl, -⟩
       · exact BeamcProofs.CertCheck.ArithStep.key_notArith.2.1 (h ▸ ia)
       · exact BeamcProofs.CertCheck.ArithStep.key_notArith.2.2.2.2.2.2.2 (h ▸ ia)
-    · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
+    · obtain ⟨-, _, _, _, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
         BeamcProofs.SsaSym.Ext.src_term_apply hst (fun _ h => by cases h) hsb hterm
       have h := hopOf hpb; dsimp only at h
       exact BeamcProofs.CertCheck.ArithStep.key_notArith.2.2.2.2.2.2.2 (h ▸ ia)

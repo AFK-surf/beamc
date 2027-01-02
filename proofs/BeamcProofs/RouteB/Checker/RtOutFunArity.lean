@@ -1070,7 +1070,7 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
         rw [h'] at hopE
         unfold certcheck_mach.path_check.B_TAIL_APPLY at hopE
         exact absurd hopE (by decide)
-    · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
+    · obtain ⟨-, _, _, _, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
         BeamcProofs.SsaSym.Ext.src_term_apply hst (fun _ h => by cases h) hsb_u hterm
       obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
       rw [hbz] at hb1; cases hb1
@@ -1598,7 +1598,7 @@ private theorem prim_query_srcPart (R0 : Reads) (S : ProgStat P mabi row sigs) (
         simp [certcheck_mach.path_check.B_CALL_BIF] at hne
       · have hne := (hbop.trans hopk).symm.trans hopE
         simp [certcheck_mach.path_check.B_TAIL_APPLY] at hne
-    · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
+    · obtain ⟨-, _, _, _, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
         BeamcProofs.SsaSym.Ext.src_term_apply hst (fun _ h => by cases h) hsb_u hterm
       obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
       rw [hbz] at hb1; cases hb1
@@ -2078,7 +2078,7 @@ theorem out_funArity (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
               simp [certcheck_mach.path_check.B_CALL_BIF] at hne
             · have hne := (hbop.trans hopk).symm.trans hopE''
               simp [certcheck_mach.path_check.B_TAIL_APPLY] at hne
-          · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
+          · obtain ⟨-, _, _, _, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
               BeamcProofs.SsaSym.Ext.src_term_apply hst'' (fun _ h => by cases h) hsb_u hterm
             obtain ⟨bar, hb1, hbop, -⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
             rw [hbz''] at hb1; cases hb1

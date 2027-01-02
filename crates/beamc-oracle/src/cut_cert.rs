@@ -1127,6 +1127,7 @@ fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u
         } else {
             for &v in &live[cut_blocks[ci] as usize] {
                 match loc_of(v) {
+                    Some(MachLoc::Slot(_)) if is_const_def(f, v) => {}
                     Some(m) => ml.push((
                         m,
                         LocMeaning::Val {

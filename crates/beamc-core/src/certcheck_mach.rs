@@ -11497,14 +11497,56 @@ mod path_check {
         eq
     }
 
+    /// Copies `operands[2..]` into a new vector (for Aeneas extraction of packed `B_TAIL_APPLY`).
+    fn tail_args(operands: &[ValId]) -> Vec<ValId> {
+        let mut out: Vec<ValId> = Vec::new();
+        let mut i = 2;
+        while i < operands.len() {
+            out.push(operands[i]);
+            i += 1;
+        }
+        out
+    }
+
+    /// Returns `(m, fun)` when `u0` and `u1` evaluate to constant atoms (`Node::AtomC`).
+    fn const_mfa(ar: &mut Arena, f: &SsaFunction, ps: &P, u0: u32, u1: u32) -> Option<(u64, u64)> {
+        let mv = src_val(ar, f, ps, u0);
+        let fv = src_val(ar, f, ps, u1);
+        match ar.get(mv) {
+            Node::AtomC(m) => match ar.get(fv) {
+                Node::AtomC(fun) => Some((m as u64, fun as u64)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// A dynamic tail call: one barrier `(B_TAIL_APPLY, [], [m, f, args])` or `(B_TAIL_FUN, [], [fun, args])`, a
     /// key no row has, then a return of its result, as a `TailCallBif`. Where the name is an export the callee takes the
     /// function's place, and the return is its own.
+    /// For `B_TAIL_APPLY` with constant-atom `m` and `fun`, also accepts the packed key `(B_TAIL_APPLY, [m, fun], args)`.
     fn src_tail_apply(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, op: u32, operands: Vec<ValId>, arm: u32, work: &mut u64) -> SrcOut {
         if arm != 0 {
             return SrcOut::Bad(CC_FORMAT);
         }
-        let key = (op, Vec::new(), operands);
+        let packed = op == B_TAIL_APPLY
+            && operands.len() >= 2
+            && ps.next_bar < ps.bars.len()
+            && ps.bars[ps.next_bar].imm.len() == 2;
+        let mfa = if packed {
+            const_mfa(ar, f, ps, operands[0].0, operands[1].0)
+        } else {
+            None
+        };
+        let key = match mfa {
+            Some((m, fun)) => {
+                let mut imm: Vec<u64> = Vec::new();
+                imm.push(m);
+                imm.push(fun);
+                (op, imm, tail_args(&operands))
+            }
+            None => (op, Vec::new(), operands),
+        };
         let paired = pair_barrier(ar, f, px, ps, &key, work);
         if ar.overflow {
             return SrcOut::Bad(REJECT_SIZE);
@@ -15128,6 +15170,48 @@ mod path_check {
             assert!(bif_first(&names, 0, 1, 1));
             assert!(!bif_first(&names, 0, 4, 2) && !bif_first(&names, 0, 4, 3));
             assert!(!bif_first(&names, 2, 3, 1) && !bif_first(&names, 0, 9, 1));
+        }
+
+        /// `f(x) -> m:fun(x)` where `m` and `fun` are constant atoms pairs with the packed
+        /// `B_TAIL_APPLY` barrier `(B_TAIL_APPLY, [m, fun], [x])`, and rejects mismatched atoms.
+        #[test]
+        fn packed_tail_apply_pairs_with_const_atoms() {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![
+                    SsaInstr::ConstAtom { dst: ValId(1), atom_id: 31 },
+                    SsaInstr::ConstAtom { dst: ValId(2), atom_id: 192 },
+                ],
+                term: SsaTerm::TailCallApply { mod_val: ValId(1), fun_val: ValId(2), args: alloc::vec![ValId(0)] },
+            };
+            let f = func(alloc::vec![b0], alloc::vec![ValType::Term, ValType::Term, ValType::Term]);
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64), lit_tuples: Vec::new() };
+            let term = |u| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
+            let seg = |ar: &mut Arena, m: u64, fun: u64| {
+                let p0 = ar.intern(in_reg(0));
+                let r0 = ar.intern(in_reg(0));
+                let placeholder = ar.imm(0);
+                Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Barrier { op: B_TAIL_APPLY, imm: alloc::vec![m, fun], args: alloc::vec![p0], roots: Vec::new() }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }], 1),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
+                }
+            };
+            let mut cert = bif_cert();
+            cert.paths[0].pairs = alloc::vec![(0, 2)];
+            cert.contracts = alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term(0))])];
+            let mut ar = Arena::new();
+            let ok = seg(&mut ar, 31, 192);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[ok], &cert, &one), VALID);
+            let mut ar2 = Arena::new();
+            let bad_m = seg(&mut ar2, 32, 192);
+            assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[bad_m], &cert, &one), CC_SYNC);
+            let mut ar3 = Arena::new();
+            let bad_f = seg(&mut ar3, 31, 193);
+            assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[bad_f], &cert, &one), CC_SYNC);
         }
 
         /// A tail apply's barrier pairs with the terminator alone: an apply row has another key.
