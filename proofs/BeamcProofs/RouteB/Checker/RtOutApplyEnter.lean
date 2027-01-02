@@ -2262,10 +2262,13 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         rw [hc_eq] at he'
         cases Option.some.inj he'
         refine .inr ⟨rfl, ?_⟩
-        unfold BeamcProofs.CertCheck.CaughtPos.LandPos BeamcProofs.CertCheck.CaughtPos.Before
-        refine ⟨_, _, ?_, ?_⟩
-        · exact hpc'
-        · exact rfl
+        have hlp_t := BeamcProofs.CertCheck.CaughtPos.landPos_of_target F.edge.rows het
+        have hpt_eq : σ'.frame.point = ⟨σ1.currentModule, xt.pc⟩ := by
+          apply BeamcProofs.Opt.Extracted.FullSsa.Point.ext
+          · exact hmd'.trans X.md
+          · exact hpc'
+        rw [hpt_eq]
+        exact hlp_t
       have hexc_k' : MachEv.ExcOf P.arch abiReal P.prog (R.T.st k'.1) e_c ∧ e_c.stacktrace = .nil := by
         exact ⟨by
           have : (R.T.st k'.1).m.regs P.arch.retReg = MachEv.theNonValue := hret_nv
@@ -2325,11 +2328,11 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
             unfold MachEv.machRoots at hl ⊢
             simp only [List.mem_append, List.mem_map, List.mem_filter, Bool.not_true, and_false,
               exists_false, or_false] at hl ⊢
-            rcases hl with h1 | h2
-            · exact .inl h1
-            · rcases h2 with ⟨a, _, ha⟩ | ⟨a, _, ha⟩
-              · exact nomatch ha
-              · exact nomatch ha
+            rcases hl with ((h1 | h2) | ⟨a, _, ha⟩) | ⟨a, _, ha⟩
+            · exact .inl (.inl h1)
+            · exact .inl (.inr h2)
+            · exact nomatch ha
+            · exact nomatch ha
           have hcsr : r' ∈ P.arch.csrs := ResolverBack.roots_reg S.ret.fc hl0
           exact hregs_cb r' (fun he => by rw [he, x86] at hcsr; simp [MachEv.Arch.x86] at hcsr)
       have cbV6 : CallContract.CallBack P.arch abiReal P.prog
@@ -2360,7 +2363,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
             · rw [hview6_m]; simpa only [movePc, MState.goto, hproc6] using h.1.2.2.2.2.1
             · intro k' hk' v hv
               rw [hview6_m]
-              simpa only [MachEv.xExtraWord, movePc, MState.goto, hmem6, hproc6] using h.1.2.2.2.2.2 k' hk' v hv
+              simpa only [MachEv.xExtraWord, ctxWord, hctx6', movePc, MState.goto, hmem6, hproc6] using h.1.2.2.2.2.2 k' hk' v hv
           · intro r' hr' hnr'
             rw [hkj6]; show (R.T.st (j + 6)).m.regs r' = _
             rw [hregs_cb r' (fun he => by rw [he, x86] at hr'; simp [MachEv.Arch.x86] at hr')]
