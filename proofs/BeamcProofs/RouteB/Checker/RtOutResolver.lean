@@ -2121,6 +2121,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
 /-- When a packed MFA resolver with an Option B cold trampoline (`resolver_tramp_at = ok true`)
 returns `0` at step `ir`, the target follows `CmpRI r0, 0 -> Jcc Eq, l_rerr -> Label l_rerr ->
 MovRI r0, TNV -> Jmp l_chk` and lands at `k'.1 = ir + 6` (`cl.pos + 4`, `retReg = theNonValue`). -/
+set_option maxHeartbeats 1000000 in
 theorem tramp_raised_land (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86)
     {dep : Nat → Nat → Bool}
     (here : ∀ m, InLen R.T.len m → (R.T.st m).outcome = .running → RunHere P dep (R.T.st m))
@@ -2468,13 +2469,13 @@ theorem tramp_raised_land (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86
     rw [hki6] at hw
     rcases hw with ⟨m, h1m, h2m, hrm, _⟩ | ⟨m, h1m, h2m, htm⟩
     · rcases Nat.lt_trichotomy m ir with hmi | hm_eq | hmi
-      · exact (RunBounds.no_nested (τ := trajOf R) S.prod (hin'.le (by omega)) hrm hmi (by omega)) (by change AtResolver P (R.T.st ir); rwa [hsi])
+      · exact (RunBounds.no_nested (τ := trajOf R) S.prod (hin'.le (by omega)) hrm hmi (by omega)) atR
       · rw [hm_eq] at hrm; exact hrm.2 hz
       · obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) htrR hmi (by omega)
         rcases RunBounds.res_call hrm.1 hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
           (rcases h5 with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h')
     · rcases Nat.lt_trichotomy m ir with hmi | hm_eq | hmi
-      · exact (RunBounds.no_nested_tramp (τ := trajOf R) S.prod (hin'.le (by omega)) htm hmi (by omega)) (by change AtResolver P (R.T.st ir); rwa [hsi])
+      · exact (RunBounds.no_nested_tramp (τ := trajOf R) S.prod (hin'.le (by omega)) htm hmi (by omega)) atR
       · omega
       · obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) htrR hmi (by omega)
         rcases RunBounds.res_call htm.1 hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
