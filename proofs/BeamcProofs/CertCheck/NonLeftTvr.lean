@@ -3011,7 +3011,7 @@ theorem src_block_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           split at hterm
           · ok_inj hterm
             simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hterm.2.2.1] using hps1
-          · ok_inj hterm; simp at hterm
+          · ok_inj hterm; cases hterm.1
       · rcases hxr with ⟨t, ho_eq⟩ | ⟨c, r, ho_eq⟩
         · rw [ho_eq] at hterm
           by_cases hlt : BeamcProofs.SsaSym.Ext.LeftTerm sb.term
