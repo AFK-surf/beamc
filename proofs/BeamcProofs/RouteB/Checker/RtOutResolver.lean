@@ -978,6 +978,10 @@ theorem not_prop_of_resolver_handler_call {p : mach_verify.segprod.Prod} {mf : B
     obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
     obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
     obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
+    obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
+    obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
+    obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
+    obtain ⟨_, -, hrh⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrh
     split at hrh; swap; · cases Result.ok_injective hrh
     split at hrh; swap; · cases Result.ok_injective hrh
     split at hrh; swap; · cases Result.ok_injective hrh
