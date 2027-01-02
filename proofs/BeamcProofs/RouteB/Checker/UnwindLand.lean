@@ -93,7 +93,7 @@ omit hW cl in
 non-value) or what hands the non-value on; `hj0`: no lone `Jcc`. -/
 theorem bif_lands (nres : ¬ CutWhole.ResolverCallee c) (hj0 : ∀ l, ops[(R.T.st i).m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ a imm, ops[(R.T.st i).m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue)
-    (remote : ¬ LocalCheck P (R.T.st i).func (R.T.st i).m.pc)
+    (remote : ¬ CutUnwind.LocalCheck P (R.T.st i).func (R.T.st i).m.pc)
     (hsem : (P.tbl.row c).sem = .bifDirect) (hz : mabi.excClassOf 0 = none)
     (hraised : ∀ (modAtom funAtom arity : Nat) (vals : List FullVal) (outcome : BifOutcome) (w₁ : World),
       P.prog.bifOfKey (P.arch.arg (R.T.st i).m 1).toNat = some (modAtom, funAtom, arity) →
@@ -171,7 +171,7 @@ theorem arith_lands (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB
     (nres : ¬ CutWhole.ResolverCallee c) (at_ : AtRtRaise P (R.T.st i))
     (hj0 : ∀ l, ops[(R.T.st i).m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ r v, Carries ops pcs 0 r v → r = P.arch.retReg ∧ v = MachEv.theNonValue)
-    (remote : ¬ LocalCheck P (R.T.st i).func (R.T.st i).m.pc) (hz : mabi.excClassOf 0 = none)
+    (remote : ¬ CutUnwind.LocalCheck P (R.T.st i).func (R.T.st i).m.pc) (hz : mabi.excClassOf 0 = none)
     (hraised : RowThrows P mabi (P.tbl.row c) σs (R.T.st i))
     (land : UnwStacked P mabi R Stack σs (i + 1)) (e' : Nat) :
     eraseInternalEvents (R.T.ev i : Trace) = eraseInternalEvents (preOf P σs) ∧

@@ -97,7 +97,7 @@ omit hW in
 non-value on. -/
 theorem bif_arm (hj0 : ∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ a imm, ops[s.m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue)
-    (remote : ¬ LocalCheck P s.func s.m.pc)
+    (remote : ¬ CutUnwind.LocalCheck P s.func s.m.pc)
     (hsem : (P.tbl.row cal).sem = .bifDirect) (hz0 : mabi.excClassOf 0 = none)
     (hraised : ∀ (modAtom funAtom arity : Nat) (vals : List FullVal) (outcome : BifOutcome) (w₁ : World),
       P.prog.bifOfKey (P.arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) →
@@ -174,7 +174,7 @@ theorem arith_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB :
     (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl) (hres : (P.tbl.row cal).resumes = .next)
     (at_ : AtRtRaise P s) (hj0 : ∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ r v, Carries ops pcs 0 r v → r = P.arch.retReg ∧ v = MachEv.theNonValue)
-    (remote : ¬ LocalCheck P s.func s.m.pc) (hz0 : mabi.excClassOf 0 = none)
+    (remote : ¬ CutUnwind.LocalCheck P s.func s.m.pc) (hz0 : mabi.excClassOf 0 = none)
     (hraised : RowThrows P mabi (P.tbl.row cal) σs s)
     (land : UnwStacked P mabi R Stack σs k'.1) :
     eraseInternalEvents (ev : Trace) = eraseInternalEvents (preOf P σs) ∧ wdepthT R k' ≤ wdepthT R k ∧
