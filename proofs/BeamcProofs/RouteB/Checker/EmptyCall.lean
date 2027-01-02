@@ -221,7 +221,7 @@ theorem np_step {st : Nat → MachEv.State World} {k i : Nat} (hlt : k < i + 1)
   · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hm) with h | rfl
     · exact npi (.inl ⟨m, h, hj, fun q h1 h2 => ch q h1 (by omega)⟩)
     · rcases hj with h | ⟨c, h, -⟩
-      · exact nu h
+      · exact nu h.1
       · cases off.symm.trans h
   · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hm) with h | rfl
     · exact npi (.inr ⟨m, h, by omega, hr, z⟩)

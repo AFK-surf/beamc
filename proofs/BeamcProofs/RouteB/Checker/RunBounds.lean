@@ -393,7 +393,9 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
         · exact np (.inr ⟨j, h1, by omega, hr, z, htr⟩)
         · obtain rfl : k = j + 3 := by omega
           have uj := raised_unwind hP (hin.le (Nat.le_succ _)) hr z (RetSiteOf.not_stepAt_resolver (T _ code) uniq hr)
-          exact np (.inl ⟨j + 2, by omega, .inl uj, fun m a b => by omega⟩)
+          exact np (.inl ⟨j + 2, by omega, .inl ⟨uj, fun ⟨r, e, htr'⟩ => by
+            have hr' : r = j := by omega
+            exact htr (hr' ▸ htr'.2.1)⟩, fun m a b => by omega⟩)
     · have rs : Resolved P τ.st j := ⟨hr, z⟩
       obtain ⟨-, hf, hp, op', ho', h4⟩ := resolver_at hP hin rs h1 h2
       cases Option.some.inj (ho'.symm.trans hop)

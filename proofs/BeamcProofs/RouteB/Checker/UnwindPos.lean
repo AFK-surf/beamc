@@ -508,7 +508,9 @@ theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k 
   refine unwPos_check hP hA hRB hE hW cl lp below (r := (P.W (R.T.st k).func).p0.ri.cret) (imm := 0#i32) (l := l)
     ?_ (by omega) ?_ ?_
     (fun _ => .inr (.inr (.inr (.inl (.inr ⟨k, by omega, by omega, hr, hz, nt⟩)))))
-    (fun ⟨r0, e0, htr⟩ => by obtain rfl : r0 = k := by omega; exact nt htr.2.1) hL hu
+    (fun ⟨r0, e0, htr⟩ => by
+      have hr0 : r0 = k := by omega
+      exact nt (hr0 ▸ htr.2.1)) hL hu
   · show P.prog.opAt _ _ = _
     rw [hfn, hpc, at_, hq]
     exact h1
@@ -584,8 +586,8 @@ theorem enter_of
   obtain ⟨l, hj⟩ := site.2.2.1
   refine unwPos_check hP hA hRB hE hW cl lp below hop site.1 hj site.2.2.2 (fun _ => ?_)
     (fun ⟨r0, e0, htr⟩ => by
-      obtain rfl : r0 = k := by omega
-      obtain ⟨c, hc, -⟩ := htr.1.1
+      have hr0 : r0 = k := by omega
+      obtain ⟨c, hc, -⟩ := (hr0 ▸ htr).1.1
       have hr' : P.prog.opAt (R.T.st k).func (R.T.st k).m.pc = some .Ret := hr
       simp [MachEv.AbiTable.calleeAt, hr'] at hc)
     hL' hu'
