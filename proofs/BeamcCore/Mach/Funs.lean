@@ -45571,14 +45571,48 @@ def mach.sel_dyn_call
         let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
         match cf3 with
         | core.ops.control_flow.ControlFlow.Continue _ =>
-          let target ← mach.exc_target s4 exc
-          let s5 ← mach.emit s4 (mach.MachOp.CmpRI s4.ri.cret 0#i32)
-          let s6 ← mach.emit s5 (mach.MachOp.Jcc mach.Cond.Eq target)
-          let (sp2, s7) ← mach.next_safepoint s6
-          let s8 ← mach.emit s7 (mach.MachOp.CallInd s4.ri.cret sp2)
-          let r0 ← Slice.index_usize s8.ri.rets 0#usize
-          let s9 ← mach.exc_check s8 (some r0) exc
-          mach.put s9 dst r0
+          let r0 ← Slice.index_usize s4.ri.rets 0#usize
+          let b2 ←
+            mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq resolver
+              mach.RtSym.ApplyMfa
+          if b2
+          then
+            let b3 := core.option.Option.is_some exc
+            if b3
+            then
+              let (l_rerr, s5) ← mach.new_label s4
+              let (l_chk, s6) ← mach.new_label s5
+              let s7 ← mach.emit s6 (mach.MachOp.CmpRI s4.ri.cret 0#i32)
+              let s8 ← mach.emit s7 (mach.MachOp.Jcc mach.Cond.Eq l_rerr)
+              let (sp2, s9) ← mach.next_safepoint s8
+              let s10 ← mach.emit s9 (mach.MachOp.CallInd s4.ri.cret sp2)
+              let s11 ← mach.emit s10 (mach.MachOp.Label l_chk)
+              let s12 ←
+                mach.emit { s11 with in_cold := true } (mach.MachOp.Label
+                  l_rerr)
+              let s13 ←
+                mach.emit s12 (mach.MachOp.MovRI r0 beamc_core.abi.TERM_THE_NON_VALUE)
+              let s14 ← mach.emit s13 (mach.MachOp.Jmp l_chk)
+              let s15 ←
+                mach.exc_check { s14 with in_cold := s11.in_cold } (some r0)
+                  exc
+              mach.put s15 dst r0
+            else
+              let target ← mach.exc_target s4 exc
+              let s5 ← mach.emit s4 (mach.MachOp.CmpRI s4.ri.cret 0#i32)
+              let s6 ← mach.emit s5 (mach.MachOp.Jcc mach.Cond.Eq target)
+              let (sp2, s7) ← mach.next_safepoint s6
+              let s8 ← mach.emit s7 (mach.MachOp.CallInd s4.ri.cret sp2)
+              let s9 ← mach.exc_check s8 (some r0) exc
+              mach.put s9 dst r0
+          else
+            let target ← mach.exc_target s4 exc
+            let s5 ← mach.emit s4 (mach.MachOp.CmpRI s4.ri.cret 0#i32)
+            let s6 ← mach.emit s5 (mach.MachOp.Jcc mach.Cond.Eq target)
+            let (sp2, s7) ← mach.next_safepoint s6
+            let s8 ← mach.emit s7 (mach.MachOp.CallInd s4.ri.cret sp2)
+            let s9 ← mach.exc_check s8 (some r0) exc
+            mach.put s9 dst r0
         | core.ops.control_flow.ControlFlow.Break residual =>
           let r4 ←
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
