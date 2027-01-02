@@ -1703,7 +1703,9 @@ theorem bsStart_epsOk_next {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction
       BeamcProofs.RouteB.Cut.Word.EpochOk S f V ar' ps' ep) :
     BeamcProofs.RouteB.Cut.Word.EpsOk S f V ar' ps' e := by
   obtain ⟨_, -, -, -, -, -, hlit_eq, -, -, -⟩ := bsStart_bo_row_next_facts hbo
-  refine ⟨(heps.1.«prefix» pre).dec hno_new, fun step0 lit0 pol0 ep hle hlt => ?_⟩
+  have hpreA : BeamcProofs.SsaSym.Ext.absArena ar <+: BeamcProofs.SsaSym.Ext.absArena ar' := by
+    simpa [BeamcProofs.SsaSym.Ext.absArena] using pre.map _
+  refine ⟨(heps.1.«prefix» hpreA).dec hno_new, fun step0 lit0 pol0 ep hle hlt => ?_⟩
   have hle' : certcheck_mach.path_check.lit_ep_of ps step0 = ok (some (lit0, pol0, ep)) := by
     rw [← hle]
     simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
