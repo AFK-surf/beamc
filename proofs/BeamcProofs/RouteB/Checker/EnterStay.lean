@@ -192,11 +192,14 @@ theorem cutAt_xentered (hP : ProducerOf P) {s0 : MachEv.State World} {τ : Traj 
     · exact nst ⟨i0, sb, h0, ha, fun m a b => nob m a (by omega)⟩
     · exact nj sb ha
   have hw : ¬ AfterWindow P τ.st (i + 1) := by
-    rintro ⟨i0, rs, h⟩
-    have h0 : i0 < i ∧ i < i0 + 4 := by omega
-    obtain ⟨-, -, -, op, ho, hk⟩ := resolver_at hP hin rs h0.1 h0.2
-    cases Option.some.inj (ho.symm.trans hop)
-    rcases hk with ⟨-, _, _, h⟩ | ⟨-, _, h⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩ <;> cases h
+    rintro (⟨i0, rs, h⟩ | ⟨i0, htr, h⟩)
+    · have h0 : i0 < i ∧ i < i0 + 4 := by omega
+      obtain ⟨-, -, -, op, ho, hk⟩ := resolver_at hP hin rs h0.1 h0.2
+      cases Option.some.inj (ho.symm.trans hop)
+      rcases hk with ⟨-, _, _, h⟩ | ⟨-, _, h⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩ <;> cases h
+    · obtain ⟨-, op, ho, hdisj⟩ := MacroWindow.tramp_at hP hin htr (by omega) (by omega)
+      cases Option.some.inj (ho.symm.trans hop)
+      rcases hdisj with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h, -⟩ | ⟨_, h⟩ <;> cases h
   refine ⟨⟨hat, hns⟩, ?_⟩
   show 0 = arr P τ.st (i + 1)
   refine (if_neg ?_).symm

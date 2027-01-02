@@ -592,36 +592,41 @@ end Run
 
 /-- **A boundary outside propagation code is in no resolver's call.** -/
 theorem noWindow_boundary {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) {R : WRun P mabi} {k : Nat}
-    (hin : InLen R.T.len k) (hB : B P R.T.st k) (np : ¬ InProp P R.T.st k) : ¬ InWindow P R.T.st k := by
-  rintro ⟨i, h1, h2, rs, tl⟩
-  obtain ⟨-, hf, hp, op, ho, h4⟩ := resolver_at (τ := trajOf R) S.prod hin rs h1 h2
-  by_cases hx : ∃ f, op = .FrameExit f
-  swap
-  · refine RunBounds.not_inRes (τ := trajOf R) S.prod hin (fun g hg => ?_)
-      (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) S.uniq hB np ho (fun f h => hx ⟨f, h⟩)
-      ⟨i, h1, h2, rs.1⟩
-    obtain ⟨ops, hops⟩ := Option.ne_none_iff_exists'.mp hg
-    exact (S.fn g (S.all g ops hops)).table
-  obtain ⟨f, rfl⟩ := hx
-  have hk : k = i + 3 := by
-    rcases h4 with ⟨-, _, _, h⟩ | ⟨-, _, h⟩ | ⟨h, -⟩
-    · cases h
-    · cases h
-    · exact h
-  obtain ⟨-, q, hq, hr | ht⟩ := rs.1
-  · -- the third op of a call is the `CallInd`
-    obtain ⟨_, n, -, -, h3⟩ := resolver_ops hr
-    have ho : P.prog.opAt (R.T.st k).func (R.T.st k).m.pc = some (.FrameExit f) := ho
-    have hf : (R.T.st k).func = (R.T.st i).func := hf
-    have hp : (R.T.st k).m.pc = (R.T.st i).m.pc + (k - i) := hp
-    rw [hf, show (R.T.st k).m.pc = q.val + 3 by omega] at ho
-    cases hfs : P.prog.funcs[(R.T.st i).func]? with
-    | none => simp [MachEv.Prog.opAt, hfs] at ho
-    | some ops =>
-      rw [S.prod.ops _ _ hfs] at hfs
-      simp [MachEv.Prog.opAt, hfs, h3] at ho
-  · have := tl ⟨q, hq, ht⟩
-    omega
+    (hin : InLen R.T.len k)
+    (ops : ∀ m, InLen R.T.len m → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧
+      BeamcProofs.RouteB.Checker.StubBounds.StubLike op)
+    (hB : B P R.T.st k) (np : ¬ InProp P R.T.st k) : ¬ InWindow P R.T.st k := by
+  rintro (⟨i, h1, h2, rs, tl⟩ | ⟨i, h1, h2, htr⟩)
+  · obtain ⟨-, hf, hp, op, ho, h4⟩ := resolver_at (τ := trajOf R) S.prod hin rs h1 h2
+    by_cases hx : ∃ f, op = .FrameExit f
+    swap
+    · refine RunBounds.not_inRes (τ := trajOf R) S.prod hin (fun g hg => ?_)
+        (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) S.uniq ops hB np ho (fun f h => hx ⟨f, h⟩)
+        ⟨i, h1, .inl ⟨h2, rs.1⟩⟩
+      obtain ⟨ops', hops'⟩ := Option.ne_none_iff_exists'.mp hg
+      exact (S.fn g (S.all g ops' hops')).table
+    obtain ⟨f, rfl⟩ := hx
+    have hk : k = i + 3 := by
+      rcases h4 with ⟨-, _, _, h⟩ | ⟨-, _, h⟩ | ⟨h, -⟩
+      · cases h
+      · cases h
+      · exact h
+    obtain ⟨-, q, hq, hr | ht⟩ := rs.1
+    · -- the third op of a call is the `CallInd`
+      obtain ⟨_, n, -, -, h3⟩ := resolver_ops hr
+      have ho : P.prog.opAt (R.T.st k).func (R.T.st k).m.pc = some (.FrameExit f) := ho
+      have hf : (R.T.st k).func = (R.T.st i).func := hf
+      have hp : (R.T.st k).m.pc = (R.T.st i).m.pc + (k - i) := hp
+      rw [hf, show (R.T.st k).m.pc = q.val + 3 by omega] at ho
+      cases hfs : P.prog.funcs[(R.T.st i).func]? with
+      | none => simp [MachEv.Prog.opAt, hfs] at ho
+      | some ops =>
+        rw [S.prod.ops _ _ hfs] at hfs
+        simp [MachEv.Prog.opAt, hfs, h3] at ho
+    · have := tl ⟨q, hq, ht⟩
+      omega
+  · exact RunBounds.tramp_not_boundary (τ := trajOf R) S.prod hin
+      (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) ops htr h1 h2 hB np
 
 /-- **`ExitFacts.next`**: a plain step of a listed path that goes on lands in the function, in no stub, in no resolver's
 call and outside `Raising`. -/
@@ -651,7 +656,7 @@ theorem next_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row si
       · rw [← r.B]
         exact hB
     exact ⟨StubBounds.noStub_boundary (τ := trajOf R) S.prod hin (fun m hm => r.stub m (hin.le hm)) hB np, core.1,
-      core.2, noWindow_boundary S hin hB np⟩
+      core.2, noWindow_boundary S hin r.stub hB np⟩
   have hsrc := LeftEnd.src_plain F S.trace G.segs hp hl hk
   obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := runAt_of F hp hx hl
   obtain ⟨hpc, hs, y, psT, lits, hT, hy, fa, vu, w⟩ := walk_step hr

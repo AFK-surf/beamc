@@ -347,25 +347,105 @@ theorem unwPos_check {L k : Nat} {σs : State World} {r : U8} {imm : I32} {l : U
   exact E_off hW cl hop1 (by simp) (by omega)
     (not_lead hop1 (.inr (.inr ⟨_, _, rfl⟩)) (code_noStub hW lp below hu1)) fun _ => b_of_unwind uj
 
+/-- Inside a packed resolver's cold trampoline, no position `j` with `i + 1 < j < i + 6` is a `CmpRI`. -/
+private theorem tramp_ne_cmpRI (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} (hin : InLen τ.len j)
+    (htr : TrampRaised P τ.st i) (hij : i + 1 < j) (hj6 : j < i + 6) {r : U8} {imm : I32}
+    (hop : opOf P (τ.st j) = some (.CmpRI r imm)) : False := by
+  obtain ⟨⟨⟨c, hcal, hcr⟩, q, hq, -⟩, ⟨qt, hqt, htr_ok⟩, hret0⟩ := htr
+  have hqq : qt = q := UScalar.eq_of_val_eq (hqt.symm.trans hq)
+  subst hqq
+  have s0' := τ.step i (hin.le (by omega))
+  obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal s0'
+  unfold MachEv.RowSat at hrow
+  obtain ⟨hres, -, -⟩ := hrow
+  rw [hP.next c hcr] at hres
+  obtain ⟨hpc, hfn, -, -, -⟩ := hres
+  obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
+    cases hf : P.prog.funcs[(τ.st i).func]? with
+    | some ops => exact ⟨ops, rfl⟩
+    | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf] at hcal
+  have hmf := hP.ops _ _ hops
+  have at_ : ∀ m, P.prog.opAt (τ.st i).func m = ops[m]? := by
+    intro m; simp [MachEv.Prog.opAt, hops]
+  obtain ⟨l_rerr, l_chk, atPos, r0, -, h1, h2, -, hlp, hno, hm, hj⟩ := MacroWindow.tramp_ops htr_ok
+  have o1 : P.prog.opAt (τ.st (i + 1)).func (τ.st (i + 1)).m.pc =
+      some (.CmpRI (P.W (τ.st i).func).p0.ri.cret 0#i32) := by
+    rw [hfn, hpc, at_, hmf, hq]; exact h1
+  obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI o1 (τ.step (i + 1) (hin.le (by omega)))
+  have f2 : (τ.st (i + 2)).func = (τ.st i).func := by rw [e2]; exact hfn
+  have p2 : (τ.st (i + 2)).m.pc = (τ.st i).m.pc + 2 := by
+    rw [e2]; simp [MState.adv, MState.setFlags, hpc]
+  have o2 : P.prog.opAt (τ.st (i + 2)).func (τ.st (i + 2)).m.pc = some (.Jcc .Eq l_rerr) := by
+    rw [f2, p2, at_, hmf, hq]; exact h2
+  rcases Nat.lt_or_ge j (i + 3) with h | h
+  · obtain rfl : j = i + 2 := by omega
+    unfold opOf at hop; rw [o2] at hop; cases hop
+  have hcond : (τ.st (i + 2)).m.condition .Eq = some true := by
+    rw [e2]; simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
+    rw [hP.cret]; simpa using hret0
+  obtain ⟨l', hlab_mf, hlab_eq⟩ := (hP.lp _ _ hops).2 l_rerr.val atPos hlp hno
+  obtain ⟨q3, hlab_q, e3⟩ := MacroWindow.step_of_jccTaken (f2 ▸ hops) (by rw [p2, hmf, hq]; exact h2) hcond
+    (τ.step (i + 2) (hin.le (by omega)))
+  have hlab_at_mf : (P.W (τ.st i).func).mf.ops.val[atPos.val]? = some (.Label l_rerr) := by
+    rcases hlab_eq with h | h
+    · have : l' = l_rerr := UScalar.eq_of_val_eq h; rwa [this] at hlab_mf
+    · have hq_mf : (P.W (τ.st i).func).mf.ops.val[q3]? = some (.Label l_rerr) := by rwa [← hmf]
+      have hbel : l_rerr.val < (P.W (τ.st i).func).mf.num_labels.val := (hP.below _ _ hops) q3 l_rerr hq_mf
+      have hlen_lp := (hP.lp _ _ hops).1
+      omega
+  have hlab : ops[atPos.val]? = some (.Label l_rerr) := by rw [hmf]; exact hlab_at_mf
+  have hq3_eq : q3 = atPos.val := hP.uniq _ _ hops l_rerr q3 atPos.val hlab_q hlab
+  subst hq3_eq
+  have f3 : (τ.st (i + 3)).func = (τ.st i).func := by rw [e3]; exact f2
+  have p3 : (τ.st (i + 3)).m.pc = atPos.val := by rw [e3]; rfl
+  have o3 : P.prog.opAt (τ.st (i + 3)).func (τ.st (i + 3)).m.pc = some (.Label l_rerr) := by
+    rw [f3, p3, at_]; exact hlab
+  rcases Nat.lt_or_ge j (i + 4) with h | h
+  · obtain rfl : j = i + 3 := by omega
+    unfold opOf at hop; rw [o3] at hop; cases hop
+  have e4 := MacroWindow.step_of_label (f3 ▸ hops) (by rw [p3]; exact hlab) (τ.step (i + 3) (hin.le (by omega)))
+  have f4 : (τ.st (i + 4)).func = (τ.st i).func := by rw [e4]; exact f3
+  have p4 : (τ.st (i + 4)).m.pc = atPos.val + 1 := by rw [e4]; simp [MState.adv, p3]
+  have o4 : P.prog.opAt (τ.st (i + 4)).func (τ.st (i + 4)).m.pc = some (.MovRI r0 abi.TERM_THE_NON_VALUE) := by
+    rw [f4, p4, at_, hmf]; exact hm
+  rcases Nat.lt_or_ge j (i + 5) with h | h
+  · obtain rfl : j = i + 4 := by omega
+    unfold opOf at hop; rw [o4] at hop; cases hop
+  have e5 := MacroWindow.step_of_movRI (f4 ▸ hops) (by rw [p4, hmf]; exact hm) (τ.step (i + 4) (hin.le (by omega)))
+  have f5 : (τ.st (i + 5)).func = (τ.st i).func := by rw [e5]; exact f4
+  have p5 : (τ.st (i + 5)).m.pc = atPos.val + 2 := by rw [e5]; simp [MState.adv, MState.set, p4]
+  have o5 : P.prog.opAt (τ.st (i + 5)).func (τ.st (i + 5)).m.pc = some (.Jmp l_chk) := by
+    rw [f5, p5, at_, hmf]; exact hj
+  obtain rfl : j = i + 5 := by omega
+  unfold opOf at hop; rw [o5] at hop; cases hop
+
 omit hP hA hRB hE hW cl lp below in
 /-- **Past the check's `CmpRI` is a boundary**: the producer has a step for it, and it is in no cold stub and in no
 resolver's call. `ns` .. `nw`: the call before it is in none, and is neither a stub's branch nor a resolver. -/
 theorem b_check {st : Nat → MachEv.State World} {k : Nat} {r : U8} {imm : I32}
     (hop : opOf P (st (k + 1)) = some (.CmpRI r imm)) (hs : StepAt P (st (k + 1)).func (st (k + 1)).m.pc)
     (ns : ¬ InStub P st k) (nj : ∀ sb, ¬ AtStub P (st k) sb) (na : ¬ AtResolver P (st k))
-    (nw : ∀ i, k = i + 1 → ¬ Resolved P st i) : B P st (k + 1 + 1) := by
-  refine b_of_produced hs (fun h => ?_) fun ⟨i, h1, h2, hr, _⟩ => ?_
+    (nw : ∀ i, k = i + 1 → ¬ Resolved P st i)
+    (nt : ∀ i, i < k → k + 1 < i + 6 → ¬ TrampRaised P st i) : B P st (k + 1 + 1) := by
+  refine b_of_produced hs (fun h => ?_) (fun hw => ?_)
   · rcases inStub_prev h with h | ⟨sb, _, _, h, -⟩
     · rcases inStub_prev h with h | ⟨sb, h⟩
       · exact ns h
       · exact nj sb h
     · cases hop.symm.trans h
-  · obtain rfl | rfl | h : i = k + 1 ∨ i = k ∨ k = i + 1 := by omega
-    · obtain ⟨c, hc, -⟩ := hr.1.1
-      have hop' : P.prog.opAt (st (k + 1)).func (st (k + 1)).m.pc = some (.CmpRI r imm) := hop
-      simp [MachEv.AbiTable.calleeAt, hop'] at hc
-    · exact na hr.1
-    · exact nw i h hr
+  · rcases hw with ⟨i, h1, h2, hr, _⟩ | ⟨i, h1, h2, htr⟩
+    · obtain rfl | rfl | h : i = k + 1 ∨ i = k ∨ k = i + 1 := by omega
+      · obtain ⟨c, hc, -⟩ := hr.1.1
+        have hop' : P.prog.opAt (st (k + 1)).func (st (k + 1)).m.pc = some (.CmpRI r imm) := hop
+        simp [MachEv.AbiTable.calleeAt, hop'] at hc
+      · exact na hr.1
+      · exact nw i h hr
+    · obtain rfl | rfl | h : i = k + 1 ∨ i = k ∨ i < k := by omega
+      · obtain ⟨c, hc, -⟩ := htr.1.1
+        have hop' : P.prog.opAt (st (k + 1)).func (st (k + 1)).m.pc = some (.CmpRI r imm) := hop
+        simp [MachEv.AbiTable.calleeAt, hop'] at hc
+      · exact na htr.1
+      · exact nt i h (by omega) htr
 
 /-- **After a packed resolver whose builtin raised** (RAISE-RESOLVER). `fold`: the producer goes over the check. -/
 theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k + 1)) (hr : AtResolver P (R.T.st k))
@@ -422,7 +502,7 @@ theorem unwPos_prim {L k : Nat} {σs : State World} {sf : U32} (hin : InLen R.T.
     exact hcmp
   obtain ⟨l, hj⟩ := site.2.2.1
   refine unwPos_check hP hA hRB hE hW cl lp below hop1 site.1 hj site.2.2.2 (fun _ => ?_) hL hu
-  refine b_check hop1 site.2.1 ns ?_ (fun h => ?_) fun i h hres => ?_
+  refine b_check hop1 site.2.1 ns ?_ (fun h => ?_) (fun i h hres => ?_) (fun i hlt h6 htr => ?_)
   · rintro sb ⟨_, _, h, -⟩
     have h : P.prog.opAt (R.T.st k).func (R.T.st k).m.pc = _ := h
     cases hop.symm.trans h
@@ -435,6 +515,7 @@ theorem unwPos_prim {L k : Nat} {σs : State World} {sf : U32} (hin : InLen R.T.
       resolver_at hW (τ := EmptyWire.trajOf R) (hin.le (by omega)) hres (Nat.lt_succ_self i) (by omega)
     cases Option.some.inj (ho.symm.trans hop)
     simp at h4
+  · exact tramp_ne_cmpRI hW (τ := EmptyWire.trajOf R) hin htr (by omega) h6 hop1
 
 /-- **`unwStep_of_M`'s `enter`**: a code's `Ret` returns into the next frame's code. `ops`: T6. -/
 theorem enter_of
@@ -465,7 +546,7 @@ theorem enter_of
   rw [← ef, ← ep] at site
   obtain ⟨l, hj⟩ := site.2.2.1
   refine unwPos_check hP hA hRB hE hW cl lp below hop site.1 hj site.2.2.2 (fun _ => ?_) hL' hu'
-  refine b_check hop site.2.1 (fun h => ?_) ?_ (fun h => ?_) fun i h hres => ?_
+  refine b_check hop site.2.1 (fun h => ?_) ?_ (fun h => ?_) (fun i h hres => ?_) (fun i hlt h6 htr => ?_)
   · obtain ⟨op, ho, hs⟩ := ops k (hin.le (by omega)) h
     cases Option.some.inj (ho.symm.trans hr)
     exact hs.2.2.2.2.1 (by simp [EndOp])
@@ -479,6 +560,7 @@ theorem enter_of
       resolver_at hW (τ := EmptyWire.trajOf R) (hin.le (by omega)) hres (Nat.lt_succ_self i) (by omega)
     cases Option.some.inj (ho.symm.trans hr)
     simp at h4
+  · exact tramp_ne_cmpRI hW (τ := EmptyWire.trajOf R) hin htr (by omega) h6 hop
 
 end Run
 

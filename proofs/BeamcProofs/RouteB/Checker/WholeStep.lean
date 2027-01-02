@@ -219,7 +219,7 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     RaisingRun.unw_of (τ := EmptyWire.trajOf R) S.prod r.frames r.pc (WTrace.hop_in hop).1 (RunBounds.hop_running hop)
       hg (S.fn g hg).table (hpc.1.trans (S.shared g hg).2.2.2.2.2) hpc nr⟩
   refine RunBounds.not_inRes (τ := EmptyWire.trajOf R) S.prod (WTrace.hop_in hop).1 (fun g hg => ?_)
-    (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) S.uniq hb np ho nx
+    (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) S.uniq r.stub hb np ho nx
   obtain ⟨ops, hops⟩ := Option.ne_none_iff_exists'.mp hg
   exact (S.fn g (S.all g ops hops)).table
 

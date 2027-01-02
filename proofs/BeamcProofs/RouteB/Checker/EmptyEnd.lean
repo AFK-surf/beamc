@@ -98,11 +98,15 @@ theorem arr_over {st : Nat → MachEv.State World} {k j : Nat} (R : BranchRun P 
     rcases Nat.lt_or_ge i k with h | h
     · exact R.stub ⟨i, sb, h, hat, fun m a b => nobk m a (by omega)⟩
     · exact onGoto_noStub (over i h hi).1 sb hat
-  · rintro ⟨i, rs, hi⟩
-    rcases Nat.lt_or_ge i k with h | h
-    · exact out ⟨i, h, by omega, rs.1⟩
-    · obtain ⟨_, hc, -⟩ := rs.1.1
-      cases hc.symm.trans (over i h (by omega)).2
+  · rintro (⟨i, rs, hi⟩ | ⟨i, htr, hi⟩)
+    · rcases Nat.lt_or_ge i k with h | h
+      · exact out ⟨i, h, .inl ⟨by omega, rs.1⟩⟩
+      · obtain ⟨_, hc, -⟩ := rs.1.1
+        cases hc.symm.trans (over i h (by omega)).2
+    · rcases Nat.lt_or_ge i k with h | h
+      · exact out ⟨i, h, .inr ⟨by omega, htr⟩⟩
+      · obtain ⟨_, hc, -⟩ := htr.1.1
+        cases hc.symm.trans (over i h (by omega)).2
   · rintro ⟨i, sb, hi, hat, nobk⟩
     rcases Nat.lt_or_ge i k with h | h
     · exact R.stub ⟨i, sb, h, hat, fun m a b => nobk m a (by omega)⟩
@@ -308,15 +312,23 @@ theorem macro_jmp {l : U32} (hop : c.op = .Jmp l) (hcc : ∃ cc, mach_verify.seg
     obtain rfl : i0 = i := by omega
     obtain ⟨cd', l', hop', -⟩ := hat
     cases hopi.symm.trans hop'
-  · rintro ⟨i0, rs, hi0⟩
-    rcases Nat.lt_or_ge i0 k with h | h
-    · exact out ⟨i0, h, by omega, rs.1⟩
-    rcases Nat.lt_or_ge i0 i with h' | h'
-    · obtain ⟨_, hc, -⟩ := rs.1.1
-      cases hc.symm.trans (pass i0 h h').call
-    obtain rfl : i0 = i := by omega
-    obtain ⟨_, hc, -⟩ := rs.1.1
-    cases hc.symm.trans cali
+  · rintro (⟨i0, rs, hi0⟩ | ⟨i0, htr, hi0⟩)
+    · rcases Nat.lt_or_ge i0 k with h | h
+      · exact out ⟨i0, h, .inl ⟨by omega, rs.1⟩⟩
+      rcases Nat.lt_or_ge i0 i with h' | h'
+      · obtain ⟨_, hc, -⟩ := rs.1.1
+        cases hc.symm.trans (pass i0 h h').call
+      obtain rfl : i0 = i := by omega
+      obtain ⟨_, hc, -⟩ := rs.1.1
+      cases hc.symm.trans cali
+    · rcases Nat.lt_or_ge i0 k with h | h
+      · exact out ⟨i0, h, .inr ⟨by omega, htr⟩⟩
+      rcases Nat.lt_or_ge i0 i with h' | h'
+      · obtain ⟨_, hc, -⟩ := htr.1.1
+        cases hc.symm.trans (pass i0 h h').call
+      obtain rfl : i0 = i := by omega
+      obtain ⟨_, hc, -⟩ := htr.1.1
+      cases hc.symm.trans cali
 
 end Run
 
