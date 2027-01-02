@@ -1601,9 +1601,9 @@ theorem tailNext_envOf_len_bars {f : BeamcCore.Opt.ssa.SsaFunction}
     ⟨-, -, -, vi, i0, i2, i3, i4, -, -, -, -, -, he, hr, hb⟩ |
     ⟨-, vi, i1, d, ps1, -, -, -, -, he, hr, hb⟩
   · exact ⟨rfl, rfl⟩
-  · exact ⟨by rw [he, List.length_set], hb⟩
-  · exact ⟨by rw [he, List.length_set], hb⟩
-  · exact ⟨by rw [he, List.length_set], hb⟩
+  · exact ⟨by rw [he, List.length_set], congrArg (fun x => x.2.2.2.2.1) hb.2⟩
+  · exact ⟨by rw [he, List.length_set], congrArg (fun x => x.2.2.2.2.1) hb.1.2⟩
+  · exact ⟨by rw [he, List.length_set], congrArg (fun x => x.2.2.2.1) hb.1.2⟩
 
 /-- `prim_bo_row` returning `Next` (with `takes = false`) preserves `(envOf ps).length` and
 `ps.bars`. -/
