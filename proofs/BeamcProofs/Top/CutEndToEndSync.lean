@@ -6506,7 +6506,7 @@ theorem nativeRefinesCut_of_followed_prog_weak
     (boot : SourceBoot real.canonical call process srcStart)
     (bP : RouteB.Checker.FollowRun.Boot P i.abi cert s0
       (FullMachine.State.initial t process call.args))
-    (O : RouteB.Checker.FollowCut.RunsOweCut P i.abi drainPrefix row
+    (O : RouteB.Checker.FollowStubCut.RunsOweCut P i.abi drainPrefix row
       (FullMachine.State.initial t process call.args) s0)
     (safeCutW : ∀ τ : Traj (RouteB.Checker.CutWholeRuns.edgeW P i.abi) s0,
       RouteB.Checker.CutWholeSync.SafeFromWCut
@@ -6587,7 +6587,9 @@ theorem nativeRefinesCut_of_followed_prog_weak
       (fun x => CutCompose.low model.runtime lowered x = .stuck)
       guard (MidStop i.arch i.abi i.prog (i.tbl World)) s0
       (FullMachine.State.initial t process call.args) := by
-    simpa only [RouteB.Checker.CutWholeRuns.edgeW, harch, hprogP, htbl, hruntime, hcode, hf0Adm] using rfP
+    have hf0I : i.prog.f0Adm = CutStmtSync.commutesOf model.link.names := by
+      rwa [← hprogP]
+    simpa only [RouteB.Checker.CutWholeRuns.edgeW, harch, hprogP, htbl, hruntime, hcode, hf0I] using rfP
   exact nativeRefinesCut_source_closed_hdiv_weak prod raw target witness st img drainPrefix
     run real linked hlinkEq htableEq atoms shape bifs inLinks hopt lowLinks call process s t
     valid runtimeLinked hs ht harch hprogP htbl hruntime hcode hf0Adm srcStart boot outer howedNil rel0
