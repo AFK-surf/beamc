@@ -224,7 +224,10 @@ theorem prim_query_tgt (R0 : Reads) (S : ProgStat P mabi row sigs) (r : RunStat 
         obtain ⟨_, _, _, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
         have h1 := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
         rw [← hii, h11] at h1
-        cases h1)) stOk, seenB⟩
+        cases h1))
+      (by
+        have hopB := (BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha B.kind).1
+        intro h; rw [hopB] at h; exact absurd h (by unfold certcheck_mach.path_check.B_BS_START; decide)) stOk, seenB⟩
 
 end Tgt
 
@@ -850,27 +853,31 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
     rcases hkind with hbn | hbo
     swap
     · exfalso
-      obtain ⟨_, keyS, psp, a3p, rr, w1p, handler, hkey, hpb, -, hexit, hbo_ok, -⟩ := hbo
-      obtain ⟨bar, hb1, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
-      rw [hbz] at hb1; cases hb1
-      obtain ⟨ds, pop, us, fl, code', rfl, -, hpk, hfl, -⟩ := key_prim hkey (hbop.symm.trans hopE)
-      obtain ⟨_, -, hdesc'⟩ := B.desc
-      obtain ⟨_, _, _, -, -, -, hpk', -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc'
-      have ec : code' = 2#u32 := by
-        have h1' := prim_key_head hpk
-        have h2' := prim_key_head hpk'
-        rw [← hbimm, hii, h2'] at h1'
-        exact cast64_inj (Option.some.inj h1').symm
-      have hpop : pop = .IsFunctionArity := (BeamcProofs.SsaSym.Ext.prim_key_admitted hpk).1 ec
-      subst hpop
-      have hfl_n : fl = none := hfl.elim id (fun ⟨h, _⟩ => by cases h)
-      subst hfl_n
-      have hex_none : s3.exit = none := prim_admitted_path_exit_none (.inl rfl) hsym
-      rw [hex_none] at hexit
-      unfold certcheck_mach.path_check.exit_block at hexit
-      cases Result.ok_injective hexit
-      unfold certcheck_mach.path_check.is_prim_branch_only at hbo_ok
-      split at hbo_ok <;> simp at hbo_ok
+      obtain ⟨_, keyS, psp, a3p, rr, w1p, handler, hkey, hpb, -, hexit, hbo_ok⟩ := hbo
+      rcases hbo_ok with ⟨hbo_ok, -⟩ | ⟨hbo_ok, -⟩
+      all_goals (
+        obtain ⟨bar, hb1, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
+        rw [hbz] at hb1; cases hb1
+        obtain ⟨ds, pop, us, fl, code', rfl, -, hpk, hfl, -⟩ := key_prim hkey (hbop.symm.trans hopE)
+        obtain ⟨_, -, hdesc'⟩ := B.desc
+        obtain ⟨_, _, _, -, -, -, hpk', -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc'
+        have ec : code' = 2#u32 := by
+          have h1' := prim_key_head hpk
+          have h2' := prim_key_head hpk'
+          rw [← hbimm, hii, h2'] at h1'
+          exact cast64_inj (Option.some.inj h1').symm
+        have hpop : pop = .IsFunctionArity := (BeamcProofs.SsaSym.Ext.prim_key_admitted hpk).1 ec
+        subst hpop
+        have hfl_n : fl = none := hfl.elim id (fun ⟨h, _⟩ => by cases h)
+        subst hfl_n
+        have hex_none : s3.exit = none := prim_admitted_path_exit_none (.inl rfl) hsym
+        rw [hex_none] at hexit
+        unfold certcheck_mach.path_check.exit_block at hexit
+        cases Result.ok_injective hexit
+        first
+          | unfold certcheck_mach.path_check.is_prim_branch_only at hbo_ok
+          | unfold certcheck_mach.path_check.is_bs_start_branch_only at hbo_ok
+        split at hbo_ok <;> simp at hbo_ok)
     obtain ⟨hkind, keyS, psp, a3p, rr, w1p, psq, a3, hkey, hpb, -, hlenR, hexc, -, hbA, dst1⟩ := hbn
     rw [hbu, hsb] at hbk; cases hbk
     obtain ⟨bar, hb1, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
@@ -901,7 +908,9 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
       rw [hbz] at hb3; cases hb3
       have hnz : n3 = 0#usize := by
         rw [← hop5, BeamcProofs.CertCheck.BifVals.spArgs_zero (by
-          rw [hopE]; unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)] at hn3
+          rw [hopE]; unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)
+          (by rw [hopE]; unfold mach_verify.segprod.B_BS_START; decide)
+          (by rw [hopE]; unfold mach_verify.segprod.B_BS_MATCH; decide)] at hn3
         exact (Result.ok_injective hn3).symm
       rw [hnz] at hl3
       have : args.val.length = keyS.2.2.val.length := by simpa using hl3
@@ -1148,58 +1157,51 @@ theorem prim_query_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.
           rw [← e]; dsimp only; unfold certcheck_mach.path_check.B_CALL_FUN; decide
         | Prim ds op us fail1 =>
           have hkey0 := hkey
-          simp only [certcheck_mach.path_check.barrier_key] at hkey
-          obtain ⟨b1, hb1, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-          cases b1 with
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte] at hkey
-            exact absurd (Result.ok_injective hkey) (by simp)
-          | true =>
+          obtain ⟨_, _, _, _, code', hins_k, -, hpk, hfl_k, hcase_k⟩ := key_prim hkey0 (hbop.symm.trans hopE)
+          cases hins_k
+          rcases hfl_k with hfl_n | ⟨hpop_mge, _⟩
+          swap
+          · exfalso
+            obtain ⟨_, -, hdesc'⟩ := B.desc
+            obtain ⟨_, _, _, -, -, -, hpk', -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc'
+            have h11' := prim_key_mge_code hpop_mge hpk
+            have h1' := prim_key_head hpk
+            have h2' := prim_key_head hpk'
+            rw [← hbimm, hii, h2', h11'] at h1'
+            cases h1'
+          · subst hfl_n
             exfalso
-            have hb10 := hb1
-            cases fail1 with
-            | some ef =>
-              unfold certcheck_mach.path_check.prim_defs_ok at hb1
-              obtain ⟨⟨code, _⟩, -, hb1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1
-              obtain ⟨o, ho, hb1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1
-              cases o with
-              | none => exact absurd (Result.ok_injective hb1) (by decide)
-              | some r =>
-                have _h11 : code = 11#u32 := by
-                  rcases (BeamcProofs.SsaSym.Ext.prim_row_ok ho r rfl).2.2 with
-                    ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨hc11, _, _⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ | ⟨_, _, hbo⟩ <;>
-                    try (simp [core.option.Option.is_some, hbo] at hb1)
-                  exact hc11
-                obtain ⟨_, _, _, _, code', hins_k, -, hpk, -, -⟩ := key_prim hkey0 (hbop.symm.trans hopE)
-                cases hins_k
-                obtain ⟨_, -, hdesc'⟩ := B.desc
-                obtain ⟨_, _, _, -, -, -, hpk', -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc'
-                have hpop_mge : op = .MapGetElements := (BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hb10).1 rfl
-                have h11' := prim_key_mge_code hpop_mge hpk
-                have h1' := prim_key_head hpk
-                have h2' := prim_key_head hpk'
-                rw [← hbimm, hii, h2', h11'] at h1'
-                cases h1'
+            unfold certcheck_mach.path_check.instr_sym at hsym'
+            obtain ⟨⟨ins1, o_d⟩, hpair, hsym'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsym'
+            cases o_d with
+            | some d =>
+              obtain ⟨_, -, hsym'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsym'
+              have hs3 : s3 = _ := congrArg (·.1) (Result.ok_injective hsym'.symm)
+              have hex := tk.elim (·.2.1) (·.2.1)
+              rw [hs3] at hex
+              cases hex
             | none =>
-              unfold certcheck_mach.path_check.instr_sym at hsym'
-              obtain ⟨⟨ins1, o_d⟩, hpair, hsym'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsym'
-              cases o_d with
-              | some d =>
-                obtain ⟨_, -, hsym'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsym'
-                have hs3 : s3 = _ := congrArg (·.1) (Result.ok_injective hsym'.symm)
-                have hex := tk.elim (·.2.1) (·.2.1)
-                rw [hs3] at hex
-                cases hex
-              | none =>
-                have h1 := Result.ok_injective hpair
-                cases h1
-                simp only [core.option.Option.is_some] at hb1
-                change certcheck_mach.path_check.prim_defs_ok (alloc.vec.Vec.deref ds) op (alloc.vec.Vec.deref us) false = ok true at hb1
-                obtain ⟨b1', hb1', hsym'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsym'
-                cases Result.ok_injective (hb1.symm.trans hb1')
-                simp only [↓reduceIte] at hsym'
-                obtain ⟨b2, hb2, hsym'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsym'
-                cases b2 with
+              have h1 := Result.ok_injective hpair
+              cases h1
+              obtain ⟨b1', hb1', hsym'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsym'
+              have hb1 : certcheck_mach.path_check.prim_defs_ok (alloc.vec.Vec.deref ds) op (alloc.vec.Vec.deref us) false = ok true := by
+                cases b1' with
+                | true => exact hb1'
+                | false =>
+                  exfalso
+                  unfold certcheck_mach.path_check.prim_defs_ok at hb1'
+                  rcases (by
+                    obtain ⟨⟨c0, _⟩, hc0, _⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb1'
+                    exact ⟨c0, hc0⟩) with ⟨c0, hc0⟩
+                  cases Result.ok_injective (hpk.symm.trans hc0)
+                  simp only [hpk, bind_ok] at hb1'
+                  rcases hcase_k with ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨_, _, _, rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ | ⟨rfl, hd⟩ <;>
+                    simp [hd, encode.prim_key, core.option.Option.is_some] at hb1'
+              have hb1_eq : b1' = true := Result.ok_injective (hb1'.symm.trans hb1)
+              subst hb1_eq
+              simp only [↓reduceIte] at hsym'
+              obtain ⟨b2, hb2, hsym'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsym'
+              cases b2 with
                 | true =>
                   simp only [↓reduceIte] at hsym'
                   obtain ⟨_, -, hsym'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsym'
@@ -1416,27 +1418,31 @@ private theorem prim_query_srcPart (R0 : Reads) (S : ProgStat P mabi row sigs) (
     rcases hkind with hbn | hbo
     swap
     · exfalso
-      obtain ⟨_, keyS, psp, a3p, rr, w1p, handler, hkey, hpb, -, hexit, hbo_ok, -⟩ := hbo
-      obtain ⟨bar, hb1, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
-      rw [hbz] at hb1; cases hb1
-      obtain ⟨ds, pop, us, fl, code', rfl, -, hpk, hfl, -⟩ := key_prim hkey (hbop.symm.trans hopE)
-      obtain ⟨_, -, hdesc'⟩ := B.desc
-      obtain ⟨_, _, _, -, -, -, hpk', -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc'
-      have ec : code' = 2#u32 := by
-        have h1' := prim_key_head hpk
-        have h2' := prim_key_head hpk'
-        rw [← hbimm, hii, h2'] at h1'
-        exact cast64_inj (Option.some.inj h1').symm
-      have hpop : pop = .IsFunctionArity := (BeamcProofs.SsaSym.Ext.prim_key_admitted hpk).1 ec
-      subst hpop
-      have hfl_n : fl = none := hfl.elim id (fun ⟨h, _⟩ => by cases h)
-      subst hfl_n
-      have hex_none : s3.exit = none := prim_admitted_path_exit_none (.inl rfl) hsym
-      rw [hex_none] at hexit
-      unfold certcheck_mach.path_check.exit_block at hexit
-      cases Result.ok_injective hexit
-      unfold certcheck_mach.path_check.is_prim_branch_only at hbo_ok
-      split at hbo_ok <;> simp at hbo_ok
+      obtain ⟨_, keyS, psp, a3p, rr, w1p, handler, hkey, hpb, -, hexit, hbo_ok⟩ := hbo
+      rcases hbo_ok with ⟨hbo_ok, -⟩ | ⟨hbo_ok, -⟩
+      all_goals (
+        obtain ⟨bar, hb1, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
+        rw [hbz] at hb1; cases hb1
+        obtain ⟨ds, pop, us, fl, code', rfl, -, hpk, hfl, -⟩ := key_prim hkey (hbop.symm.trans hopE)
+        obtain ⟨_, -, hdesc'⟩ := B.desc
+        obtain ⟨_, _, _, -, -, -, hpk', -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc'
+        have ec : code' = 2#u32 := by
+          have h1' := prim_key_head hpk
+          have h2' := prim_key_head hpk'
+          rw [← hbimm, hii, h2'] at h1'
+          exact cast64_inj (Option.some.inj h1').symm
+        have hpop : pop = .IsFunctionArity := (BeamcProofs.SsaSym.Ext.prim_key_admitted hpk).1 ec
+        subst hpop
+        have hfl_n : fl = none := hfl.elim id (fun ⟨h, _⟩ => by cases h)
+        subst hfl_n
+        have hex_none : s3.exit = none := prim_admitted_path_exit_none (.inl rfl) hsym
+        rw [hex_none] at hexit
+        unfold certcheck_mach.path_check.exit_block at hexit
+        cases Result.ok_injective hexit
+        first
+          | unfold certcheck_mach.path_check.is_prim_branch_only at hbo_ok
+          | unfold certcheck_mach.path_check.is_bs_start_branch_only at hbo_ok
+        split at hbo_ok <;> simp at hbo_ok)
     obtain ⟨hkind, keyS, psp, a3p, rr, w1p, psq, a3, hkey, hpb, -, hlenR, hexc, -, hbA, dst1⟩ := hbn
     rw [hbu, hsb] at hbk; cases hbk
     obtain ⟨bar, hb1, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
@@ -1467,7 +1473,9 @@ private theorem prim_query_srcPart (R0 : Reads) (S : ProgStat P mabi row sigs) (
       rw [hbz] at hb3; cases hb3
       have hnz : n3 = 0#usize := by
         rw [← hop5, BeamcProofs.CertCheck.BifVals.spArgs_zero (by
-          rw [hopE]; unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)] at hn3
+          rw [hopE]; unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)
+          (by rw [hopE]; unfold mach_verify.segprod.B_BS_START; decide)
+          (by rw [hopE]; unfold mach_verify.segprod.B_BS_MATCH; decide)] at hn3
         exact (Result.ok_injective hn3).symm
       rw [hnz] at hl3
       have : args.val.length = keyS.2.2.val.length := by simpa using hl3
@@ -1575,6 +1583,7 @@ private theorem prim_query_srcPart (R0 : Reads) (S : ProgStat P mabi row sigs) (
             cases isFunArityBool fv av
             · exact .inl ⟨rfl, rfl⟩
             · exact .inr ⟨rfl, rfl⟩))
+      (by intro h; rw [hopE] at h; exact absurd h (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_START; decide))
     rw [pwE]
     exact .inl hS0
   · -- Tail call barrier cannot be `B_PRIM`
@@ -1607,7 +1616,7 @@ private theorem prim_query_srcPart (R0 : Reads) (S : ProgStat P mabi row sigs) (
       BeamcProofs.CertCheck.CutWalk.raisedAt_exc h2 hrais
     rcases BeamcProofs.CertCheck.CutWalk.raised_call_exc hA hss
         (hpc := hpc) (hpx := hpx) h1 h2 hrais with
-      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, fn0, xs0, t0, hins0, -⟩ | ⟨ds0, pa0, t0, hins0⟩
+      ⟨d0, m0, fn0, xs0, t0, hins0⟩ | ⟨ds0, fn0, xs0, t0, hins0, -⟩ | ⟨ds0, pa0, t0, hins0⟩ | ⟨ds0, pa0, t0, hins0⟩
     · obtain rfl := Option.some.inj (hins0.symm.trans hins)
       rcases tk with ⟨-, -, keyS, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, keyS, _, _, _, _, hkey, hpb, -⟩
       all_goals (
@@ -2092,7 +2101,7 @@ theorem out_funArity (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
             BeamcProofs.CertCheck.CutWalk.raisedAt_exc h2'' hrais''
           rcases BeamcProofs.CertCheck.CutWalk.raised_call_exc hr.2.1 hss
               (hpc := hpc) (hpx := hpx) h1'' h2'' hrais'' with
-            ⟨d0'', m0'', fn0'', xs0'', t0'', hins0''⟩ | ⟨ds0'', fn0'', xs0'', t0'', hins0'', -⟩ | ⟨ds0'', pa0'', t0'', hins0''⟩
+            ⟨d0'', m0'', fn0'', xs0'', t0'', hins0''⟩ | ⟨ds0'', fn0'', xs0'', t0'', hins0'', -⟩ | ⟨ds0'', pa0'', t0'', hins0''⟩ | ⟨ds0'', pa0'', t0'', hins0''⟩
           · obtain rfl := Option.some.inj (hins0''.symm.trans hins'')
             rcases tk'' with ⟨-, -, keyS'', _, _, _, _, _, hkey'', hpb'', -⟩ | ⟨-, -, keyS'', _, _, _, _, hkey'', hpb'', -⟩
             all_goals (
@@ -2251,6 +2260,9 @@ theorem out_funArity (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
               have h1' := prim_key_head hpk'
               rw [← hii', h11] at h1'
               cases h1'))
+            (by
+              have hopB := (BeamcProofs.RouteB.Checker.GuardPreRun.iter_args hi ha' BS'.kind).1
+              intro h; rw [hopB] at h; exact absurd h (by unfold certcheck_mach.path_check.B_BS_START; decide))
           r hrEq q hq)
       hret_any
       (fun run0 er0 pk0 q0 hs0 pk0' free0 => common _ (inG run0 er0 pk0 q0 hs0 pk0' free0))

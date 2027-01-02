@@ -1713,7 +1713,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
         unfold certcheck_mach.path_check.B_CALL_FUN mach_verify.segprod.B_CALL_APPLY at hop0
         cases hop0
       · rcases BeamcProofs.CertCheck.CutWalk.barrier_key_prim_op pr'.hkey with e | e | e <;>
-          (rw [e] at hop0; dsimp only at hop0;
+          (rw [e] at hop0;
            simp only [certcheck_mach.path_check.B_BS_START, certcheck_mach.path_check.B_BS_MATCH,
              certcheck_mach.path_check.B_PRIM, mach_verify.segprod.B_CALL_APPLY] at hop0; cases hop0)
     · rw [hopE] at hop0; unfold certcheck_mach.path_check.B_CALL_BIF mach_verify.segprod.B_CALL_APPLY at hop0; cases hop0
