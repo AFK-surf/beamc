@@ -475,7 +475,7 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     ?_, (hop Zn).tgt pin hr' htp⟩
   rw [hep]
   refine hsrc.imp (fun ⟨hs, htvr⟩ => ⟨hs.mono_rv fun r v h => ?_,
-    fun hpc' hnd w v x hw hval hvx hnr => by
+    fun hnl hpc' hnd w v x hw hval hvx hnr => by
       have hlt : w.val < y.1.nodes.val.length :=
         hco.2.2.1.2.1 w (by simpa [terms, BeamcProofs.Ssa.deref_val] using hw)
       have hval0 : y.1.nodes.val[w.val]? = some (.Val v) := by
@@ -484,7 +484,7 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
         | some n0 =>
           have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hg
           rw [hval] at this; cases this; rfl
-      exact htvr hpc' hnd w v x (by rwa [terms] at hw) hval0 hvx hnr⟩)
+      exact htvr hnl hpc' hnd w v x (by rwa [terms] at hw) hval0 hvx hnr⟩)
     fun h => h.mono_pin fun x w hx => moreC x w ((hkeep x).trans hx)
   obtain ⟨w, hw, hrep⟩ := h
   obtain ⟨-, -, -, -, vle⟩ := (hop Zn).prem hr'
