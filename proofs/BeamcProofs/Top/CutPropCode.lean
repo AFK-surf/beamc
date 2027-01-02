@@ -268,7 +268,7 @@ private theorem past_labels_to_mov {p : mach_verify.segprod.Prod}
       cases Result.ok_injective hcf
       dsimp only at hl
       have : k = m := Result.ok_injective hl
-      omega
+      rw [← this]; exact hkeq
     | succ d ih =>
       intro k hd hgt hle hl
       have hklt : k.val < i0 := by omega
