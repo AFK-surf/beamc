@@ -728,16 +728,17 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
         ∀ alv, certcheck_mach.path_check.alive_at psS st.epoch = ok alv →
           certcheck_mach.path_check.alive_at psT st.epoch = ok alv := by
   obtain ⟨_, _, _, arE, stE, curE, stp, e, psE, qT, qE, run, hlog, preE, rk, hnb⟩ := tgt_rest R ht hy hs
-  have ⟨qT', hz, rest⟩ : ∃ qT',
+  have ⟨st3, qT', hz, rest, hfr⟩ : ∃ st3 qT',
       Relation.ReflTransGen (MStep X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
         { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] }) (y, psT, qT)
-        ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps', qT') ∧
+        ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps', qT') ∧
       Relation.ReflTransGen (MStep X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
         { f := X.f, pc := X.cert.cut.paths.val[pi.val], px := X.cert.paths.val[pi.val] })
-        ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps', qT')
-        ((arE, stE, curE, .End stp e, false), psE, qE) := by
+        ((ar2, st3, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps', qT')
+        ((arE, stE, curE, .End stp e, false), psE, qE) ∧
+      BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged st2 st3 := by
     rcases Relation.ReflTransGen.cases_head run with h | ⟨⟨m1, p1, q1⟩, h1, r1⟩
     · have : y.2.2.2.2 = false := congrArg (fun z => z.1.2.2.2.2) h
       rw [hy] at this; cases this
@@ -754,8 +755,7 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
             have e2 := Result.ok_injective (hte2.symm.trans hte)
             simp only [Prod.mk.injEq] at e2
             obtain ⟨-, rfl, rfl, rfl, rfl⟩ := e2
-            obtain ⟨rfl, -⟩ := hsmf2.nonbranch (fun _ _ _ h => by cases h)
-            exact ⟨q2, (Relation.ReflTransGen.single (.iter hi)).tail (.event hte hsmf2), r2⟩
+            exact ⟨_, q2, (Relation.ReflTransGen.single (.iter hi)).tail (.event hte hsmf2), r2, hsmf2.frame⟩
       | event _ _ => cases hy
   -- the epochs at the stop and after the barrier
   have evz := iter_evEp R hi (.inr (fun k hk => by cases hk)) (.inr ⟨.inl hy, rfl⟩)
@@ -766,12 +766,15 @@ theorem barrier_epochs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : S
   obtain ⟨e1, le1, ev1, rk1, -⟩ := run_rec R hz (.inl rfl) (.inr ⟨.inl hy, rfl⟩) rk
   have he1 := ev1.of_run rfl
   simp only at he1
+  have hep3 : st3.epoch = st2.epoch := by
+    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hfr
+    exact (congrArg (·.epoch) hfr).symm
   cases tgt_event_rec R hte with
   | same _ nb _ _ => exact absurd rfl (nb _ _ _ _)
   | lit _ _ _ _ nb _ _ _ _ _ _ => exact absurd rfl (nb _ _ _ _)
   | barrier res L prev nw h1 h2 h3 h4 h5 _ hprev h6 =>
     obtain ⟨-, -, -, -, later⟩ := run_rec R rest (.inr (fun k hk => by cases hk)) ev1 rk1
-    rw [← he1, h1] at later
+    rw [← he1, hep3, h1] at later
     -- the arena before the barrier
     have g1 : ar.nodes.val <+: ar2.nodes.val := (tgt_event_grow (barGrows gcG) hte).1
     have g2 : ar2.nodes.val <+: arE.nodes.val := by
