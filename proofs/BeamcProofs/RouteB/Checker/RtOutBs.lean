@@ -497,7 +497,7 @@ theorem stack_bsStart {P : BeamcProofs.RouteB.Checker.CutWhole.WProg World}
     refine BeamcProofs.CertCheck.WorldAhead.Ahead.row (signals := P.tbl.signals)
       (fun h => by rw [htbl] at h; exact h) ahead1 sat (by rw [sem]; rfl) (fun _ => here.extra) np1 fun w₁ hh => ?_
     rw [sem] at hh
-    exact BeamcProofs.RouteB.Checker.RtOutRun.effect_of_quiet pk hh.2.1
+    exact BeamcProofs.CertCheck.WorldAhead.effect_of_quiet pk hh.2.1
   · rw [fn']
     exact rc
   · exact nh.keep pk.handlers pk.stack
