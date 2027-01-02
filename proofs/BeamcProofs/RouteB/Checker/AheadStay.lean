@@ -595,7 +595,7 @@ theorem kept_silent (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) 
     have hpc : (R.T.st k.1).m.pc = c.pos.val := by
       rw [← hy] at hz'
       exact congrArg Prod.fst hz'
-    exact kept_here htbl hRB h0 hz thunk T hg hop he run ahead np keep hP F E0 hf hs hc hpc hx nl nj off nc ni ne nt view
+    exact kept_here htbl hRB h0 hz thunk T hg hop he run ahead np keep hP F E0 hf hs hc hpc nl nj off nc ni ne nt view
   | goto c' hx' hr _ _ _ _ =>
     subst hx'
     refine far (run.res c'.op ?_ (goto_notExit c' hr))
