@@ -178,7 +178,6 @@ private theorem propBlock_ne_of_notProp {p : mach_verify.segprod.Prod} {mf : Bea
   intro hp
   unfold mach_verify.segprod.not_prop at hnp
   obtain ⟨i0, hi0, hnp⟩ := (bind_eq_ok _ _ _).mp hnp
-  dsimp only at hnp
   by_cases hge0 : i0 ≥ Slice.len labels
   · rw [if_pos hge0] at hnp; simp at hnp
   rw [if_neg hge0] at hnp
@@ -318,6 +317,7 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       have heq_lab := BeamcProofs.RouteB.Checker.LabelTables.labelPos_of_scan (em.symm ▸ hlab) X.scan
       rw [deref_val] at hx
       exact heq_lab target x hx
+    have hmax_ops : mf.ops.val.length ≤ Usize.max := mf.ops.property
     obtain ⟨q1, hq1v⟩ : ∃ q1 : Usize, q1.val = q.val + 1 :=
       ⟨UScalar.ofNatCore (q.val + 1) (by omega), rfl⟩
     obtain ⟨q2, hq2v⟩ : ∃ q2 : Usize, q2.val = q.val + 2 :=
@@ -325,11 +325,12 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     obtain ⟨q3, hq3v⟩ : ∃ q3 : Usize, q3.val = q.val + 3 :=
       ⟨UScalar.ofNatCore (q.val + 3) (by omega), rfl⟩
     refine ⟨em, .inl (.inr ⟨r, n, l_chk, q1, target,
-      by rw [em]; exact hop,
-      by rw [em, show q.val + 1 = pos.val + 4 by omega]; exact h4,
+      by change (W g).mf.ops.val[q.val]? = some (.CallInd r n); rw [em]; exact hop,
+      by change (W g).mf.ops.val[q.val + 1]? = some (.Label l_chk); rw [em, show q.val + 1 = pos.val + 4 by omega]; exact h4,
       hq1v, ?_,
-      by rw [em, show q.val + 3 = pos.val + 6 by omega]; exact h6, ?_⟩)⟩
-    · rw [em, hcret_val]
+      by change (W g).mf.ops.val[q.val + 3]? = some (.Jcc .Eq target); rw [em, show q.val + 3 = pos.val + 6 by omega]; exact h6, ?_⟩)⟩
+    · change mach_verify.segprod.own_check_at (alloc.vec.Vec.deref (W g).mf.ops) (W g).p0.ri.cret q1 = ok true
+      rw [em, hcret_val]
       unfold mach_verify.segprod.own_check_at
       have hi2 : q1 + 2#usize = ok q3 := by
         have e := UScalar.add_equiv q1 2#usize

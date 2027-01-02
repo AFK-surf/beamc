@@ -951,7 +951,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     | false =>
       -- the exception leaves the frame
       have nl : ¬ LocalCheck P g cl.pos.val := not_localCheck_of_own rest hown
-        (fun rn n e => by rw [e] at h; cases h)
+        (fun rn n e => by rw [cl.atOp, hcop] at e; cases e)
       have reprX : ArgsRepr (heapView (P.X g).arch (P.X g).prog (movePc (R.T.st k.1) cl.pos.val))
           ((List.range nr.val).map fun j => P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m (2 + j)) us := by
         rw [eA, eP]
