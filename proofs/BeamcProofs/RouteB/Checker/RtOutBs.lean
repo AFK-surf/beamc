@@ -220,4 +220,61 @@ theorem bsStart_holds_iff {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv
   obtain ⟨htr, hw, -, -, -, -, hor, hiff, -, -⟩ := h
   exact ⟨htr, hw, hor, hiff⟩
 
+/-- `bs_call` (`collects = false`) only writes `cret`. -/
+theorem bsStart_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {p : mach_verify.segprod.Prod} {ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (hcc : mach_verify.segprod.call_clobbers p ar2
+      (Array.make 1#usize [UScalar.cast .U32 p.ri.cret] (by simp)).to_slice = ok (ws, ar')) :
+    BeamcProofs.CertCheck.BarRetReg.OnlyPlaces (BeamcProofs.RouteB.Checker.MachInv.wArena ar)
+      (fun q => q = .reg p.ri.cret.val) ws.val := by
+  have oR := BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc
+  intro w hw hv
+  obtain ⟨r, hr, hl⟩ := oR w hw hv
+  have hr' : r = UScalar.cast .U32 p.ri.cret := by
+    simpa [Std.Array.make, Array.to_slice] using hr
+  subst hr'
+  exact ⟨.reg p.ri.cret.val, rfl, UScalar.cast .U32 p.ri.cret, by rw [hl],
+    UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)⟩
+
+/-- At a non-collecting `B_BS_START` barrier, `tgt_event` preserves `tags` and `sizes` (`FactsKept`). -/
+theorem bsStart_factsKept (R0 : BeamcProofs.SsaSym.W.Reads)
+    {seg : opt_verify.seg.Segment} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st2 : certcheck_mach.MState} {psT ps' : certcheck_mach.path_check.P}
+    {cur cur2 : certcheck_mach.Cursor} {step : U32}
+    {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
+    {a : opt_verify.seg.SymStep} {immA : alloc.vec.Vec U64}
+    {argsA : alloc.vec.Vec U32} {rootsA : alloc.vec.Vec opt_verify.seg.Loc}
+    (hstp : seg.steps.val[cur.step.val]? = some a)
+    (hkA : a.kind = .Barrier mach_verify.segprod.B_BS_START immA argsA rootsA)
+    (hte : certcheck_mach.path_check.tgt_event ar seg st psT cur
+      (.Barrier step mach_verify.segprod.B_BS_START imm args) =
+        ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    (hsrt : st.mem.val.Sorted) :
+    BeamcProofs.CertCheck.FactDefs.FactsKept st st2 := by
+  obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  obtain ⟨st1', hfin, cs', hcs'⟩ := bp.2.2.2.1
+  obtain ⟨stp', ws, c0, arA, stA, stN, v0, st3, hs, hg, hst2, -, wi, ⟨v1, -, hst2_eq⟩, -⟩ :=
+    BeamcProofs.CertCheck.FinishBarrier.finish_barrier_spec hfin
+      (fun _ _ _ _ _ _ hg => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R0 hg hsrt)
+  obtain rfl : a = stp' := Option.some.inj (hstp.symm.trans hs)
+  obtain ⟨-, -, estA⟩ := BeamcProofs.CertCheck.BarResPin.barrierGc_nc hg
+    fun op1 imm1 args1 roots1 k1 => by rw [hkA] at k1; cases k1; exact bsStart_barrier_collects_false
+  obtain ⟨Tnk, hTnk⟩ := hst2
+  obtain ⟨ie, ve, -, -, estN⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hTnk.2
+  obtain ⟨-, est3, -⟩ := wi
+  have ht : st2.tags = st.tags := by
+    rw [hcs']; dsimp only
+    rw [hst2_eq]; dsimp only
+    rw [est3]; dsimp only
+    rw [estN]; dsimp only
+    exact congrArg certcheck_mach.MState.tags estA
+  have hz : st2.sizes = st.sizes := by
+    rw [hcs']; dsimp only
+    rw [hst2_eq]; dsimp only
+    rw [est3]; dsimp only
+    rw [estN]; dsimp only
+    exact congrArg certcheck_mach.MState.sizes estA
+  exact .of_eq ⟨ht, hz⟩
+
 end BeamcProofs.RouteB.Checker.RtOutBs
