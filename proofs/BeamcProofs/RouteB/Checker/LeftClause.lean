@@ -236,7 +236,8 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
                 have ho : op1 = certcheck_mach.path_check.B_TAIL_APPLY := hop1.symm.trans hopB
                 rw [ho]
                 simp [certcheck_mach.sp_args, certcheck_mach.path_check.B_TAIL_APPLY,
-                  mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
+                  mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB,
+                  mach_verify.segprod.B_BS_START, mach_verify.segprod.B_BS_MATCH]
               have hlen_pb : bar.args.val.length = a'.val.length := by
                 unfold certcheck_mach.path_check.pair_barrier at hpb
                 dsimp only at hpb

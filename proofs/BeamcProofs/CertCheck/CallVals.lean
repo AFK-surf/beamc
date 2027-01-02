@@ -228,8 +228,8 @@ theorem key_callDirect {ins : BeamcCore.Opt.ssa.SsaInstr}
   case Prim ds op args o =>
     have hc := BeamcProofs.CertCheck.CutWalk.barrier_key_prim_op h
     rcases hc with hc | hc | hc
-    · rw [hc] at hop; exact absurd hop (by unfold certcheck_mach.path_check.B_BS_START mach_verify.segprod.B_CALL_DIRECT; decide)
-    · rw [hc] at hop; exact absurd hop (by unfold certcheck_mach.path_check.B_BS_MATCH mach_verify.segprod.B_CALL_DIRECT; decide)
+    · rw [hc] at hop; exact absurd hop (by decide)
+    · rw [hc] at hop; exact absurd hop (by decide)
     · rw [hc] at hop; exact absurd hop key_ne.2.2.2.2.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
