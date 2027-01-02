@@ -195,19 +195,29 @@ private theorem src_walk_hsrc_edge_term
     rw [hblk_eq]
     exact Option.some.inj ((List.getElem?_eq_getElem hlt).symm.trans hb)
   subst heq
-  cases htm : blk.term with
-  | Jump d a' => exact .inl (.inl ⟨d, a', rfl⟩)
-  | Branch c t1 a1 t2 a2 => exact .inl (.inr ⟨c, t1, a1, t2, a2, rfl⟩)
-  | Switch val kind cs df da => exact .inr ⟨val, kind, cs, df, da, rfl⟩
-  | _ =>
-    rw [htm] at h
-    first
-      | (simp at h)
-      | (dsimp only at h
-         repeat (first | (obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h)
-                       | (split at h)
-                       | (simp only [ControlFlow.cont.injEq, ControlFlow.done.injEq,
-                           Result.ok.injEq, Prod.mk.injEq, reduceCtorEq] at h)))
+  obtain ⟨uses, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ops, ar'⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  by_cases hov : ar'.overflow = true
+  · rw [hov] at h; simp at h
+  replace hov : ar'.overflow = false := Bool.eq_false_iff.mpr hov
+  rw [hov] at h; dsimp only at h
+  obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases hb1 : b1
+  · rw [hb1] at h; dsimp only at h
+    cases htm : blk.term with
+    | Jump d a' => exact .inl (.inl ⟨d, a', rfl⟩)
+    | Branch c t1 a1 t2 a2 => exact .inl (.inr ⟨c, t1, a1, t2, a2, rfl⟩)
+    | Switch val kind cs df da => exact .inr ⟨val, kind, cs, df, da, rfl⟩
+    | _ =>
+      rw [htm] at h
+      simp only [ssa_sym.ssa.term_sym, Std.bind_ok] at h
+      repeat (first
+        | (exact absurd h (by simp))
+        | (obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h)
+        | (split at h)
+        | (simp only [ControlFlow.cont.injEq, ControlFlow.done.injEq,
+            Result.ok.injEq, Prod.mk.injEq, reduceCtorEq] at h))
+  · rw [hb1] at h; simp at h
 
 /-- A `Barrier` event emitted by `Iter` always has `step ≠ ssa_sym.sym.NONE`. -/
 theorem bar_step_ne_none {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
