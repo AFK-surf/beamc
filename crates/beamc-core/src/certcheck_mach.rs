@@ -10614,7 +10614,13 @@ mod path_check {
             // and `fApply (.atom m) (.atom f)` call the same `fInvokeExport` (`.evApply` is erased).
             if ps.next_bar < ps.bars.len() && ps.bars[ps.next_bar].op == B_CALL_APPLY {
                 let handler = exit_block(exc);
-                if handler != NONE || !takes {
+                if handler != NONE {
+                    if !handler_at(f, handler as usize) {
+                        return RowOut::Bad(CC_SYNC);
+                    }
+                    return call_bif_apply_row(ar, f, px, ps, *dst, *mod_atom, *fun_atom, bargs, &args, ins, handler, takes, work);
+                }
+                if !takes {
                     return call_bif_apply_row(ar, f, px, ps, *dst, *mod_atom, *fun_atom, bargs, &args, ins, handler, takes, work);
                 }
             }
@@ -10821,9 +10827,6 @@ mod path_check {
         };
         let bar_args_len = ps.bars[ps.next_bar].args.len();
         if ts != bar_step || ss != ps.step || bar_op != B_CALL_APPLY || !imm_ok || bar_args_len != bargs.len() + 2 {
-            return RowOut::Bad(CC_SYNC);
-        }
-        if own && !handler_at(f, handler as usize) {
             return RowOut::Bad(CC_SYNC);
         }
         let m_want = ar.imm(crate::abi::encode_atom(mod_atom));
