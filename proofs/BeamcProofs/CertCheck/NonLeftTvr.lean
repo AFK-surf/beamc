@@ -1937,4 +1937,66 @@ theorem src_term_edge_env_readable_frame {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Are
     obtain ⟨he, hr⟩ := src_switch_env_readable_eq h
     exact ⟨by simp [BeamcProofs.SsaSym.Ext.envOf, he], by rw [hr]⟩
 
+/-- `clear_defs` preserves both `envOf[v]` and `readable[v]` for every value `v` not in `defs`. -/
+theorem clear_defs_env_readable_frame {ps ps' : certcheck_mach.path_check.P}
+    {defs : Aeneas.Std.Slice (BeamcCore.Opt.ssa.ValId × Std.U32)}
+    (h : certcheck_mach.path_check.clear_defs ps defs = ok ps')
+    {v : Nat} (hnot : ∀ d ∈ defs.val, d.1.val ≠ v) :
+    (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+    ps'.readable.val[v]? = ps.readable.val[v]? := by
+  unfold certcheck_mach.path_check.clear_defs certcheck_mach.path_check.clear_defs_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : certcheck_mach.path_check.P × Std.Usize) =>
+      (BeamcProofs.SsaSym.Ext.envOf st.1)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+      st.1.readable.val[v]? = ps.readable.val[v]?)
+    (fun r =>
+      (BeamcProofs.SsaSym.Ext.envOf r)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
+      r.readable.val[v]? = ps.readable.val[v]?) ?_ ?_ _ _ ⟨rfl, rfl⟩ h
+  · rintro ⟨p, d⟩ x' ⟨he, hr⟩ step
+    unfold certcheck_mach.path_check.clear_defs_loop.body at step; dsimp only at step
+    split at step
+    · obtain ⟨⟨vi, vx⟩, hvi, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨u, hu, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have huv : u.val = vi.val := by simpa [lift] using congrArg UScalar.val (Result.ok_injective hu).symm
+      obtain ⟨⟨z, back⟩, hm, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have hne : u.val ≠ v := by
+        rw [huv]
+        obtain ⟨lt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+        exact hnot (vi, vx) (by rw [← hget]; exact List.getElem_mem lt)
+      rw [alloc.vec.Vec.index_mut_slice_index] at hm
+      unfold alloc.vec.Vec.index_mut_usize at hm
+      obtain ⟨_, -, hm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hm)
+      split at step
+      · obtain ⟨⟨_, back1⟩, hm1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        rw [alloc.vec.Vec.index_mut_slice_index] at hm1
+        unfold alloc.vec.Vec.index_mut_usize at hm1
+        obtain ⟨_, -, hm1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm1
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hm1)
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        ok_inj step; subst step
+        refine ⟨?_, ?_⟩
+        · simpa [BeamcProofs.SsaSym.Ext.envOf, alloc.vec.Vec.set_val_eq, List.map_set,
+            List.getElem?_set_ne hne] using he
+        · simpa [alloc.vec.Vec.set_val_eq, List.getElem?_set_ne hne] using hr
+      · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        ok_inj step; subst step
+        refine ⟨?_, hr⟩
+        simpa [BeamcProofs.SsaSym.Ext.envOf, alloc.vec.Vec.set_val_eq, List.map_set,
+          List.getElem?_set_ne hne] using he
+    · simp at step
+  · rintro ⟨p, d⟩ r I1 step
+    unfold certcheck_mach.path_check.clear_defs_loop.body at step; dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      split at step
+      · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        simp at step
+      · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        simp at step
+    · ok_inj step; subst step; exact I1
+
 end BeamcProofs.CertCheck.CutWalk
