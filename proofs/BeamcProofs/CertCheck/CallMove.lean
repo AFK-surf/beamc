@@ -1584,16 +1584,16 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                 σ'.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b0.val + (k0.val + 1) ∧
                 BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' := by
               rcases back bar_t hbar_t with ⟨⟨cb, -⟩ | cr, -⟩ | ce | cmg
-              · obtain ⟨_, _, _, hr⟩ := hat1'
+              · obtain ⟨b_t, sb_t, hsb_t, hr⟩ := hat1'
                 rcases hr with ⟨k_r, ins_r, key_r, hrk, hrpc, hkey_r, -, -⟩ | ⟨hrpc, hterm⟩
-                · rcases cb _ k_r _ ins_r key_r ‹_› hrk hkey_r hrpc with ⟨retI, -⟩ | ⟨_, L, -⟩
+                · rcases cb _ k_r _ ins_r key_r hsb_t hrk hkey_r hrpc with ⟨retI, -⟩ | ⟨_, L, -⟩
                   · exact ⟨retI.md.trans at1'.md, by rw [retI.pc, hpc_1]; omega, retI.safe⟩
                   · exact ⟨L.md.trans at1'.md, by rw [L.pc, hpc_1]; omega, L.safe⟩
                 · exfalso
-                  have ⟨eb, ek⟩ := BeamcProofs.CertCheck.CutWalk.pos_uniq hsb0 ‹_›
+                  have ⟨eb, ek⟩ := BeamcProofs.CertCheck.CutWalk.pos_uniq hsb0 hsb_t
                     (Nat.le_of_lt (by rw [ek0]; exact hklt)) (Nat.le_refl _) (hpc_1.symm.trans hrpc)
                   subst eb
-                  have hsb_eq : sb = _ := Option.some.inj (hsb0.symm.trans ‹_›)
+                  have hsb_eq : sb_t = sb := Option.some.inj (hsb_t.symm.trans hsb0)
                   subst hsb_eq
                   omega
               · exfalso
