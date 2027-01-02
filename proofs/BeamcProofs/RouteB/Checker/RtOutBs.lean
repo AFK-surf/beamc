@@ -122,8 +122,7 @@ theorem bs_call_nc_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
         args.val = [nBin, nMs] ∧
         mach_verify.segprod.call_clobbers p ar2
           (Array.make 1#usize [UScalar.cast .U32 p.ri.cret] (by simp)).to_slice = ok (ws, ar') := by
-  unfold mach_verify.segprod.bs_call at h
-  have after_guard : ∀ {x : Result _},
+  have hcore :
       (do
         let r1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 1#usize
         let (nMs, ar1) ← mach_verify.segprod.reg p ar r1 sp
@@ -138,37 +137,35 @@ theorem bs_call_nc_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
           (mach_verify.segprod.Op.Step
             (opt_verify.seg.StepKind.Barrier op (alloc.vec.Vec.new U64) args2
               (alloc.vec.Vec.new opt_verify.seg.Loc)) ws0), ar3)) =
-        ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier b imm args roots) ws), ar') → _ := by
-    intro _ h'
-    obtain ⟨r1, hr1, h'⟩ := (bind_eq_ok _ _ _).mp h'
-    obtain ⟨⟨nMs, ar1⟩, hreg1, h'⟩ := (bind_eq_ok _ _ _).mp h'
-    obtain ⟨r2, hr2, h'⟩ := (bind_eq_ok _ _ _).mp h'
-    obtain ⟨⟨nBin, ar2⟩, hreg2, h'⟩ := (bind_eq_ok _ _ _).mp h'
-    obtain ⟨args1, hargs1, h'⟩ := (bind_eq_ok _ _ _).mp h'
-    obtain ⟨args2, hargs2, h'⟩ := (bind_eq_ok _ _ _).mp h'
-    obtain ⟨c0, hc0, h'⟩ := (bind_eq_ok _ _ _).mp h'
-    obtain ⟨s1, hs1, h'⟩ := (bind_eq_ok _ _ _).mp h'
-    obtain ⟨⟨ws0, ar3⟩, hcc, h'⟩ := (bind_eq_ok _ _ _).mp h'
-    have e := Result.ok_injective h'
-    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
-      opt_verify.seg.StepKind.Barrier.injEq] at e
-    obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ := e
-    simp only [alloc.vec.Vec.push_val, alloc.vec.Vec.new_val, List.nil_append] at hargs1 hargs2
-    subst hargs1 hargs2
-    have hcr : c0 = UScalar.cast .U32 p.ri.cret := by
-      unfold lift at hc0; exact Result.ok_injective hc0
-    subst hcr
-    have hs1' : s1 = (Array.make 1#usize [UScalar.cast .U32 p.ri.cret] (by simp)).to_slice := by
-      unfold lift at hs1; exact (Result.ok_injective hs1).symm
-    subst hs1'
-    exact ⟨rfl, rfl, rfl, r1, r2, nMs, nBin, ar1, ar2, hr1, hr2, hreg1, hreg2, rfl, hcc⟩
-  split at h
-  · split at h
-    · exact absurd (Result.ok_injective h) (by simp)
-    · simp only [Bool.false_eq_true, ↓reduceIte] at h
-      exact after_guard (x := ok ()) h
-  · simp only [Bool.false_eq_true, ↓reduceIte] at h
-    exact after_guard (x := ok ()) h
+        ok (core.result.Result.Ok (mach_verify.segprod.Op.Step (.Barrier b imm args roots) ws), ar') := by
+    unfold mach_verify.segprod.bs_call at h
+    split at h
+    · split at h
+      · exact absurd (Result.ok_injective h) (by simp)
+      · simpa only [Bool.false_eq_true, ↓reduceIte] using h
+    · simpa only [Bool.false_eq_true, ↓reduceIte] using h
+  obtain ⟨r1, hr1, hcore⟩ := (bind_eq_ok _ _ _).mp hcore
+  obtain ⟨⟨nMs, ar1⟩, hreg1, hcore⟩ := (bind_eq_ok _ _ _).mp hcore
+  obtain ⟨r2, hr2, hcore⟩ := (bind_eq_ok _ _ _).mp hcore
+  obtain ⟨⟨nBin, ar2⟩, hreg2, hcore⟩ := (bind_eq_ok _ _ _).mp hcore
+  obtain ⟨args1, hargs1, hcore⟩ := (bind_eq_ok _ _ _).mp hcore
+  obtain ⟨args2, hargs2, hcore⟩ := (bind_eq_ok _ _ _).mp hcore
+  obtain ⟨c0, hc0, hcore⟩ := (bind_eq_ok _ _ _).mp hcore
+  obtain ⟨s1, hs1, hcore⟩ := (bind_eq_ok _ _ _).mp hcore
+  obtain ⟨⟨ws0, ar3⟩, hcc, hcore⟩ := (bind_eq_ok _ _ _).mp hcore
+  have e := Result.ok_injective hcore
+  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
+    opt_verify.seg.StepKind.Barrier.injEq] at e
+  obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ := e
+  simp only [alloc.vec.Vec.push_val, alloc.vec.Vec.new_val, List.nil_append] at hargs1 hargs2
+  subst hargs1 hargs2
+  have hcr : c0 = UScalar.cast .U32 p.ri.cret := by
+    unfold lift at hc0; exact Result.ok_injective hc0
+  subst hcr
+  have hs1' : s1 = (Array.make 1#usize [UScalar.cast .U32 p.ri.cret] (by simp)).to_slice := by
+    unfold lift at hs1; exact (Result.ok_injective hs1).symm
+  subst hs1'
+  exact ⟨rfl, rfl, rfl, r1, r2, nMs, nBin, ar1, ar2, hr1, hr2, hreg1, hreg2, rfl, hcc⟩
 
 /-! ## `atomTrue` / `atomFalse` facts -/
 
