@@ -1172,14 +1172,24 @@ private theorem atBarrier_of_pairsAt {X : CutCtx World} {pi ci : Std.Usize}
             unfold mach_verify.segprod.bif_imm
             simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, bind_ok]
             unfold mach_verify.segprod.two
-            exact ⟨_, by simp [alloc.vec.Vec.new, alloc.vec.Vec.push, bind_ok]⟩
+            simp only [alloc.vec.Vec.new, alloc.vec.Vec.push, bind_ok]
+            have h1 : 1 ≤ U32.max ∨ 1 ≤ Usize.max := Or.inl (by decide)
+            have h2 : ([UScalar.cast .U64 m] : List U64).length < U32.max ∨ ([UScalar.cast .U64 m] : List U64).length < Usize.max := Or.inl (by decide)
+            exact ⟨_, by simp [lift, h1, h2]⟩
           obtain ⟨v, hv⟩ := hv
           rw [hv]; simp only [bind_ok]
-          have hcl : ∃ v1, alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone bargs = ok v1 := by
+          have hcl : alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone bargs = ok bargs := by
             unfold alloc.vec.CloneVec.clone Slice.clone
-            exact ⟨bargs, by simp⟩
-          obtain ⟨v1, hv1⟩ := hcl
-          rw [hv1]; exact ⟨_, rfl⟩
+            have hlc : ∀ (l : List ssa.ValId), List.clone ssa.ValId.Insts.CoreCloneClone.clone l = ok l := by
+              intro l; induction l with
+              | nil => rfl
+              | cons a t ih =>
+                simp only [List.clone, bind_ok, ih]
+                change (do let a' ← ssa.ValId.Insts.CoreCloneClone.clone a; ok (a' :: t)) = ok (a :: t)
+                rfl
+            simp [hlc]
+          rw [hcl]; simp only [bind_ok]
+          exact ⟨_, rfl⟩
         obtain ⟨key, hkey⟩ := hbk
         exact .inl ⟨k'.val, .CallBif dst m fn bargs exc, key, hins', at1.pc, hkey, rfl, rfl⟩
   · exact .inr ⟨by rw [at1.pc, hidx], hterm⟩
