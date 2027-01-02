@@ -10221,7 +10221,8 @@ theorem liftSsaExt_step_drain_of_quiet
           | ret _ | retMany _ =>
             have hret : (LiftSsaExt.Program.reference code).returnInput s = s := by
               unfold LiftSsaExt.Program.returnInput
-              cases s.stack <;> simp [LiftSsaExt.Program.returnCaller_reference]
+              cases hs : s.stack <;> simp [LiftSsaExt.Program.returnCaller_reference]
+              cases s; simp_all
             simpa [LiftSsaExt.exec, FullSsa.exec, hret, LiftSsaExt.Program.tables] using hnext
           | callImport _ _ _ mode | callApply _ _ _ mode | callClosure _ _ mode =>
             cases mode <;> simpa [LiftSsaExt.exec, FullSsa.exec,
@@ -10257,6 +10258,7 @@ theorem liftSsaExt_step_drain_of_quiet
       rw [LiftSsaExt.Program.fetch, show s.frame.point.modAtom = s.currentModule from rfl, hf] at hblock
       rw [LiftSsaExt.Program.fetch, show s.frame.point.modAtom = s.currentModule from rfl, hf] at hextra
       rw [hf] at hnext
+      dsimp only at hblock hextra
       cases blk with
       | reference rb =>
         cases rb with
