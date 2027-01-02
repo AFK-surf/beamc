@@ -1356,7 +1356,7 @@ private theorem prim_bo_row_taken_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Aren
 /-- A `blkBody` step only grows the arena when its output has not overflowed and fits below `NONE`. -/
 private theorem blkBody_step_prefix {f : BeamcCore.Opt.ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {b : Std.Usize} {fr : Std.U32} {n : Std.Usize}
-    {a c : BeamcProofs.CertCheck.CutWalk.BSt}
+    {a c : BeamcProofs.CertCheck.CutWalk.BState}
     (h : BeamcProofs.CertCheck.CutWalk.ContStep
       (BeamcProofs.CertCheck.CutWalk.blkBody f px b fr n) a c)
     (hno : c.1.overflow = false)
