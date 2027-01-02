@@ -138,4 +138,36 @@ theorem termsInEnv_walkRun {X : CutCtx World} {pi : Std.Usize}
   | event _ he ih =>
     exact termsInEnv_step ih (fun w v hw hwv => hevent _ _ _ _ _ _ _ _ _ he w v hw hwv) (fun _ _ h => h)
 
+/-- `name_field` never adds a `.Val` node to `st.terms` (`is_field` rejects `.Val`). -/
+theorem name_field_terms_val {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st' : certcheck_mach.MState} {x : Std.U32}
+    (h : certcheck_mach.name_field ar st x = ok st')
+    {w : Std.U32} {v : BeamcCore.Opt.ssa.ValId}
+    (hw : w ∈ st'.terms.val) (hval : ar.nodes.val[w.val]? = some (.Val v)) :
+    w ∈ st.terms.val := by
+  unfold certcheck_mach.name_field at h
+  obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  split at h
+  · rename_i ht1
+    obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
+    · obtain ⟨b3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
+      · obtain ⟨b4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        split at h
+        · obtain ⟨T', hT', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          cases Result.ok_injective h
+          rw [BeamcProofs.Ssa.push_ok _ _ _ hT'] at hw
+          rcases List.mem_append.mp hw with hw | hw
+          · exact hw
+          · rw [List.mem_singleton] at hw; subst hw
+            have hb' : certcheck_mach.is_field ar st w = ok true := by
+              rw [← hb]; exact Bool.eq_true_of_not_eq_false (by intro hf; simp [hf] at ht1)
+            obtain ⟨_, _, _, hld, -⟩ := BeamcProofs.CertCheck.NameField.isField_cases hb'
+            rw [hval] at hld; cases hld
+        · cases Result.ok_injective h; exact hw
+      · cases Result.ok_injective h; exact hw
+    · cases Result.ok_injective h; exact hw
+  · cases Result.ok_injective h; exact hw
+
 end BeamcProofs.CertCheck.CutWalk
