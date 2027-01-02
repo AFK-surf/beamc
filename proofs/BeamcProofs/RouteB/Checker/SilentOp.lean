@@ -122,6 +122,18 @@ theorem callRt_bar {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.ve
       obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
       have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1.trans hr
       exact ⟨_, _, _, _, rfl⟩
+  | ApplyMfa =>
+    intro kind ws hr
+    rw [hr] at h
+    obtain ⟨-, -, -, imm, args, roots, h'⟩ := one_op_applyMfa_step h
+    cases h'
+    exact ⟨_, imm, args, roots, rfl⟩
+  | ApplyFun =>
+    intro kind ws hr
+    rw [hr] at h
+    obtain ⟨-, -, -, -, args, roots, h'⟩ := one_op_applyFun_step h
+    cases h'
+    exact ⟨_, _, args, roots, rfl⟩
   | _ =>
     unfold mach_verify.segprod.one_op at h
     try simp only at h
@@ -440,7 +452,7 @@ theorem silent_op {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} (hRB :
     subst hy hy'
     rcases BeamcProofs.CertCheck.CovIter.iter_run_kind _ _ _ hi hstp with h | h | h <;> (rw [h]; exact trivial)
   rcases silent_call I hstp hk hc (T.noErr ci hs) nt with h | ⟨lc, hfst⟩
-  · exact h
+  · exact h hfe hfx
   exfalso
   -- the walk is past the call's empty first step
   obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
@@ -454,48 +466,12 @@ theorem silent_op {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} (hRB :
     · have := I.lt hc
       have := I.cap
       omega
-    have ep' : EmptyPos (P.X g) (P.W g) (CutAt P R.T.st) c π i (k, E P R.T.st R.T.len k) := by
-      have h1 : e = E P R.T.st R.T.len k := by rw [← hE]; exact he
-      rw [← hC, ← h1]
-      exact ep
-    rw [hRB] at hB nB
-    exact lead_gone (τ := trajOf R) h0 hz thunk T (cutLabels_of F E0) hlt hin hB nB run F.func tpc hc lc
-      (fun a b => ((ep' pi ci ar0 w0 tr hp _ ch cl hstep hc).2.2.1 a b).1) hfst
-  · exfalso
-    obtain ⟨fa, vu⟩ := facts_at hA ht (by omega) hT hy
-    have tpc : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y := by
-      obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ :=
-        hI pi ci ar0 w0 tr hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1 hp.2.2.2.2 y psT lits hT fa vu hy
-      exact h
-    obtain ⟨ch, hstep⟩ : ∃ ch, tr[i]? = some (y.2.2.1.step.val, ch) := by
-      rcases step_of_trace hT ht hy with h | h
-      · exact h
-      · have := I.lt hc
-        have := I.cap
-        omega
-    obtain ⟨k, e⟩ := k
-    obtain ⟨k', e'⟩ := k'
-    have hE' : e = E P R.T.st R.T.len k := by rw [← hE]; exact he
-    have ep' : EmptyPos (P.X g) (P.W g) (CutAt P R.T.st) c π i (k, E P R.T.st R.T.len k) := by
-      rw [← hC, ← hE']
-      exact ep
-    by_cases h0 : E P R.T.st R.T.len k = 0 ∨ CutAt P R.T.st (k, E P R.T.st R.T.len k)
-    · rcases (ep' pi ci ar0 w0 tr hp _ ch cl hstep hc).1 h0 with h | h | ⟨-, hcut⟩ | ⟨-, hcut⟩ | h
-      · have h0' := h
-        subst h0'
-        obtain ⟨ch0, hch0⟩ := EmptyMoved.armRun_head ht.2.2
-        have hstep0 := congrArg Prod.fst (Option.some.inj (hch0.symm.trans hstep))
-        obtain ⟨-, -, hj, -⟩ := hCl; omega
-      · obtain ⟨-, -, hj, -⟩ := hCl; omega
-      · have h1 : E P R.T.st R.T.len k + 1 = arr P R.T.st k := hcut.2
-        have hle : arr P R.T.st k ≤ E P R.T.st R.T.len k := by unfold E; exact Nat.le_add_right _ _
-        omega
-      · have h1 : E P R.T.st R.T.len k + 2 = arr P R.T.st k := hcut.2
-        have hle : arr P R.T.st k ≤ E P R.T.st R.T.len k := by unfold E; exact Nat.le_add_right _ _
-        omega
-      · obtain ⟨-, ⟨cond, l, hop⟩, -⟩ := hCl
-        exact (h.2.1.ne_jcc cond l hop).elim
-    · push_neg at h0
-      exact absurd hCl ((ep' pi ci ar0 w0 tr hp _ ch cl hstep hc).2.2.1 h0.1 h0.2).2.2
+  have ep' : EmptyPos (P.X g) (P.W g) (CutAt P R.T.st) c π i (k.1, E P R.T.st R.T.len k.1) := by
+    have h1 : e = E P R.T.st R.T.len k.1 := by rw [← hE]; exact he
+    rw [← hC, ← h1]
+    exact ep
+  rw [hRB] at hB nB
+  exact lead_gone (τ := trajOf R) h0 hz thunk T (cutLabels_of F E0) hlt hin hB nB run F.func tpc hc lc
+    (fun a b => ((ep' pi ci ar0 w0 tr hp _ ch cl hstep hc).2.2.1 a b).1) hfst
 
 end BeamcProofs.RouteB.Checker.SilentOp

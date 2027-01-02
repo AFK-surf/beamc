@@ -1550,7 +1550,7 @@ theorem PairRow.callApply {World : Type} {X : CutCtx World} {σ : State World} {
       AllTy X.f key.2.2.val .Term ∧
       (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some (vm :: vf :: vs) := by
   obtain ⟨dst, m, fn, us, fail, rfl, himm, hus⟩ := key_callApply r.hkey hop
-  have nc := r.noCaught (by nofun) (by nofun) (by nofun)
+  have nc := r.noCaught (by nofun) (by nofun) hnf
   obtain ⟨rfl, hs⟩ := BeamcProofs.CertCheck.BifReturn.step_callApply r.code r.hb md r.pc r.hk nc
   obtain ⟨vm, vf, vs, rm, rf, reads⟩ := callApply_reads hs ns
   have ty := SameArgs.callApply_types wf r.hb r.hk
@@ -3549,7 +3549,24 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
       fun ds1 pa1 t1 hpr => hnotMap ds1 pa1 t1 (Option.some.inj (hins.symm.trans hpr))
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := (raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais).resolve_right
       (by
-        rintro (⟨ds1, fn1, xs1, t1, he, -⟩ | ⟨ds1, pa1, t1, hpr⟩)
+        rintro (⟨d1, m1, fn1, xs1, t1, hca⟩ | ⟨ds1, fn1, xs1, t1, he, -⟩ | ⟨ds1, pa1, t1, hpr⟩)
+        · obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
+          rw [hbz] at hb1; cases hb1
+          rw [hca] at hins; cases hins
+          unfold certcheck_mach.path_check.barrier_key at hkey
+          iterate 6 (try (rw [bind_eq_ok] at hkey; obtain ⟨_, _, hkey⟩ := hkey))
+          split at hkey
+          · obtain ⟨_, _, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+            have hk := Option.some.inj (Result.ok_injective hkey)
+            apply nd
+            dsimp only at hbop
+            rw [hbop, ← hk]
+            unfold certcheck_mach.path_check.B_CALL_APPLY mach_verify.segprod.B_CALL_DIRECT
+            exact absurd (show mach_verify.segprod.B_CALL_DIRECT = certcheck_mach.path_check.B_CALL_APPLY from by rwa [← hbop, hk]) (by
+              unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_APPLY; decide)
+          · have hk := Option.some.inj (Result.ok_injective hkey)
+            exact absurd (show mach_verify.segprod.B_CALL_DIRECT = certcheck_mach.path_check.B_CALL_APPLY from by rwa [← hbop, hk]) (by
+              unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_APPLY; decide)
         · obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
           rw [hbz] at hb1; cases hb1
           rw [he] at hins; cases hins
@@ -3949,9 +3966,51 @@ theorem bifApply_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨-, -, b, k, sb, dst, m, fn, bargs, vs, hlen_args, row, -, repr, -, -⟩
   · obtain ⟨dst, m, f, us, fail, rfl, -, hkus⟩ := key_callApply r.hkey
       (hbop.symm.trans (hopE.trans (by unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_CALL_APPLY; rfl)))
-    obtain ⟨vm, vf, vs, rm, rf, reads⟩ := callApply_reads
-      (BeamcProofs.CertCheck.BifReturn.step_callApply r.code r.hb md r.pc r.hk (r.noCaught (by nofun) (by nofun) (by nofun))).2
-      (safeFrom_now safe)
+    have hstep_reads : ∃ vm vf vs,
+        (operand X.entry m).read σ1.frame.regs = some vm ∧
+        (operand X.entry f).read σ1.frame.regs = some vf ∧
+        (us.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = some vs := by
+      have ns := safeFrom_now safe
+      cases fail with
+      | none =>
+        exact callApply_reads
+          (BeamcProofs.CertCheck.BifReturn.step_callApply r.code r.hb md r.pc r.hk
+            (r.noCaught (by nofun) (by nofun) (by nofun))).2 ns
+      | some e =>
+        obtain ⟨blk, rws, hb', hbe, hcode⟩ := r.code b (List.getElem?_eq_some_iff.mp r.hb).1
+        obtain rfl : sb = blk := Option.some.inj (r.hb.symm.trans hb')
+        obtain ⟨-, fwd, -⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+        obtain ⟨rw', hrw, lowered⟩ := fwd k _ r.hk
+        have hstep := BeamcProofs.SsaSym.Ext.step_at (runtime := X.runtime) (by rw [md, r.pc]; exact hcode k rw' hrw)
+        rw [hstep] at ns
+        unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
+        rw [show BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge (.CallApply dst m f us (some e)) =
+          some (.CallApply dst m f us none, e) from rfl] at lowered
+        dsimp only at lowered
+        cases het : BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget X.f X.base e with
+        | none =>
+          rw [het] at lowered
+          simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.bifFailure] at lowered
+        | some hnd =>
+          rw [het] at lowered
+          have hrw_eq : rw' = .ext (.caughtCall
+            (.callApply (operand X.entry m) (operand X.entry f) (us.val.map (operand X.entry)) (.keep (slot X.entry dst))) hnd) := by
+            simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] using lowered.symm
+          rw [hrw_eq] at ns
+          unfold FullSsa.exec at ns
+          dsimp only [FullSsa.execExt] at ns
+          split at ns
+          · exact absurd rfl ns
+          · cases hm : (operand X.entry m).read σ1.frame.regs with
+            | none => simp [execTerm, hm, FullSsa.finishCaughtCall] at ns
+            | some vm =>
+              cases hf : (operand X.entry f).read σ1.frame.regs with
+              | none => simp [execTerm, hm, hf, FullSsa.finishCaughtCall] at ns
+              | some vf =>
+                cases hr : (us.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) with
+                | none => simp [execTerm, hm, hf, hr, FullSsa.finishCaughtCall] at ns
+                | some vs => exact ⟨vm, vf, vs, rfl, rfl, rfl⟩
+    obtain ⟨vm, vf, vs, rm, rf, reads⟩ := hstep_reads
     have ty := SameArgs.callApply_types wf r.hb r.hk
     have hr := fin (vm :: vf :: vs) (by intros; simp) (fun u hu => by rw [hkus] at hu; exact hu)
       (by rw [hkus]; exact ty.2) (by rw [hkus]; simp [List.mapM_cons, rm, rf, reads])
@@ -4090,19 +4149,35 @@ theorem bif_vals_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
         exact absurd hko hne8.2.1
       all_goals
         iterate 6 (try (rw [bind_eq_ok] at hk; obtain ⟨_, _, hk⟩ := hk))
-        have e := Option.some.inj (Result.ok_injective hk)
-        subst e
         first
-          | exact absurd hko hne8.1
-          | exact absurd hko hne8.2.1
-          | exact absurd hko hne8.2.2.1
-          | exact absurd hko hne8.2.2.2.1
-          | exact absurd hko hne8.2.2.2.2.1
-          | exact absurd hko hne8.2.2.2.2.2.1
-          | exact absurd hko hne8.2.2.2.2.2.2.1
-          | exact absurd hko hne8.2.2.2.2.2.2.2.1
-          | exact absurd hko hne8.2.2.2.2.2.2.2.2.1
-          | exact absurd hko hne8.2.2.2.2.2.2.2.2.2
+        | (split at hk <;> (
+            repeat (rw [bind_eq_ok] at hk; obtain ⟨_, _, hk⟩ := hk)
+            have e := Option.some.inj (Result.ok_injective hk)
+            subst e
+            first
+              | exact absurd hko hne8.1
+              | exact absurd hko hne8.2.1
+              | exact absurd hko hne8.2.2.1
+              | exact absurd hko hne8.2.2.2.1
+              | exact absurd hko hne8.2.2.2.2.1
+              | exact absurd hko hne8.2.2.2.2.2.1
+              | exact absurd hko hne8.2.2.2.2.2.2.1
+              | exact absurd hko hne8.2.2.2.2.2.2.2.1
+              | exact absurd hko hne8.2.2.2.2.2.2.2.2.1
+              | exact absurd hko hne8.2.2.2.2.2.2.2.2.2))
+        | (have e := Option.some.inj (Result.ok_injective hk)
+           subst e
+           first
+             | exact absurd hko hne8.1
+             | exact absurd hko hne8.2.1
+             | exact absurd hko hne8.2.2.1
+             | exact absurd hko hne8.2.2.2.1
+             | exact absurd hko hne8.2.2.2.2.1
+             | exact absurd hko hne8.2.2.2.2.2.1
+             | exact absurd hko hne8.2.2.2.2.2.2.1
+             | exact absurd hko hne8.2.2.2.2.2.2.2.1
+             | exact absurd hko hne8.2.2.2.2.2.2.2.2.1
+             | exact absurd hko hne8.2.2.2.2.2.2.2.2.2)
   · exact ⟨vs, repr.1⟩
   · exact ⟨vm :: vf :: vs, repr⟩
   · exfalso

@@ -522,6 +522,7 @@ theorem enter_of
       rw [show q.val + 1 = fr.retOp by omega] at hc1
       rw [hcmp] at hc1
       cases hc1
+      obtain ⟨-, -, ⟨_, _, _, -, -, -, _, _, _, himm⟩, -⟩ := htop_prop fr rest hfrs
       simp [MachEv.theNonValue] at himm
     · rw [ef] at hrhc
       obtain ⟨-, -, l_chk, -, -, -, -, -, -, hlbl_chk, -, -, -, -⟩ :=

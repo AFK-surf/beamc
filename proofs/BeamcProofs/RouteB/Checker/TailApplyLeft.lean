@@ -258,9 +258,13 @@ theorem tailApply_bar (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (hA : Acc
   have hat : mach_verify.segprod.apply_tail cl.pB W.mf cl.arB cl.pos cl.sp cl.first cl.prev
       mach_verify.segprod.B_TAIL_APPLY 2#usize =
       ok (.Ok .Done, cl.pA, cl.arA, cl.first', cl.prev') := by
-    rcases (one_op_applyMfa e).1 with ⟨-, h⟩ | ⟨hrT, -⟩
-    · exact h
+    rcases (one_op_applyMfa e).1 with ⟨-, h⟩ | ⟨hrT, -⟩ | ⟨hrH, -⟩
+    · exact h.2
     · obtain ⟨_, _, -, -, o3⟩ := BeamcProofs.RouteB.Checker.MacroWindow.resolver_ops hrT
+      obtain ⟨_, _, -, -, o3', -⟩ := tl.2.2
+      rw [o3] at o3'; cases o3'
+    · obtain ⟨-, _, _, _, -, -, -, -, ⟨_, o3⟩, -⟩ :=
+        BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrH
       obtain ⟨_, _, -, -, o3', -⟩ := tl.2.2
       rw [o3] at o3'; cases o3'
   obtain ⟨a1, a2, a3, k, h1, h2, h3, hk0, k2, k3, kx, -, w1, w2, xs, args, roots, ws, _, _, r8, _, _, _, _, _,
