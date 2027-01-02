@@ -9423,7 +9423,7 @@ private theorem resolvedReturns_drain_of_invokeResolved_quiet
         have htrQ : eraseInternalEvents tr = [] := by
           cases out <;> exact (eraseInternalEvents_prepend_left hnext hq).1
         obtain ⟨hcD, _, _⟩ := callBif_drain_of_quiet (pending := pending) (w' := w') htrQ hc
-        change (match (runtime.callBif (drainState s pending w').process s.currentModule m f xs).1 with
+        change (match (runtime.callBif (drainProc s.process pending w') s.currentModule m f xs).1 with
           | .returned _ => true | .raised _ => false) = _
         rw [hcD, hc]
 
@@ -9448,6 +9448,7 @@ private theorem builtinReturns_drain_of_invokeExport_quiet
       obtain ⟨_, b, hb, hbQ⟩ := eraseInternalEvents_prepend_left hnext hq
       have hchargeD : (drainState s pending w').charge runtime cost =
           ((s.charge runtime cost).1, drainState (s.charge runtime cost).2 pending w') := rfl
+      dsimp only
       rw [hchargeD]
       exact resolvedReturns_drain_of_invokeResolved_quiet hbQ hb
     | localFun _ => rfl
@@ -9537,7 +9538,7 @@ private theorem tailBuiltinReturns_drain_of_quiet
                 obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
                 obtain ⟨_, b2, hb2, hb2Q⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
                 exact builtinReturns_drain_of_invokeExport_quiet hb2Q hb2
-              · simp [hlen]
+              · simp only [hlen, ↓reduceIte, Bool.false_and]
             | _ => simp only
           | _ => simp only
   | _ => simp only [LiftSsaExt.Program.tailBuiltinReturns]
@@ -9582,10 +9583,10 @@ private theorem prim_eval_mailbox_eq_of_quiet
     constructor
     · intro h
       rw [h] at hw0
-      exact congrArg Process.mailbox (PrimOutcome.values.inj hw0.1).2.1
+      exact (congrArg Process.mailbox (PrimOutcome.values.inj hw0.1).2.1 : proc'.mailbox = proc.mailbox)
     · intro h
       rw [h] at hw0
-      exact congrArg Process.mailbox (PrimOutcome.failed.inj hw0.1).2.1
+      exact (congrArg Process.mailbox (PrimOutcome.failed.inj hw0.1).2.1 : proc'.mailbox = proc.mailbox)
 
 /-- Quiet `drainState` commutation + mailbox preservation for `LiftSsaExt.Primitive.eval`
 on all `isNonMailboxLiftPrim` primitives. -/
@@ -9638,7 +9639,7 @@ private theorem liftPrim_eval_drain_of_quiet
               have hmb := (prim_eval_mailbox_eq_of_quiet (op := .bsSkip unit) trivial hq).2 h
               exact ⟨by simpa [LiftSsaExt.Primitive.eval, drainProc, hmb] using hD, hp, hw, hmb⟩
           | _ =>
-            constructor <;> (intro h; simp [LiftSsaExt.Primitive.eval] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl, rfl⟩)
+            constructor <;> (intro h; simp [LiftSsaExt.Primitive.eval] at h; try (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl, rfl⟩))
   | bsTestTail width =>
     constructor
     · intro h
@@ -9671,11 +9672,10 @@ private theorem liftPrim_eval_drain_of_quiet
           have hmb := (prim_eval_mailbox_eq_of_quiet hnm hq).1 hev
           exact ⟨by simp [hD, drainProc, hmb], hp, hw, hmb⟩
       | failed ex p1 t1 =>
-        simp only [hev] at h
-        simp only [PrimOutcome.values.injEq] at h
+        simp only [hev, PrimOutcome.values.injEq] at h
         obtain ⟨rfl, rfl, rfl⟩ := h
-        obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w') hnm hq).2 hev
-        have hmb := (prim_eval_mailbox_eq_of_quiet hnm hq).2 hev
+        obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (op := p) (exc := ex) (pending := pending) (w' := w') hnm hq).2 hev
+        have hmb := (prim_eval_mailbox_eq_of_quiet (op := p) (exc := ex) hnm hq).2 hev
         exact ⟨by simp [hD, drainProc, hmb], hp, hw, hmb⟩
     · intro h
       simp only [LiftSsaExt.Primitive.eval, FullSsa.ExtPrim.eval] at h ⊢
@@ -9721,7 +9721,7 @@ private theorem liftPrim_eval_drain_of_quiet
     constructor <;> (
       intro h
       simp only [LiftSsaExt.Primitive.eval] at h ⊢
-      repeat (first | split at h | simp_all [drainProc]))
+      repeat (first | exact ⟨rfl, rfl, rfl, rfl⟩ | split at h | simp_all [drainProc] | (obtain ⟨rfl, rfl, rfl⟩ := h)))
 
 /-- **Any quiet `LiftSsaExt.exec` on a non-receive, non-`ext`, non-mailbox block commutes
 unconditionally with `drainState`** (zero `hbif` premise!). -/
