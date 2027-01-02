@@ -12447,43 +12447,24 @@ theorem liftSsaExt_step_drain_of_quiet_closed
               dsimp only
               simp only [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, ↓reduceIte,
                 TracedStep.prepend, TracedStep.next.injEq]
-              exact ⟨⟨rfl, rfl⟩, hp, hw⟩
+              exact ⟨⟨trivial, rfl⟩, hp, hw⟩
           | none =>
-            have htrQ : eraseInternalEvents tr = [] := by
-              cases hu : FullMachine.unwind { s with process := proc }.frame { s with process := proc }.stack
-                  { s with process := proc }.process exc with
-              | next ut us =>
-                simp only [FullMachine.State.raise, hu, TracedStep.prepend, TracedStep.next.injEq] at hex
-                obtain ⟨rfl, rfl⟩ := hex
-                rw [eraseInternalEvents_append] at hq
-                exact (List.append_eq_nil_iff.mp hq).1
-              | done _ _ => simp [FullMachine.State.raise, hu, TracedStep.prepend] at hex
-              | blocked _ _ => simp [FullMachine.State.raise, hu, TracedStep.prepend] at hex
-              | stuck => simp [FullMachine.State.raise, hu, TracedStep.prepend] at hex
-            obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (pending := pending) (w' := w') hblock htrQ).2 hev
-            rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
-                show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
-            dsimp only
-            have ⟨hraiseD, hpr, hwr'⟩ := unwind_drain (s := { s with process := proc })
-              (exc := exc) (pending := pending) (w' := w')
-              (by simpa [FullMachine.State.raise, TracedStep.prepend] using
-                (show ∃ ut us, FullMachine.unwind { s with process := proc }.frame
-                  { s with process := proc }.stack { s with process := proc }.process exc = .next ut us by
-                  cases hu : FullMachine.unwind { s with process := proc }.frame { s with process := proc }.stack
-                      { s with process := proc }.process exc with
-                  | next ut us => exact ⟨ut, us, rfl⟩
-                  | done _ _ => simp [FullMachine.State.raise, hu, TracedStep.prepend] at hex
-                  | blocked _ _ => simp [FullMachine.State.raise, hu, TracedStep.prepend] at hex
-                  | stuck => simp [FullMachine.State.raise, hu, TracedStep.prepend] at hex))
             simp only [FullMachine.State.raise] at hex ⊢
-            cases hu : FullMachine.unwind s.frame s.stack proc exc with
+            cases hu : FullMachine.unwind proc exc s.frame s.stack with
             | next ut us =>
               simp only [hu, TracedStep.prepend, TracedStep.next.injEq] at hex
               obtain ⟨rfl, rfl⟩ := hex
-              simp only [show ({ drainState s pending w' with process := drainProc proc pending w' } : FullMachine.State World) =
-                  drainState { s with process := proc } pending w' from rfl]
-              rw [hraiseD hu]
-              exact ⟨⟨rfl, rfl⟩, hpr.trans hp, hwr'.trans hw⟩
+              rw [eraseInternalEvents_append] at hq
+              obtain ⟨htrQ, _⟩ := List.append_eq_nil_iff.mp hq
+              obtain ⟨hED, hp, hw, _⟩ := (liftPrim_eval_drain_of_quiet (pending := pending) (w' := w') hblock htrQ).2 hev
+              obtain ⟨huD, hpr, hwr'⟩ := unwind_drain (pending := pending) (w' := w') hu
+              rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+                  show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
+              dsimp only
+              rw [show (drainState s pending w').frame = s.frame from rfl,
+                  show (drainState s pending w').stack = s.stack from rfl,
+                  huD]
+              exact ⟨rfl, hpr.trans hp, hwr'.trans hw⟩
             | done _ _ => simp [hu, TracedStep.prepend] at hex
             | blocked _ _ => simp [hu, TracedStep.prepend] at hex
             | stuck => simp [hu, TracedStep.prepend] at hex
@@ -12521,7 +12502,7 @@ theorem liftSsaExt_step_drain_of_quiet_closed
               show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
           dsimp only
           simp only [LiftSsaExt.exceptionEdge, TracedStep.prepend, TracedStep.next.injEq]
-          exact ⟨⟨rfl, rfl⟩, hp, hw⟩
+          exact ⟨⟨trivial, rfl⟩, hp, hw⟩
     | caughtCall call handler =>
       rw [hfetch] at hblock
       intro hex
@@ -12541,12 +12522,8 @@ theorem liftSsaExt_step_drain_of_quiet_closed
         | next tev ts =>
           rw [ht] at hex; simp only [TracedStep.next.injEq] at hex
           obtain ⟨rfl, rfl⟩ := hex
-          have hnw : match call with
-            | .recvWait _ _ | .recvWaitForever _ => False
-            | _ => True := by
-            cases call <;> exact hblock
           obtain ⟨hD, hp, hw⟩ := fullSsa_execTerm_drain_of_quiet (p := p.tables) (s := sInst)
-            (pending := pending) (w' := w') hnw hq ht
+            (pending := pending) (w' := w') (by cases call <;> exact hblock) hq ht
           rw [hD]
           exact ⟨rfl, hp, hw⟩
         | done _ _ => rw [ht] at hex; cases hex
