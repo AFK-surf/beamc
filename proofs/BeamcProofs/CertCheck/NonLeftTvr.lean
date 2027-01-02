@@ -3968,6 +3968,7 @@ theorem srcTail_next_src_projs {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             case false =>
               replace h := BeamcProofs.SsaSym.Ext.iteB_f rfl h
               obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              dsimp only at h
               split at h
               · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
               · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -4017,7 +4018,6 @@ theorem srcTail_next_src_projs {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
         | some x =>
           obtain ⟨⟨paired, ar3, ps1, _⟩, hpb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-          obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
           cases hov3 : ar3.overflow
           case true =>
             have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t hov3 h)
@@ -4027,6 +4027,7 @@ theorem srcTail_next_src_projs {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           | none =>
             have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
           | some r =>
+            obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
             obtain ⟨b5, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
             cases b5
             case true =>
@@ -4073,7 +4074,6 @@ theorem srcTail_next_src_projs {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
         | some x =>
           obtain ⟨⟨paired, ar3, ps1, _⟩, hpb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-          obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
           cases hov3 : ar3.overflow
           case true =>
             have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t hov3 h)
@@ -4083,6 +4083,7 @@ theorem srcTail_next_src_projs {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           | none =>
             have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
           | some r =>
+            obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
             obtain ⟨b5, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
             cases b5
             case true =>
@@ -4296,18 +4297,17 @@ theorem src_walk_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       case true =>
         replace h := BeamcProofs.SsaSym.Ext.iteB_t rfl h
         replace h := BeamcProofs.SsaSym.Ext.iteB_t rfl h
-        cases pc.end with
-        | Block b1 =>
-          split at h
+        cases hpce : pc.end <;> rw [hpce] at h <;> dsimp only at h
+        · split at h
           · exact absurd h bad
           · obtain ⟨⟨_, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
             cases hov1 : ar1.overflow
             case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov1 h) bad
             replace h := BeamcProofs.SsaSym.Ext.iteB_f hov1 h
             have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]
-        | SelfTail => exact absurd h bad
-        | Exit => exact absurd h bad
-        | Infeasible => exact absurd h bad
+        · exact absurd h bad
+        · exact absurd h bad
+        · exact absurd h bad
       case false =>
         replace h := BeamcProofs.SsaSym.Ext.iteB_f rfl h
         obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
