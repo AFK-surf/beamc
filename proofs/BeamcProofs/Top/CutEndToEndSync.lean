@@ -5295,7 +5295,8 @@ theorem liftGuard_sourceStep_drain_of_bif
     dsimp only [LiftGuard.sourceStep, FullBeam.step] at hnext ⊢
     rw [hfetch] at hnext
     rw [hfetchD]
-    exact fullBeam_exec_drain_of_bif hnr heval hbif hnext
+    exact fullBeam_exec_drain_of_bif hnr
+      (by cases ins <;> exact heval) hbif hnext
   | extended tables code =>
     obtain ⟨si, hfetch, hsi⟩ := hstep
     have hfetchD : (code (drainState s pending w').currentModule)[
@@ -5306,24 +5307,18 @@ theorem liftGuard_sourceStep_drain_of_bif
       dsimp only [LiftGuard.sourceStep] at hnext ⊢
       rw [hfetch] at hnext
       rw [hfetchD]
-      exact fullBeam_exec_drain_of_bif hnr heval hbif hnext
-    | guard g =>
-      exact (liftGuard_guard_select_drain tables code s pending w'
-        (.inl ⟨g, hfetch, hnext⟩)).1 |> fun h =>
-          ⟨h.1, h.2.1, h.2.2⟩
-    | select sel =>
-      exact (liftGuard_guard_select_drain tables code s pending w'
-        (.inr ⟨sel, hfetch, hnext⟩)).1 |> fun h =>
-          ⟨h.1, h.2.1, h.2.2⟩
-    | data d =>
-      exact liftGuard_pure_source_drain tables code s pending w'
-        (.inl ⟨d, hfetch, hnext⟩)
-    | raise r =>
-      exact liftGuard_pure_source_drain tables code s pending w'
-        (.inr (.inl ⟨r, hfetch, hnext⟩))
-    | trim t =>
-      exact liftGuard_pure_source_drain tables code s pending w'
-        (.inr (.inr ⟨t, hfetch, hnext⟩))
+      exact fullBeam_exec_drain_of_bif hnr
+        (by cases ins <;> exact heval) hbif hnext
+    | guard _ =>
+      exact liftGuard_guard_select_drain (by rw [hfetch]; trivial) hnext
+    | select _ =>
+      exact liftGuard_guard_select_drain (by rw [hfetch]; trivial) hnext
+    | data _ =>
+      exact liftGuard_pure_source_drain (by rw [hfetch]; trivial) hnext
+    | raise _ =>
+      exact liftGuard_pure_source_drain (by rw [hfetch]; trivial) hnext
+    | trim _ =>
+      exact liftGuard_pure_source_drain (by rw [hfetch]; trivial) hnext
     | tailClosure fn args =>
       dsimp only [LiftGuard.sourceStep] at hnext ⊢
       rw [hfetch] at hnext
