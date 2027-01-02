@@ -15389,11 +15389,11 @@ theorem isSyncCallSite_project_hblock
       | recvPeek _ _ =>
         simp_all [LiftVertical.lowerBlock, LiftVertical.extRow]
       | recvWait _ _ =>
-        simp only [LiftVertical.lowerBlock, LiftVertical.extRow, Option.getD_none] at hcall
-        split at hcall <;> simp_all
+        cases hres : LiftVertical.resumeOf (blocks s.frame.point.modAtom)[s.frame.point.pc + 1]? <;>
+          simp [LiftVertical.lowerBlock, LiftVertical.extRow, hres] at hcall
       | recvWaitForever =>
-        simp only [LiftVertical.lowerBlock, LiftVertical.extRow, Option.getD_none] at hcall
-        split at hcall <;> simp_all
+        cases hres : LiftVertical.resumeOf (blocks s.frame.point.modAtom)[s.frame.point.pc + 1]? <;>
+          simp [LiftVertical.lowerBlock, LiftVertical.extRow, hres] at hcall
 
 /-- **Every quiet `LiftSsaExt.step` at `isSyncCallSite (LiftVertical.project p)` commutes
 unconditionally with `drainState` and preserves `process.pid` and `process.world`.** -/
