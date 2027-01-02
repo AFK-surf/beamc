@@ -866,28 +866,109 @@ theorem one_op_nd_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, -⟩ := e
     intro hr
-    unfold mach_verify.segprod.bs_call at h1
-    split at h1
-    · split at h1
-      · have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1.trans hr
-      · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
-        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
-        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
-        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
-        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
-        obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
-        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
-        obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
-        have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1.trans hr
-    · obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
-      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
-      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
-      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
-      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
-      obtain ⟨_, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
-      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
-      obtain ⟨⟨_, _⟩, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
-      have e' := Result.ok_injective h1; simp only [Prod.mk.injEq] at e'; cases e'.1.trans hr
+    have step : ∀ {mf : BeamcCore.Mach.mach.PhysMachFunction} {p : mach_verify.segprod.Prod}
+        {ar ar' : XA} {pos : Usize} {s : I64} {op : U32} {collects : Bool}
+        {r : core.result.Result mach_verify.segprod.Op U16},
+        mach_verify.segprod.bs_call p mf ar pos s op collects = ok (r, ar') →
+        ∀ q, r ≠ .Ok (.Event q) := by
+      intro mf p ar ar' pos s op collects r hx q hq
+      unfold mach_verify.segprod.bs_call at hx
+      have body : ∀ {r}, (do
+        let i ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 1#usize
+        let (ms, ar1) ← mach_verify.segprod.reg p ar i s
+        if collects then do
+          let i1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 2#usize
+          let o ← mach_verify.segprod.const_before mf pos i1
+          match o with
+          | none => ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, ar1)
+          | some c => do
+            let i2 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 4#usize
+            let o1 ← mach_verify.segprod.const_before mf pos i2
+            match o1 with
+            | none => ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, ar1)
+            | some f => do
+              let imm ← alloc.vec.Vec.push (alloc.vec.Vec.new U64) c
+              let i3 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 3#usize
+              let o2 ← mach_verify.segprod.const_before mf pos i3
+              let (ar2, imm1, args) ←
+                match o2 with
+                | none => do
+                  let (i4, ar3) ← mach_verify.segprod.reg p ar1 i3 s
+                  let args1 ← alloc.vec.Vec.push (alloc.vec.Vec.new U32) i4
+                  ok (ar3, imm, args1)
+                | some bits => do
+                  let imm2 ← alloc.vec.Vec.push imm bits
+                  ok (ar1, imm2, alloc.vec.Vec.new U32)
+              let imm2 ← alloc.vec.Vec.push imm1 f
+              let args1 ← alloc.vec.Vec.push args ms
+              let cret ← lift (UScalar.cast .U32 p.ri.cret)
+              let s1 ← lift (Array.to_slice (Array.make 1#usize [cret]))
+              let (ws1, ar3) ← mach_verify.segprod.call_clobbers p ar2 s1
+              if collects then do
+                let (roots, ar4) ← mach_verify.segprod.call_roots p mf ar3 pos s
+                ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+                  (opt_verify.seg.StepKind.Barrier op imm2 args1 roots) ws1), ar4)
+              else
+                ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+                  (opt_verify.seg.StepKind.Barrier op imm2 args1
+                    (alloc.vec.Vec.new opt_verify.seg.Loc)) ws1), ar3)
+        else do
+          let i1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 2#usize
+          let (i2, ar2) ← mach_verify.segprod.reg p ar1 i1 s
+          let args ← alloc.vec.Vec.push (alloc.vec.Vec.new U32) i2
+          let args1 ← alloc.vec.Vec.push args ms
+          let cret ← lift (UScalar.cast .U32 p.ri.cret)
+          let s1 ← lift (Array.to_slice (Array.make 1#usize [cret]))
+          let (ws1, ar3) ← mach_verify.segprod.call_clobbers p ar2 s1
+          if collects then do
+            let (roots, ar4) ← mach_verify.segprod.call_roots p mf ar3 pos s
+            ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+              (opt_verify.seg.StepKind.Barrier op (alloc.vec.Vec.new U64) args1 roots) ws1), ar4)
+          else
+            ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+              (opt_verify.seg.StepKind.Barrier op (alloc.vec.Vec.new U64) args1
+                (alloc.vec.Vec.new opt_verify.seg.Loc)) ws1), ar3)) = ok (r, ar') → r ≠ .Ok (.Event q) := by
+        intro r hb he
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨⟨_, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        cases collects
+        · simp only [Bool.false_eq_true, ↓reduceIte] at hb
+          obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨⟨_, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨⟨_, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          have e' := Result.ok_injective hb; simp only [Prod.mk.injEq] at e'; cases (e'.1.trans he)
+        · simp only [↓reduceIte] at hb
+          obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨o, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          cases o with
+          | none => have e' := Result.ok_injective hb; simp only [Prod.mk.injEq] at e'; cases (e'.1.trans he)
+          | some c =>
+            obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+            obtain ⟨o1, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+            cases o1 with
+            | none => have e' := Result.ok_injective hb; simp only [Prod.mk.injEq] at e'; cases (e'.1.trans he)
+            | some f =>
+              obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+              obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+              obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+              obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+              obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+              obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+              obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+              obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+              obtain ⟨⟨_, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+              obtain ⟨⟨_, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+              have e' := Result.ok_injective hb; simp only [Prod.mk.injEq] at e'; cases (e'.1.trans he)
+      split at hx
+      · split at hx
+        · have e' := Result.ok_injective hx; simp only [Prod.mk.injEq] at e'; cases (e'.1.trans hq)
+        · exact body hx hq
+      · exact body hx hq
+    exact step h1 _ hr
   | _ =>
     try simp only at h
     nd_auto

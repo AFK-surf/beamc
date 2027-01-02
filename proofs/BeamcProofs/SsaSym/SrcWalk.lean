@@ -5325,7 +5325,14 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
         all_goals simp_all
       | false =>
         cases op <;> try (unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key; dsimp only; rw [hb]; simp; done)
-        · exfalso; exact nu (by simp [recipe, extRecipe, baseRecipe])
+        · exfalso
+          simp only [recipe, extRecipe, baseRecipe] at ne nu
+          cases hd : dsts.val with
+          | nil => exact nu (by simp [hd])
+          | cons d ds =>
+            cases ds with
+            | nil => exact ne [d] (by simp [hd])
+            | cons d2 ds2 => exact nu (by simp [hd])
     | none =>
       left
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
@@ -5334,7 +5341,14 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
       cases b with
       | false =>
         cases op <;> try (unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key; dsimp only; rw [hb]; simp; done)
-        · exfalso; exact nu (by simp [recipe, extRecipe, baseRecipe])
+        · exfalso
+          simp only [recipe, extRecipe, baseRecipe] at ne nu
+          cases hd : dsts.val with
+          | nil => exact nu (by simp [hd])
+          | cons d ds =>
+            cases ds with
+            | nil => exact ne [d] (by simp [hd])
+            | cons d2 ds2 => exact nu (by simp [hd])
       | true =>
         exfalso
         rcases (prim_defs_ok_spec hb).2 with ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨⟨_, _, _, rfl⟩, hl⟩ | ⟨rfl, hge, hl⟩ |
@@ -5411,7 +5425,7 @@ theorem src_taken_quiet {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   obtain ⟨blk, ins, uses, args, ar1, hb, hk, -, -, -, -, -, s3, ar2, hq, nov2, tk, -⟩ :=
     src_row_taken row
   replace tk := tk.resolve_right (by
-    rintro (e | ⟨-, -, _, _, _, ps1, _, _, hp, -, -, hbo⟩)
+    rintro (e | ⟨-, -, _, _, _, ps1, _, -, hp, -, hbo⟩)
     · exact takenExc_pairs e noPair
     · have h1 := pair_barrier_next hp
       have h2 : ps'.next_pair = ps1.next_pair := by
@@ -7248,7 +7262,7 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
   obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, hec, s3, ar2, hq, nov2, tk, ha⟩ :=
     src_row_taken row
   replace tk := tk.resolve_right (by
-    rintro (e | ⟨-, -, _, _, _, ps1, _, _, hp, -, -, hbo⟩)
+    rintro (e | ⟨-, -, _, _, _, ps1, _, -, hp, -, hbo⟩)
     · exact takenExc_pairs e noPair
     · have h1 := pair_barrier_next hp
       have h2 : ps'.next_pair = ps1.next_pair := by
