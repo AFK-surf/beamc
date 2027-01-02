@@ -5663,4 +5663,93 @@ theorem relR_drain_of_commute_closed
     exact ⟨hpid, hworld, 0, .erased pD hsrcD hq p'D
       (by simpa only [sourceRank_drainState] using hrank)⟩
 
+/-- **`NativeRefinesCut` with `hdiv` completely eliminated** (plugging
+`hdiv_of_followedCut_run_unconditional` directly into `nativeRefinesCut_source_of_closed_low`):
+zero `hnoSilent`, zero `hlowFirst`, zero `hflushOuter`, zero `hflushOwe`, zero `MachEvStep`
+determinism assumption. Only `mid` (concrete `hcsMid` instance on `joinedCoveredSync_of_entry`)
+remains before wiring `CutStmt.lean:206`. -/
+theorem nativeRefinesCut_source_closed_hdiv
+    {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
+    {model : NativeModel isa.St World} {obj : Image}
+    {i : MachEvInst} {guard : MachEv.State World → Prop}
+    (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
+    (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    (run : CutStmtSync.CertifiedRunCutSync prod raw target witness st img)
+    (selected : Point → Bool) (source : LiftGuard.SourceProgram)
+    {lifted : LiftSsaExt.Program} {input lowered : FullSsa.Program}
+    (linked : LiftSsaExt.program st.core (linkExternal model.link) (some st.funIndex) = some lifted)
+    (inLinks : Opt.Extracted.CoreToFullSsa.programExt st.core (linkExternal model.link)
+      (some st.funIndex) = some input)
+    (hopt : st.optimized = st.core)
+    (lowLinks : Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+      (linkExternal model.link) (some st.funIndex) = some lowered)
+    (call : Opt.FullPassSound.ExportedCall) (process : Process World) (s t : Point)
+    (valid : call.ValidFor input)
+    (runtimeLinked : input.RuntimeLinked model.runtime)
+    (hs : call.entry input = some s) (ht : call.entry lowered = some t)
+    {P : RouteB.Checker.CutWhole.WProg World}
+    (harch : P.arch = i.arch) (hprogP : P.prog = i.prog) (htbl : P.tbl = i.tbl World)
+    (hruntime : P.runtime = model.runtime) (hcode : P.code = lowered)
+    (hf0Adm : P.prog.f0Adm = CutStmtSync.commutesOf model.link.names)
+    {native : EventState isa.St World} {s0 : MachEv.State World}
+    (srcStart : FullMachine.State World)
+    (outer : FirstHopI isa reds model obj i guard)
+    (howedNil : ∀ {t' m owed}, outer.related t' m owed → owed = [])
+    (rel0 : outer.related native s0 [])
+    (hguard : ∀ {n tr s'}, RelSeg (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) s0 n tr s' → guard s')
+    (F : ∀ τ : Traj (RouteB.Checker.CutWholeRuns.edgeW P i.abi) s0,
+      RouteB.Checker.FollowCut.FollowedCut P i.abi drainPrefix
+        (FullMachine.State.initial t process call.args) τ)
+    (mf : ∀ τ, RouteB.Checker.MacroFactsCut.MacroFactsCut (F τ))
+    (rf : RunFactsRel
+      (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime)
+      (Ends i.arch i.abi i.prog (i.tbl World))
+      (lowCut model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix lowered)
+      (fun x last final => CutCompose.low model.runtime lowered x = .done last final)
+      (fun x => CutCompose.low model.runtime lowered x = .stuck)
+      guard (MidStop i.arch i.abi i.prog (i.tbl World)) s0
+      (FullMachine.State.initial t process call.args))
+    (hprog : ∀ trace reached, EventPath (stripEdge (NativeEdge isa reds model obj)) native trace reached →
+      (∃ events next, stripEdge (NativeEdge isa reds model obj) reached events next) ∨
+        (∃ last final, EventFinal model.abi.strip reached last final) ∨
+        model.abi.strip.failStopAt reached.cpu ∨
+        ∃ e, model.abi.strip.envEndAt reached.cpu reached.world e)
+    (safeLow : SafeFromCut
+      (addSyncEdge model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix
+        (resumeStep (FullSsa.step model.runtime input)))
+      (FullSsa.step model.runtime input) (FullMachine.State.initial s process call.args))
+    {canSyncLifted canSyncFolded canSyncSrc : FullMachine.State World → Prop}
+    (hcsFold : ∀ {u v},
+      (Classical.choice (LiftTailSource.folded_resumableHop_sync
+        (commutes := CutStmtSync.commutesOf model.link.names) (drainPrefix := drainPrefix)
+        model.runtime selected source srcStart)).hop.sim.related u v →
+      canSyncFolded u → canSyncSrc v)
+    (hcsProj : ∀ {u v},
+      (Classical.choice (LiftProjectStep.projectHopSync
+        (commutes := CutStmtSync.commutesOf model.link.names) (drainPrefix := drainPrefix)
+        model.runtime linked inLinks s process call.args)).hop.sim.related u v →
+      AtSyncChain input u.currentModule u.frame.point.pc → canSyncLifted v)
+    (mid : ResumableHopSyncAt model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix
+      canSyncLifted canSyncFolded
+      (LiftSsaExt.step model.runtime lifted)
+      (LiftGuard.sourceStep model.runtime (LiftIndirect.foldClosureTails selected source))
+      (FullMachine.State.initial s process call.args) srcStart)
+    (safe : SafeFromCut (sourceStepCutResumed model.runtime model.link.names drainPrefix source)
+      (LiftGuard.sourceStep model.runtime source) srcStart) :
+    NativeRefinesCut
+      (stripEdge (NativeEdge isa reds model obj))
+      model.abi.strip
+      native
+      (sourceStepCutResumed model.runtime model.link.names drainPrefix source)
+      (sourceDoneCut model.runtime source)
+      (fun x tr x' => stripStep (LiftGuard.sourceStep model.runtime source) x = .blocked tr x')
+      srcStart := by
+  have hdiv := hdiv_of_followedCut_run_unconditional harch hprogP htbl hruntime
+    outer howedNil rel0 hguard F mf
+  refine nativeRefinesCut_source_of_closed_low prod raw target witness st img drainPrefix
+    run selected source linked inLinks hopt lowLinks call process s t valid runtimeLinked hs ht
+    srcStart outer rel0 rf hprog ?_ safeLow hcsFold hcsProj mid safe
+  simpa only [hcode, hf0Adm] using hdiv
+
 end BeamcProofs.Top.CutEndToEndSync
