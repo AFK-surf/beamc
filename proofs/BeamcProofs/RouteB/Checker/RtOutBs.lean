@@ -157,15 +157,25 @@ theorem bs_call_nc_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
     opt_verify.seg.StepKind.Barrier.injEq] at e
   obtain ⟨⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩, rfl⟩ := e
-  simp only [alloc.vec.Vec.push_val, alloc.vec.Vec.new_val, List.nil_append] at hargs1 hargs2
-  subst hargs1 hargs2
+  have hval1 : args1.val = [nBin] := by
+    unfold alloc.vec.Vec.push at hargs1
+    split at hargs1
+    · have := Result.ok_injective hargs1
+      rw [← this]; simp [alloc.vec.Vec.new]
+    · cases hargs1
+  have hval2 : args2.val = [nBin, nMs] := by
+    unfold alloc.vec.Vec.push at hargs2
+    split at hargs2
+    · have := Result.ok_injective hargs2
+      rw [← this]; simp [hval1]
+    · cases hargs2
   have hcr : c0 = UScalar.cast .U32 p.ri.cret := by
     unfold lift at hc0; exact Result.ok_injective hc0
   subst hcr
   have hs1' : s1 = (Array.make 1#usize [UScalar.cast .U32 p.ri.cret] (by simp)).to_slice := by
     unfold lift at hs1; exact (Result.ok_injective hs1).symm
   subst hs1'
-  exact ⟨rfl, rfl, rfl, r1, r2, nMs, nBin, ar1, ar2, hr1, hr2, hreg1, hreg2, rfl, hcc⟩
+  exact ⟨rfl, rfl, rfl, r1, r2, nMs, nBin, ar1, ar2, hr1, hr2, hreg1, hreg2, hval2, hcc⟩
 
 /-! ## `atomTrue` / `atomFalse` facts -/
 
