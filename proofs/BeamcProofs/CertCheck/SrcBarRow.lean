@@ -567,10 +567,12 @@ theorem key_notFunArity {ins : BeamcCore.Opt.ssa.SsaInstr} {key}
         unfold certcheck_mach.path_check.barrier_key at h
         simp only at h
         obtain ⟨bs, hbs, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        cases hbs
+        have hbsf : bs = false := (Result.ok_injective hbs).symm
+        subst hbsf
         simp only [Bool.false_eq_true, ↓reduceIte] at h
         obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        cases hb2
+        have hb2f : b2 = false := (Result.ok_injective hb2).symm
+        subst hb2f
         simp only [Bool.false_eq_true, ↓reduceIte] at h
         obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         cases b1 with
@@ -725,7 +727,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     ⟨dst, m, fn, bargs, exc, b2, hins_eq, hb2, hop, hexc, hcb⟩
   · -- ordinary paired barrier row (`pair_barrier`)
     rcases hbn with ⟨hkind, key, psp, arp, rr, w1p, psq, arc, hkey, hpb, novp, hlen, hexc, hbd, hbA, dst1⟩ |
-      ⟨hkind, key, psp, arp, rr, w1p, handler, hkey, hpb, _, hexit, hpbo, hbo_row⟩
+      ⟨hkind, key, psp, arp, rr, w1p, handler, hkey, hpb, _, hexit, hpbo⟩
     swap
     · exfalso
       rw [h2.hbu, h2.hsb] at hb; cases hb
