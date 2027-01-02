@@ -2715,7 +2715,7 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
             (BeamcProofs.CertCheck.CutWalk.barrier_key_prim_eq
               (show certcheck_mach.path_check.barrier_key (.Prim ds pop0 pa none) =
                   ok (some (certcheck_mach.path_check.B_PRIM, key.2.1, key.2.2)) by
-                rw [← hk_prim.1]
+                rw [show certcheck_mach.path_check.B_PRIM = 7#u32 from rfl, ← hk_prim.1]
                 exact hkey)).1
           have hno : s3.exit = none := prim_none_exit_none hsym hb_ok hkind
           rw [hno] at hhh
@@ -2727,7 +2727,7 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
               (BeamcProofs.CertCheck.CutWalk.barrier_key_prim_eq
                 (show certcheck_mach.path_check.barrier_key (.Prim ds pop0 pa (some e)) =
                     ok (some (certcheck_mach.path_check.B_PRIM, key.2.1, key.2.2)) by
-                  rw [← hk_prim.1]
+                  rw [show certcheck_mach.path_check.B_PRIM = 7#u32 from rfl, ← hk_prim.1]
                   exact hkey)).1
             exact (BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hb_ok).1 rfl
           exact ⟨hpop, e, rfl⟩
@@ -3184,7 +3184,8 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
           split at his13
           · assumption
           · exact absurd (Result.ok_injective his13) (by decide)
-        exact absurd (hbop.trans hk13) nbs
+        exact absurd (by
+          simpa [certcheck_mach.path_check.B_BS_START, mach_verify.segprod.B_BS_START] using hbop.trans hk13) nbs
       obtain ⟨ds0, pa0, t0, hins0⟩ : ∃ ds0 pa0 t0, ins = .Prim ds0 .MapGetElements pa0 (some t0) := by
         rcases raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais with
           ⟨d0, m0, fn0, xs0, t0, hcb⟩ | ⟨ds0, fn0, xs0, t0, hcd, -⟩ | ⟨ds0, pa0, t0, hpr⟩ | ⟨ds0, pa0, t0, hbs⟩
@@ -3394,9 +3395,8 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
       obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
       rw [hbz] at hb1; cases hb1
       rw [hbs] at hins; cases hins
-      exact absurd (by
-        simpa [certcheck_mach.path_check.B_BS_START, mach_verify.segprod.B_BS_START] using
-          hbop.trans (bsStart_barrier_key_op_bv hkey)) nbs
+      have h13 : op = certcheck_mach.path_check.B_BS_START := hbop.trans (bsStart_barrier_key_op_bv hkey)
+      exact absurd h13 nbs
     have notPrim : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .MapGetElements pa1 (some t1)) :=
       fun ds1 pa1 t1 hpr => hnotMap ds1 pa1 t1 (Option.some.inj (hins.symm.trans hpr))
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := (raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais).resolve_right
@@ -3685,12 +3685,12 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       rw [hopE] at ho
       unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_CALL_BIF at ho
       exact absurd ho (by decide))
+    (by rw [hopE]; unfold mach_verify.segprod.B_CALL_BIF mach_verify.segprod.B_BS_START; decide)
+    (by rw [hopE]; unfold mach_verify.segprod.B_CALL_BIF mach_verify.segprod.B_BS_MATCH; decide)
     (fun e => by
       rw [e] at hopE
       unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_TAIL_APPLY at hopE
       cases hopE)
-    (by rw [hopE]; unfold mach_verify.segprod.B_CALL_BIF mach_verify.segprod.B_BS_START; decide)
-    (by rw [hopE]; unfold mach_verify.segprod.B_CALL_BIF mach_verify.segprod.B_BS_MATCH; decide)
     hb hseen fa nnv lk lf stat
     small wf hreg al8 hnc hres nn words
   rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, -, named, resTy, -, fin⟩ |
@@ -3797,12 +3797,12 @@ theorem bifApply_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
       rw [hopE]
       unfold IsFunArity mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_PRIM
       intro ⟨h, _⟩; exact absurd h (by decide))
+    (by rw [hopE]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_BS_START; decide)
+    (by rw [hopE]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_BS_MATCH; decide)
     (fun e => by
       rw [e] at hopE
       unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_TAIL_APPLY at hopE
       cases hopE)
-    (by rw [hopE]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_BS_START; decide)
-    (by rw [hopE]; unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_BS_MATCH; decide)
     hb hseen fa nnv lk lf stat
     small wf hreg al8 hnc hres nn words
   rcases arms with ⟨b, k, sb, ins, key, r, hbop, -, hlen, -, -, -, fin, -⟩ |
@@ -3936,12 +3936,10 @@ theorem bif_vals_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
       cases ins
       all_goals try (exact absurd (Result.ok_injective hk) (by simp))
       case Prim _ _ _ o =>
-        rcases BeamcProofs.CertCheck.CutWalk.barrier_key_prim_op hk with hc | hc | hc <;>
-        · rw [hc] at hko
-          first
-          | exact absurd hko (by simp [certcheck_mach.path_check.B_BS_START])
-          | exact absurd hko (by simp [certcheck_mach.path_check.B_BS_MATCH])
-          | exact absurd hko hne8.2.2.2.2.2.2.1
+        rcases BeamcProofs.CertCheck.CutWalk.barrier_key_prim_op hk with hc | hc | hc
+        · rw [hc] at hko; exact absurd hko (by simp [certcheck_mach.path_check.B_BS_START])
+        · rw [hc] at hko; exact absurd hko (by simp [certcheck_mach.path_check.B_BS_MATCH])
+        · rw [hc] at hko; exact absurd hko hne8.2.2.2.2.2.2.1
       case CallBif _ _ _ _ _ =>
         obtain ⟨_, -, hk⟩ := (bind_eq_ok _ _ _).mp hk
         obtain ⟨_, -, hk⟩ := (bind_eq_ok _ _ _).mp hk
