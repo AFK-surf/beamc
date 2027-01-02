@@ -939,8 +939,8 @@ never a silent `SyncStep` (`.inr`). -/
 def LowFirstPlus (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
     (σs : State World) (evs : Trace) (σs' : State World) : Prop :=
-  ∃ s1 e es, CutCompose.low P.runtime P.code σs = .next e s1 ∧
-    (semWCut P mabi R drainPrefix).SrcSteps s1 es σs' ∧ evs = e ++ es
+  ∃ s1 (e es : Trace), CutCompose.low P.runtime P.code σs = .next e s1 ∧
+    (semWCut P mabi R drainPrefix).SrcSteps s1 es σs' ∧ evs = List.append e es
 
 /-- Every `srcPlus_WCut` step (lifted from `semW`) is a `LowFirstPlus` step. -/
 theorem lowFirstPlus_of_base {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi)
@@ -963,6 +963,11 @@ theorem lowFirstOb_wholeCut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P ma
     (lastNoCall : ∀ g p, p ∈ P.paths g → (P.kind g p (p.shape.len - 1) ≠ .call ∧ P.kind g p (p.shape.len - 1) ≠ .rtcall))
     (kindDet : ∀ g p q i, p ∈ P.paths g → q ∈ P.paths g → p.shape.startCut = q.shape.startCut →
       i < p.shape.len → i < q.shape.len → (∀ j < i, p.choice j = q.choice j) → P.kind g p i = P.kind g q i)
+    (det : ∀ g p q i, g < P.nfun → p ∈ P.paths g → q ∈ P.paths g →
+      p.shape.startCut = q.shape.startCut → i < p.shape.len → i < q.shape.len →
+      (∀ j ≤ i, p.choice j = q.choice j) →
+      p.shape.src i = q.shape.src i ∧ (i + 1 = p.shape.len ↔ i + 1 = q.shape.len) ∧
+        (i + 1 = p.shape.len → p.shape.endCut = q.shape.endCut))
     (ulens : ∀ L ∈ P.ulens, 0 < L) (hne : ∃ L, L ∈ P.ulens)
     (hCB : ∀ x, R.Cut x → R.B x.1 ∧ x.2 ≤ R.E x.1)
     (hstart : ∀ g eC pin c σs (k : Nat × Nat), g < P.nfun → R.Cut k →
@@ -997,7 +1002,9 @@ theorem lowFirstOb_wholeCut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P ma
     intro n π i hI hex hno
     obtain ⟨q0, hq0, hq0c, hq0i, hq0π⟩ := hex
     rcases List.mem_append.mp hq0 with hq0 | hq0
-    · obtain ⟨g, hg, p0, hp0, s, hs, hq0⟩ := List.mem_flatMap.mp (List.mem_flatMap.mp (List.mem_flatMap.mp hq0).2).2
+    · obtain ⟨g, hg, hq0⟩ := List.mem_flatMap.mp hq0
+      obtain ⟨p0, hp0, hq0⟩ := List.mem_flatMap.mp hq0
+      obtain ⟨s, hs, hq0⟩ := List.mem_flatMap.mp hq0
       obtain ⟨ql0, qse0, qel0, qst0, -, qch0⟩ := piece_spec P hq0
         (start_lt P hs (len g p0 hp0) (lastNoCall g p0 hp0))
       have hn : n = startOf g p0 s := hq0c.symm.trans qst0
@@ -1040,13 +1047,24 @@ theorem lowFirstOb_wholeCut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P ma
           · refine .inr ⟨rfl, rfl, ?_⟩
             unfold CutDepth.LexLt
             rw [Prod.lex_def]
+            have hdet := determinedOb_wholeCut P mabi R drainPrefix Stack len lastNoCall kindDet det
             have hdec : (wholeCheckedCut P mabi R drainPrefix Stack).μ
-                (.inPath (wc (.unwind L)) (push π i (upath L none |>.choice i)) (i + 1)) <
+                (.inPath (wc (.unwind L)) (push π i ((upath L none).choice i)) (i + 1)) <
                 (wholeCheckedCut P mabi R drainPrefix Stack).μ (.inPath (wc (.unwind L)) π i) := by
               have hs : (upath L none).shape.src i = false := by
                 show decide (i + 1 = L) = false; simp; omega
-              exact CutDepth.μ_step_lt (wholeCheckedCut P mabi R drainPrefix Stack) _ _ _ _ _ (by simp [hs])
-                ⟨upath L none, memU none (List.mem_cons_self ..), ext none⟩
+              let C := wholeCheckedCut P mabi R drainPrefix Stack
+              show rkMax C.M C.cutRank C.shapes (extOf C (wc (.unwind L)) (push π i ((upath L none).choice i)) (i + 1)) (i + 1) <
+                rkMax C.M C.cutRank C.shapes (extOf C (wc (.unwind L)) π i) i
+              apply rkMax_step
+              · intro s _ he'
+                obtain ⟨q, hq, rfl, hqe⟩ := extOf_spec he'
+                obtain ⟨hqprev, hqb⟩ := hqe.prev
+                obtain ⟨hsrc', _, _⟩ := hdet (wc (.unwind L)) π i ((upath L none).choice i) (upath L none) q
+                  (memU none (List.mem_cons_self ..)) hq (ext none) hqprev rfl hqb
+                exact ⟨extOf_true hq hqprev, by rw [← hsrc']; exact hs, hqe.2.1⟩
+              · exact ⟨(upath L none).shape, mem_shapes (memU none (List.mem_cons_self ..)),
+                  extOf_true (memU none (List.mem_cons_self ..)) ((ext none).next hlt)⟩
             exact (Nat.lt_or_eq_of_le hd).elim Or.inl fun heq => Or.inr ⟨heq, hdec⟩
         · have hlast' : i + 1 = L := by omega
           obtain ⟨σs', evs, hmv, hend⟩ := hlast hlast'
@@ -1066,9 +1084,11 @@ theorem lowFirstOb_wholeCut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P ma
             rw [oweW_unwind P L σs σt]; exact heq
           · refine ⟨.atCut (wc (.unwind L')), σs', evs, ?_, WContractCut.of_base hC hsafe',
               hmv'.imp id fun ⟨h1, h2, h3⟩ => ⟨h1, h2, lex_of_lt _ h3⟩⟩
+            dsimp only [CutDepth.cutOf]
             rw [oweW_unwind P L σs σt, oweW_unwind P L' σs' σt']; exact heq
           · refine ⟨.atCut (wc w), σs', evs, ?_, WContractCut.of_base hC hsafe',
               hmv'.imp id fun ⟨h1, h2, h3⟩ => ⟨h1, h2, lex_of_lt _ h3⟩⟩
+            dsimp only [CutDepth.cutOf]
             rw [oweW_unwind P L σs σt, oweW_mem_resumes P hw σs' σt']
             exact heq.trans (erase_append_nil _).symm
       · obtain ⟨g, hg, p0, hp0, s, hs, hs0, hkr, b, k1, -, rfl⟩ := mem_leftPaths.mp hq0
@@ -1130,21 +1150,36 @@ theorem lowFirstOb_wholeCut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P ma
             · rw [hf, show s + (i + 1) = s + i + 1 by omega]; exact hla'
             · intro j hj
               by_cases hj' : j = i
-              · subst hj'; simp [push, cl p none i (by omega)]
+              · subst hj'; simp [push, cl p none j (by omega)]
               · simp [push, hj']; exact (ext none).2.2 j (by omega)
           · refine .inr ⟨rfl, rfl, ?_⟩
             unfold CutDepth.LexLt
             rw [Prod.lex_def]
             have hs' : (lpath P g p s b none).shape.src i = false :=
               decide_eq_false (by show ¬ i + 1 = nextEnd P g p s + 1 - s; omega)
+            have hdet := determinedOb_wholeCut P mabi R drainPrefix Stack len lastNoCall kindDet det
             have hdec : (wholeCheckedCut P mabi R drainPrefix Stack).μ
                 (.inPath (wc (.left g p0.shape.startCut (chOf p0 s) b)) (push π i (p.choice (s + i))) (i + 1)) <
                 (wholeCheckedCut P mabi R drainPrefix Stack).μ
                   (.inPath (wc (.left g p0.shape.startCut (chOf p0 s) b)) π i) := by
               have hcl : (lpath P g p s b none).choice i = p.choice (s + i) := cl p none i (by omega)
               rw [← hcl]
-              exact CutDepth.μ_step_lt (wholeCheckedCut P mabi R drainPrefix Stack) _ _ _ _ _ (by simp [hs'])
-                ⟨lpath P g p s b none, memL none (none_mem_lconts P), ext none⟩
+              let C := wholeCheckedCut P mabi R drainPrefix Stack
+              show rkMax C.M C.cutRank C.shapes
+                  (extOf C (wc (.left g p0.shape.startCut (chOf p0 s) b))
+                    (push π i ((lpath P g p s b none).choice i)) (i + 1)) (i + 1) <
+                rkMax C.M C.cutRank C.shapes
+                  (extOf C (wc (.left g p0.shape.startCut (chOf p0 s) b)) π i) i
+              apply rkMax_step
+              · intro s0 _ he'
+                obtain ⟨q, hq, rfl, hqe⟩ := extOf_spec he'
+                obtain ⟨hqprev, hqb⟩ := hqe.prev
+                obtain ⟨hsrc', _, _⟩ := hdet (wc (.left g p0.shape.startCut (chOf p0 s) b)) π i
+                  ((lpath P g p s b none).choice i) (lpath P g p s b none) q
+                  (memL none (none_mem_lconts P)) hq (ext none) hqprev rfl hqb
+                exact ⟨extOf_true hq hqprev, by rw [← hsrc']; exact hs', hqe.2.1⟩
+              · exact ⟨(lpath P g p s b none).shape, mem_shapes (memL none (none_mem_lconts P)),
+                  extOf_true (memL none (none_mem_lconts P)) ((ext none).next hlt)⟩
             exact (Nat.lt_or_eq_of_le hd).elim Or.inl fun heq => Or.inr ⟨heq, hdec⟩
         · have he : nextEnd P g p s = s + i := (nextEnd_eq_iff P g p (Nat.le_add_right s i) hke hpk).1 hkp
           obtain ⟨σs', evs, hmv, hend⟩ := hret (he ▸ hkr')
@@ -1165,8 +1200,9 @@ theorem lowFirstOb_wholeCut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P ma
             simp only [CutDepth.cutOf, oweW, dec_wc]; exact heq
           · refine ⟨.atCut (wc w), σs', evs, ?_, WContractCut.of_base hC hsafe',
               hmv'.imp id fun ⟨h1, h2, h3⟩ => ⟨h1, h2, lex_of_lt _ h3⟩⟩
+            dsimp only [CutDepth.cutOf]
             rw [oweW_mem_lands P hw σs' σt']
-            simp only [CutDepth.cutOf, oweW, dec_wc]
+            simp only [oweW, dec_wc]
             exact heq.trans (erase_append_nil _).symm
   cases x with
   | exit => exact absurd hstep (exitFinal_wholeCut P mabi R drainPrefix Stack σs σt ev σt' hx)
@@ -1176,7 +1212,7 @@ theorem lowFirstOb_wholeCut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P ma
       startOb_wholeCut P mabi R drainPrefix Stack len lastNoCall hCB hstart hleave ulens hne n σs σt hx
     obtain ⟨x', σs', evs, heq, hx', hmv⟩ := stepInPath n (fun _ => 0) 0 (hinv _) hex howe
     refine ⟨x', σs', evs, heq, hx', hmv.imp id fun ⟨h1, h2, h3⟩ => ⟨h1, h2, ?_⟩⟩
-    have hle := CutDepth.μ_start_le (wholeCheckedCut P mabi R drainPrefix Stack) n (fun _ => 0)
+    have hle := μ_start_le (wholeCheckedCut P mabi R drainPrefix Stack) n (fun _ => 0)
     unfold CutDepth.LexLt at h3 ⊢
     rw [Prod.lex_def] at h3 ⊢
     simp only at h3 ⊢
