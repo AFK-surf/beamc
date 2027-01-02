@@ -168,6 +168,8 @@ theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {s
           BeamcCore.CertCheck.encode.prim_key (.UpdateRecord sz idxs ip) = ok (code, key)) ∧ ds.val.length = 1) ∨
         (code = 18#u32 ∧ pop = .GetException ∧ ds.val.length = 3) ∨
         (code = 22#u32 ∧ pop = .ReRaise ∧ ds.val.length = 0) ∨
+        (code = 23#u32 ∧ (∃ cls, pop = .Raise cls ∧
+          BeamcCore.CertCheck.encode.prim_key (.Raise cls) = ok (23#u32, key)) ∧ ds.val.length = 0) ∨
         (code = 48#u32 ∧ (∃ u segs, pop = .BsCreateBin u segs ∧
           BeamcCore.CertCheck.encode.prim_key (.BsCreateBin u segs) = ok (code, key)) ∧ ds.val.length = 1))) ∨
     (∃ (ci : Usize) (m : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (a : SymStep) (code n : U32)
@@ -360,7 +362,7 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
       rw [h, BitVec.toNat_ofNat]
       omega
     rw [← x86, sem]
-    rcases hcase with ⟨rfl, ⟨sz, idxs, ip, rfl, hpk⟩, -⟩ | ⟨rfl, rfl, -⟩ | ⟨rfl, rfl, -⟩ | ⟨rfl, ⟨u, segs, rfl, hpk⟩, -⟩
+    rcases hcase with ⟨rfl, ⟨sz, idxs, ip, rfl, hpk⟩, -⟩ | ⟨rfl, rfl, -⟩ | ⟨rfl, rfl, -⟩ | ⟨rfl, ⟨cls, rfl, hkey_cls⟩, -⟩ | ⟨rfl, ⟨u, segs, rfl, hpk⟩, -⟩
     · obtain ⟨hlen', hbd, ty⟩ :=
         Q.raw.updateRecord sb (List.mem_of_getElem? Q.hb) ds sz idxs ip us none (List.mem_of_getElem? Q.hk)
       obtain ⟨j, hj, str, main⟩ := C.updatePayload sz idxs ip hpk
@@ -390,6 +392,17 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
       exact held.link.1 hd e (pk.caught _ he)
     · obtain ⟨cls, reason, two, -, raw, val⟩ := reRaise_args S hg Q safe
       exact Or.inr (Or.inl ⟨named, counted 2 two (by omega), cls, reason, raw, val⟩)
+    · obtain ⟨ec, rvId, reason, hrv, hdec, -, val⟩ := raise_args S hg Q safe
+      have classed : P.prog.primRaiseClass (P.arch.arg (τ.st n).m 1).toNat = some cls.bv := by
+        obtain ⟨j, hj, str, main⟩ := C.raiseClass cls rfl ⟨r1, key, hr1, hdesc, hkey_cls⟩
+        obtain ⟨ms, lr, hm, henv⟩ := line j hj str
+        rw [hm] at henv ⊢
+        exact main ms lr henv
+      have hexc_cls : abiReal.excClassOf cls.bv = some ec := by
+        have := S.exc hdec
+        simpa [BitVec.ofNat_eq_ofNat, UScalar.bv] using this
+      exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
+        ⟨named, counted 1 (by rw [hrv]; rfl) (by omega), ec, reason, ⟨cls.bv, classed, hexc_cls⟩, val⟩)))))))))
     · -- BsCreateBin (48)
       obtain ⟨hssa_len, ty⟩ := Q.raw.bsCreateBin sb (List.mem_of_getElem? Q.hb) ds u segs us none (List.mem_of_getElem? Q.hk)
       obtain ⟨blk, rws, hb', hbe, hcode⟩ := Q.rows
@@ -817,8 +830,8 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
                                 rcases hop_cs with ⟨su, en, rfl⟩ | ⟨su, rfl⟩ | ⟨su, en, rfl⟩ <;> exact ⟨hw1, hw2, hargs'⟩
           exact haux segs.val us.val bsSegs ops args 0 hcb hargs (fun j u h => by simpa using h)
       have hcnt' : (P.arch.arg (τ.st n).m 2).toNat = cnt.val := by rw [count]; rfl
-      refine Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (.inr
-        ⟨named, hn_le_xMax, bsSegs, args, hpay, ?_, hpair⟩))))))))
+      refine Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (.inl
+        ⟨named, hn_le_xMax, bsSegs, args, hpay, ?_, hpair⟩)))))))))
       omega
   · -- map primitives (8 / 11 / 12 / 13)
     obtain ⟨r1, hr1, hdesc⟩ := B.desc

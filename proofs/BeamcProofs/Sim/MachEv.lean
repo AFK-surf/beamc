@@ -240,6 +240,9 @@ structure Prog where
   /-- The decoded `BinSegment` list of a `BsCreateBin` descriptor (`CallRt Prim`'s argument 1),
   as beamrt reads it (`prim.rs` `bs_create`). -/
   primBsCreateBinOf : Nat → Option (List Spec.BinSegment) := fun _ => none
+  /-- The exception class word of a `Raise` primitive descriptor (`prim.rs` `OP_RAISE`: `rd.u64()`).
+  The default (`none`) leaves `primRaise` with no behaviour. -/
+  primRaiseClass : Nat → Option (BitVec 64) := fun _ => none
   /-- The dense jump tables of each function (MACHEV-JUMP-TABLE): `denseTables f d = some ts` when
   function `f` has a `Dense` `JumpTable` (`mach.rs` `SwitchTableKind::Dense`) whose dispatch label
   is `d`, with target labels `ts` (index `i` in `s0` jumps to `ts[i]`). `BSearch` / `Value` tables
@@ -892,6 +895,7 @@ theorem bsCreateBinXArgs_adv {arch : Arch} {abi : Abi} {prog : Prog} {s : State 
     bsCreateBinXArgs arch abi prog { s with m := s.m.adv } segs off args ↔
     bsCreateBinXArgs arch abi prog s segs off args :=
   bsCreateBinXArgs_setPc
+def primRaise : Nat := 23
 
 /-- `beamc_core::abi_names::PRIM_BRANCH_ONLY`: bit 32 of `CallRt Prim`'s count argument marks a
 branch-only `MapGetElements` (returns 0 without raising on a missing map or key). -/
@@ -1850,7 +1854,12 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
             FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) (.bitstring ⟨bits⟩)
           | none =>
             s'.m.regs arch.retReg = 0 ∧
-            ExcOf arch abi prog s' (bsCreateBinFailure segs args)))
+            ExcOf arch abi prog s' (bsCreateBinFailure segs args)) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primRaise ∧ arch.arg s.m 2 = 1 ∧
+        ∃ cls reason,
+          (∃ w, prog.primRaiseClass (arch.arg s.m 1).toNat = some w ∧ abi.excClassOf w = some cls) ∧
+          FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) reason ∧
+          s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨cls, reason, .nil⟩))
   | .bsStartMatch, s, tr, w₁, s' =>
     tr = [] ∧ w₁ = s.proc.world ∧
     (arch.arg s.m 1).toNat % 8 = 0 ∧ (s.m.regs arch.spReg).toNat ≤ (arch.arg s.m 1).toNat ∧
@@ -1997,7 +2006,11 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
         n ≤ abi.xMax ∧
         ∃ segs args, prog.primBsCreateBinOf (arch.arg s.m 1).toNat = some segs ∧
           n = bsCreateBinArity segs ∧
-          bsCreateBinXArgs arch abi prog s segs 0 args)
+          bsCreateBinXArgs arch abi prog s segs 0 args) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primRaise ∧ arch.arg s.m 2 = 1 ∧
+        ∃ cls reason,
+          (∃ w, prog.primRaiseClass (arch.arg s.m 1).toNat = some w ∧ abi.excClassOf w = some cls) ∧
+          FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 0)) reason)
   | .bsStartMatch, s =>
     (arch.arg s.m 1).toNat % 8 = 0 ∧ (s.m.regs arch.spReg).toNat ≤ (arch.arg s.m 1).toNat ∧
     (arch.arg s.m 1).toNat + 32 +
@@ -2145,7 +2158,7 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     obtain ⟨dest, msg, -, h1, h2, -⟩ := h
     exact ⟨dest, msg, h1, h2⟩
   | prim =>
-    obtain ⟨-, -, h1 | h2 | hifa | h3 | h4 | h5 | h6 | h7 | hns | h8⟩ := h
+    obtain ⟨-, -, h1 | h2 | hifa | h3 | h4 | h5 | h6 | h7 | hns | h8 | h9⟩ := h
     · obtain ⟨hp, hn, e, he, ht, -⟩ := h1
       exact .inl ⟨hp, hn, e, he, ht⟩
     · obtain ⟨hp, hn, cls, reason, hr, hf, -⟩ := h2
@@ -2165,7 +2178,9 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     · obtain ⟨hp, hn, mv, fv, av, h1, h2, h3, -⟩ := hns
       exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨hp, hn, mv, fv, av, h1, h2, h3⟩))))))))
     · obtain ⟨hp, hle, segs, args, hpay, har, hargs, -⟩ := h8
-      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨hp, hle, segs, args, hpay, har, hargs⟩))))))))
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨hp, hle, segs, args, hpay, har, hargs⟩)))))))))
+    · obtain ⟨hp, hn, cls, reason, hcls, hf, -⟩ := h9
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨hp, hn, cls, reason, hcls, hf⟩)))))))))
   | bsStartMatch =>
     obtain ⟨-, -, ha, hs, hub, hv⟩ := h; exact ⟨ha, hs, hub, hv⟩
   | bsMatch =>

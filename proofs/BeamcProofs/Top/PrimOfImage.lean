@@ -270,6 +270,226 @@ theorem check_prims_ok {prog : mach.PhysMachProgram} {out : encode.CompiledProgr
         prim_rows_ok_bounds hok2 r (by simpa [hwant_val] using hr)
       exact ⟨e4, e8, o4, l, ve4, ve8, ho4, hl, by omega⟩
 
+private theorem prim_row_ok_fits' {t : Slice Std.U8} {blob e : Std.Usize} {op : Std.U32}
+    {payload : Slice Std.U8} {off : Std.Usize}
+    (h : encode.verify.lits.prim_row_ok t blob e op payload off = ok true) :
+    ∃ (i1 i2 : Std.Usize) (o4 l : Std.U32),
+      i1.val = e.val + 4 ∧ i2.val = e.val + 8 ∧
+      encode.verify.rd32 t i1 = ok (some o4) ∧ encode.verify.rd32 t i2 = ok (some l) ∧
+      blob.val + o4.val + l.val ≤ t.val.length := by
+  unfold encode.verify.lits.prim_row_ok at h
+  obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o2, ho2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o3, ho3, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o2 with
+  | none => cases Result.ok_injective h
+  | some o4 =>
+  cases o3 with
+  | none => cases Result.ok_injective h
+  | some l =>
+  simp only [lift, bind_ok] at h
+  obtain ⟨p, hp, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i8, hi8, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · cases Result.ok_injective h
+  rename_i hcond
+  have h1 := Bool.and_eq_true _ _ |>.mp hcond |>.2
+  have h2 := Bool.and_eq_true _ _ |>.mp h1
+  have hle : i8.val ≤ t.val.length := by
+    have : i8.val ≤ (Slice.len t).val := by simpa [decide_eq_true_eq] using h2.2
+    simpa [Slice.len] using this
+  have hlen_eq : l.val = payload.val.length := by
+    have h := by simpa [decide_eq_true_eq, Slice.len] using (Bool.and_eq_true _ _ |>.mp h2.1).2
+    simpa [BeamcProofs.Ssa.cast_usize] using congrArg UScalar.val h
+  have vi1 := BeamcProofs.Sim.VerifyX86.uadd_val hi1
+  have vi2 := BeamcProofs.Sim.VerifyX86.uadd_val hi2
+  have vp := BeamcProofs.Sim.VerifyX86.uadd_val hp
+  have v8 := BeamcProofs.Sim.VerifyX86.uadd_val hi8
+  rw [BeamcProofs.Ssa.cast_usize] at vp
+  have v4 : (4#usize : Std.Usize).val = 4 := by first | rfl | simp
+  have v8c : (8#usize : Std.Usize).val = 8 := by first | rfl | simp
+  have hl_eq : (Slice.len payload).val = payload.val.length := by simp [Slice.len]
+  exact ⟨i1, i2, o4, l, by omega, by omega, ho2, ho3, by omega⟩
+
+private theorem prim_rows_ok_loop_false {t : Slice Std.U8} {blob : Std.Usize}
+    {want : Slice Std.Usize} {ops : Slice Std.U32} {payloads : Slice (alloc.vec.Vec Std.U8)}
+    {offs : Slice Std.Usize} :
+    ∀ m (r : Std.Usize), want.val.length - r.val = m →
+    encode.verify.lits.prim_rows_ok_loop t blob want ops payloads offs false r = ok false := by
+  intro m
+  induction m with
+  | zero =>
+    intro r _
+    unfold encode.verify.lits.prim_rows_ok_loop
+    rw [loop.eq_1]; unfold encode.verify.lits.prim_rows_ok_loop.body
+    simp [Slice.len]
+  | succ m _ =>
+    intro r _
+    unfold encode.verify.lits.prim_rows_ok_loop
+    rw [loop.eq_1]; unfold encode.verify.lits.prim_rows_ok_loop.body
+    simp
+
+private theorem prim_rows_ok_loop_fits {t : Slice Std.U8} {blob : Std.Usize}
+    {want : Slice Std.Usize} {ops : Slice Std.U32} {payloads : Slice (alloc.vec.Vec Std.U8)}
+    {offs : Slice Std.Usize} :
+    ∀ m (ok1 : Bool) (r : Std.Usize), want.val.length - r.val = m →
+    encode.verify.lits.prim_rows_ok_loop t blob want ops payloads offs ok1 r = ok true →
+    ok1 = true ∧ ∀ id : Nat, r.val ≤ id → id < want.val.length →
+      ∃ (i1 i2 : Std.Usize) (o4 l : Std.U32),
+        i1.val = 8 + 16 * id + 4 ∧ i2.val = 8 + 16 * id + 8 ∧
+        encode.verify.rd32 t i1 = ok (some o4) ∧ encode.verify.rd32 t i2 = ok (some l) ∧
+        blob.val + o4.val + l.val ≤ t.val.length := by
+  intro m
+  induction m with
+  | zero =>
+    intro ok1 r hm h
+    unfold encode.verify.lits.prim_rows_ok_loop at h
+    rw [loop.eq_1] at h; unfold encode.verify.lits.prim_rows_ok_loop.body at h
+    dsimp only at h
+    have hge : ¬ (r < Slice.len want) := by change ¬ r.val < want.val.length; omega
+    simp only [hge, ↓reduceIte, bind_ok, Result.ok.injEq] at h
+    exact ⟨h, fun _ h1 h2 => by omega⟩
+  | succ m ih =>
+    intro ok1 r hm h
+    cases ok1 with
+    | false =>
+      rw [prim_rows_ok_loop_false (m + 1) r hm] at h
+      cases Result.ok_injective h
+    | true =>
+    unfold encode.verify.lits.prim_rows_ok_loop at h
+    rw [loop.eq_1] at h; unfold encode.verify.lits.prim_rows_ok_loop.body at h
+    dsimp only at h
+    have hlt : r < Slice.len want := by change r.val < want.val.length; omega
+    simp only [hlt, ↓reduceIte] at h
+    obtain ⟨stp, hstp, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨w0, hw0, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    obtain ⟨i1, hi1, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    obtain ⟨i2, hi2, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    obtain ⟨i4, -, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    obtain ⟨p0, -, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    obtain ⟨i5, -, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    obtain ⟨ok2, hrow, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    obtain ⟨r1, hr1, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    have hstp_eq : stp = cont (ok2, r1) := Result.ok_injective hstp.symm
+    subst hstp_eq
+    dsimp only at h
+    have vr1 := BeamcProofs.Sim.VerifyX86.uadd_val hr1
+    have vw0 := BeamcProofs.EncodeVerify.Lits.umul_val hw0
+    have v1 := BeamcProofs.Sim.VerifyX86.uadd_val hi1
+    have v16 : (16#usize : Std.Usize).val = 16 := by first | rfl | simp
+    have v8c : (8#usize : Std.Usize).val = 8 := by first | rfl | simp
+    have v1c : (1#usize : Std.Usize).val = 1 := by first | rfl | simp
+    rw [v16] at vw0
+    rw [v8c] at v1
+    rw [v1c] at vr1
+    obtain ⟨hok2, hrest⟩ := ih ok2 r1 (by omega) h
+    subst hok2
+    obtain ⟨j1, j2, o4, l, hj1, hj2, ho4, hl, hfit⟩ := prim_row_ok_fits' hrow
+    refine ⟨rfl, fun id hid1 hid2 => ?_⟩
+    by_cases heq : id = r.val
+    · subst heq
+      exact ⟨j1, j2, o4, l, by omega, by omega, ho4, hl, hfit⟩
+    · exact hrest id (by omega) hid2
+
+/-- An accepted `check_prims` also guarantees every row's payload `(off, len)` fits inside the table slice `[a, b)`. -/
+theorem check_prims_row_fits {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    (h : encode.verify.lits.check_prims prog out = ok (.Ok ())) :
+    ∃ (a b : Std.Usize) (t : Slice Std.U8) (v : Std.U32),
+      encode.verify.lits.table_range out abi.SYM_PRIM_TABLE = ok (some (a, b)) ∧
+      t.val = (out.rodata.val.drop a.val).take (b.val - a.val) ∧
+      encode.verify.rd32 t 0#usize = ok (some v) ∧ 8 + 16 * v.val ≤ t.val.length ∧
+      ∀ id : Nat, id < v.val →
+        ∃ (i1 i2 : Std.Usize) (o4 l : Std.U32),
+          i1.val = 8 + 16 * id + 4 ∧ i2.val = 8 + 16 * id + 8 ∧
+          encode.verify.rd32 t i1 = ok (some o4) ∧ encode.verify.rd32 t i2 = ok (some l) ∧
+          8 + 16 * v.val + o4.val + l.val ≤ t.val.length := by
+  unfold encode.verify.lits.check_prims at h
+  obtain ⟨⟨ops, payloads⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only at h
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none => obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h
+  | some r =>
+  obtain ⟨a, b⟩ := r
+  dsimp only at h
+  obtain ⟨t, ht, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o1 with
+  | none => obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h
+  | some v =>
+  dsimp only at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨blob, hblob, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  have vi := BeamcProofs.EncodeVerify.Lits.umul_val hi
+  have vb := BeamcProofs.Sim.VerifyX86.uadd_val hblob
+  rw [BeamcProofs.Ssa.cast_usize] at vi
+  have v16 : (16#usize : Std.Usize).val = 16 := by first | rfl | simp
+  have v8 : (8#usize : Std.Usize).val = 8 := by first | rfl | simp
+  rw [v16] at vi
+  rw [v8] at vb
+  split at h
+  swap
+  · exfalso
+    repeat' first
+      | (cases Result.ok_injective h; done)
+      | (obtain ⟨⟨_, _⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp only [Aeneas.Std.uncurry_apply_pair] at h)
+      | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
+      | split at h
+  split at h
+  swap
+  · exfalso
+    repeat' first
+      | (cases Result.ok_injective h; done)
+      | (obtain ⟨⟨_, _⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp only [Aeneas.Std.uncurry_apply_pair] at h)
+      | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
+      | split at h
+  rename_i hle
+  have hle' : blob.val ≤ t.val.length := by
+    have : blob.val ≤ (Slice.len t).val := hle
+    simpa [Slice.len] using this
+  obtain ⟨ok1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨order, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨first, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨want, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨porder, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨offs, total⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h
+  split at h
+  swap
+  · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h
+  rename_i hwant
+  obtain ⟨i4, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h
+  have hwant_eq : want.val.length = v.val := by
+    have := congrArg UScalar.val hwant
+    simpa [alloc.vec.Vec.len, BeamcProofs.Ssa.cast_usize] using this
+  obtain ⟨ok2, hrows, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases ok2 with
+  | false =>
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+  | true =>
+    unfold encode.verify.lits.prim_rows_ok at hrows
+    obtain ⟨-, hfits⟩ := prim_rows_ok_loop_fits (alloc.vec.Vec.deref want).val.length true 0#usize (by simp) hrows
+    refine ⟨a, b, t, v, ho, (Orch.Exports.vec_index_range_ok ht).1, ho1, by omega, fun id hid => ?_⟩
+    have hw_len : (alloc.vec.Vec.deref want).val.length = v.val := by simpa [alloc.vec.Vec.deref] using hwant_eq
+    obtain ⟨j1, j2, o4, l, hj1, hj2, ho4, hl, hf⟩ := hfits id (Nat.zero_le id) (by omega)
+    exact ⟨j1, j2, o4, l, hj1, hj2, ho4, hl, by omega⟩
+
 /-- An accepted literal check ran `check_prims`. -/
 theorem check_prims_of_check {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     (h : encode.verify.lits.check prog out = ok (.Ok ())) : encode.verify.lits.check_prims prog out = ok (.Ok ()) := by
@@ -1101,6 +1321,225 @@ private theorem serialize_updateRecord_val {sz : Std.U32} {idxs : alloc.vec.Vec 
     rw [put_vec_u32_loop_val hb3, put_u32_val hb2', put_u32_val hb2, put_u32_val hb1]
     simp [alloc.vec.Vec.new, alloc.vec.Vec.deref, List.append_assoc]
 
+
+/-- **A `Raise` row of the finished image's primitive table has the encoding's payload word**:
+if row `id` of `out`'s table has opcode `23`, payload length `8`, and payload offset `po1`,
+then `programPrimRaiseClasses final` has `some (rdv64 out.rodata.val (a.val + 8 + 16 * v + po1))`
+at index `id`. -/
+theorem programPrimRaiseClasses_final {out final : encode.CompiledProgram} {off a b : Std.Usize}
+    {tail : Slice Std.U8} {lf : Bool}
+    (hsym : final.symbols = out.symbols)
+    (hlink : BeamcCore.Attach.module_reflection.link_reflection out.rodata off tail lf = ok (.Ok (), final.rodata))
+    (htab : encode.verify.meta.table out abi.SYM_PRIM_TABLE = ok (.Ok (a, b))) (hoff : off.val + 8 ≤ a.val)
+    {v id po1 : Nat} (hv : rdLe32 out.rodata.val a.val = some v) (hlen : 8 + 16 * v ≤ b.val - a.val) (hid : id < v)
+    (hop : rdLe32 out.rodata.val (a.val + (8 + 16 * id)) = some 23)
+    (hpo : rdLe32 out.rodata.val (a.val + (8 + 16 * id + 4)) = some po1)
+    (hpl : rdLe32 out.rodata.val (a.val + (8 + 16 * id + 8)) = some 8)
+    (hfit : 8 + 16 * v + po1 + 8 ≤ b.val - a.val) :
+    (programPrimRaiseClasses final)[id]? = some (some (rdv64 out.rodata.val (a.val + (8 + 16 * v + po1)))) := by
+  obtain ⟨hab, hb⟩ := FinishExports.table_bounds htab
+  obtain ⟨-, grow, keep⟩ := FinishExports.link_keep hlink
+  have htabF : encode.verify.meta.table final abi.SYM_PRIM_TABLE = ok (.Ok (a, b)) :=
+    FinishExports.table_grow hsym.symm grow htab
+  have rd : ∀ p, p + 4 ≤ b.val - a.val →
+      rdLe32 ((final.rodata.val.drop a.val).take (b.val - a.val)) p = rdLe32 out.rodata.val (a.val + p) := by
+    intro p hp
+    rw [rdLe32_slice hp]
+    exact rdLe32_congr fun i h1 h2 => keep i (by omega) (.inr (by omega))
+  have ex : ∃ ab : Std.Usize × Std.Usize, encode.verify.meta.table final abi.SYM_PRIM_TABLE = ok (.Ok ab) :=
+    ⟨_, htabF⟩
+  have ch : ex.choose = (a, b) :=
+    core.result.Result.Ok.inj (Result.ok_injective (ex.choose_spec.symm.trans htabF))
+  unfold programPrimRaiseClasses
+  rw [dif_pos ex, ch]
+  dsimp only
+  have h0 : rdv ((final.rodata.val.drop a.val).take (b.val - a.val)) 0 = v := by
+    unfold rdv; rw [rd 0 (by omega), Nat.add_zero, hv]; first | done | rfl
+  have h1 : rdv ((final.rodata.val.drop a.val).take (b.val - a.val)) (8 + 16 * id) = 23 := by
+    unfold rdv; rw [rd (8 + 16 * id) (by omega), hop]; first | done | rfl
+  have h2 : rdv ((final.rodata.val.drop a.val).take (b.val - a.val)) (8 + 16 * id + 4) = po1 := by
+    unfold rdv; rw [rd (8 + 16 * id + 4) (by omega), hpo]; first | done | rfl
+  have h3 : rdv ((final.rodata.val.drop a.val).take (b.val - a.val)) (8 + 16 * id + 8) = 8 := by
+    unfold rdv; rw [rd (8 + 16 * id + 8) (by omega), hpl]; first | done | rfl
+  have h4 : rdv ((final.rodata.val.drop a.val).take (b.val - a.val)) (8 + 16 * v + po1) =
+      rdv out.rodata.val (a.val + (8 + 16 * v + po1)) := by
+    unfold rdv; rw [rd (8 + 16 * v + po1) (by omega)]
+  have h5 : rdv ((final.rodata.val.drop a.val).take (b.val - a.val)) (8 + 16 * v + po1 + 4) =
+      rdv out.rodata.val (a.val + (8 + 16 * v + po1) + 4) := by
+    unfold rdv; rw [rd (8 + 16 * v + po1 + 4) (by omega), ← Nat.add_assoc]
+  unfold primRaiseClassesOf
+  rw [h0, List.getElem?_map, List.getElem?_range hid, Option.map_some, h1, h3, h2]
+  simp only [BEq.beq, decide_true, Bool.and_self, ↓reduceIte]
+  unfold rdv64
+  rw [h4, h5]
+
+/-- The 8 little-endian bytes `BeamcCore.Verify.encode.put_u64_loop` pushes for a `U64`. -/
+private theorem put_u64_loop_bytes_verify (v : Std.U64) :
+    ∀ (m : Nat) (buf : alloc.vec.Vec Std.U8) (i : Std.I32) (buf' : alloc.vec.Vec Std.U8),
+      0 ≤ i.val → i.val ≤ 8 → (8 - i.val).toNat = m →
+      encode.put_u64_loop buf v i = ok buf' →
+      buf'.val.length = buf.val.length + m ∧
+      (∀ k, k < buf.val.length → buf'.val[k]? = buf.val[k]?) ∧
+      (∀ j : Nat, j < m → (buf'.val[buf.val.length + j]?).map UScalar.bv =
+        some (((v.bv >>> (8 * (i.val.toNat + j))) &&& 255#64).setWidth 8)) := by
+  intro m
+  induction m with
+  | zero =>
+    intro buf i buf' hi1 hi2 hm h
+    unfold encode.put_u64_loop at h
+    rw [loop.eq_1] at h
+    unfold encode.put_u64_loop.body at h
+    dsimp only at h
+    have hge : ¬ (i < 8#i32) := by change ¬ i.val < 8; omega
+    simp only [hge, ↓reduceIte, bind_ok, Result.ok.injEq] at h
+    subst h
+    exact ⟨by simp, fun _ _ => rfl, fun _ hj => by omega⟩
+  | succ m ih =>
+    intro buf i buf' hi1 hi2 hm h
+    unfold encode.put_u64_loop at h
+    rw [loop.eq_1] at h
+    unfold encode.put_u64_loop.body at h
+    dsimp only at h
+    have hlt : i < 8#i32 := by change i.val < 8; omega
+    simp only [hlt, ↓reduceIte, lift, bind_ok] at h
+    obtain ⟨stp, hstp, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i1, hi1', hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    obtain ⟨i2, hi2', hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    obtain ⟨buf1, hb1, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    obtain ⟨i5, hi5, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    have hstp_eq : stp = cont (buf1, i5) := Result.ok_injective hstp.symm
+    subst hstp_eq
+    dsimp only at h
+    have vi1 : i1.val = 8 * i.val := by
+      obtain ⟨z, hz, hv⟩ := (spec_iff_ok _ _).1
+        (I32.mul_spec (x := 8#i32) (y := i) (by scalar_tac) (by scalar_tac))
+      rw [hz] at hi1'; cases Result.ok_injective hi1'; simpa using hv
+    have vi5 : i5.val = i.val + 1 := by
+      obtain ⟨z, hz, hv⟩ := (spec_iff_ok _ _).1 (I32.add_spec (x := i) (y := 1#i32) (by scalar_tac) (by scalar_tac))
+      rw [hz] at hi5; cases Result.ok_injective hi5; simpa using hv
+    have eb1 : buf1.val = buf.val ++ [UScalar.cast .U8 (i2 &&& 255#u64)] :=
+      BeamcProofs.CertCheck.SubstMemo.vec_push_ok hb1
+    have hi2_bv : i2.bv = v.bv >>> (8 * i.val.toNat) := by
+      rw [BeamcProofs.ushr_ok v i1 (by omega) (by show i1.val.toNat < 64; omega)] at hi2'
+      have hbv : i2.bv = v.bv >>> i1.toNat := by
+        simpa using congrArg UScalar.bv (Result.ok_injective hi2').symm
+      rw [hbv]
+      have ht : i1.toNat = 8 * i.val.toNat := by simp [IScalar.toNat]; omega
+      rw [ht]
+    have hrec : encode.put_u64_loop buf1 v i5 = ok buf' := by
+      unfold encode.put_u64_loop
+      refine (congrArg (fun f => loop f (buf1, i5)) (funext fun ⟨a, b⟩ => ?_)).trans h
+      unfold encode.put_u64_loop.body; simp only [lift, bind_ok]
+    obtain ⟨rlen, rpre, rnew⟩ := ih buf1 i5 buf' (by omega) (by omega) (by omega) hrec
+    have lb1 : buf1.val.length = buf.val.length + 1 := by rw [eb1]; simp
+    refine ⟨by omega, fun k hk => ?_, fun j hj => ?_⟩
+    · rw [rpre k (by omega), eb1, List.getElem?_append_left hk]
+    · cases j with
+      | zero =>
+        rw [Nat.add_zero, rpre buf.val.length (by omega), eb1, List.getElem?_append_right le_rfl]
+        simp only [Nat.sub_self, List.getElem?_cons_zero, Option.map_some, Option.some.injEq]
+        show (UScalar.cast .U8 (i2 &&& 255#u64)).bv = ((v.bv >>> (8 * i.val.toNat)) &&& 255#64).setWidth 8
+        rw [← hi2_bv]
+        rfl
+      | succ j =>
+        have h' := rnew j (by omega)
+        rw [lb1] at h'
+        rw [show buf.val.length + (j + 1) = buf.val.length + 1 + j by omega, h']
+        congr 2
+        have : i5.val.toNat + j = i.val.toNat + (j + 1) := by omega
+        rw [this]
+
+private theorem rdv64_byte_val {r : List Std.U8} {off : Nat} {v : Std.U64} {j : Nat}
+    (h : (r[off + j]?).map UScalar.bv = some (((v.bv >>> (8 * j)) &&& 255#64).setWidth 8)) :
+    ∃ b : Std.U8, r[off + j]? = some b ∧ b.val = (v.val / 2 ^ (8 * j)) % 256 := by
+  cases hr : r[off + j]? with
+  | none => simp [hr] at h
+  | some b =>
+    refine ⟨b, rfl, ?_⟩
+    simp only [hr, Option.map_some, Option.some.injEq] at h
+    have hv := congrArg BitVec.toNat h
+    simpa [BitVec.toNat_setWidth, BitVec.toNat_and, BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow,
+      Nat.and_two_pow_sub_one_eq_mod (n := 8),
+      Nat.mod_eq_of_lt (Nat.mod_lt _ (by decide : 0 < 256))] using hv
+
+private theorem rdv_four_bytes {r : List Std.U8} {p : Nat} {b0 b1 b2 b3 : Std.U8}
+    (h0 : r[p]? = some b0) (h1 : r[p + 1]? = some b1)
+    (h2 : r[p + 2]? = some b2) (h3 : r[p + 3]? = some b3) :
+    rdv r p = b0.val + b1.val * 256 + b2.val * 65536 + b3.val * 16777216 := by
+  unfold rdv rdLe32
+  rw [h0, h1, h2, h3]
+  change b0.val + 256 * b1.val + 65536 * b2.val + 16777216 * b3.val = _
+  simp only [Nat.mul_comm]
+
+private theorem u64_bytes_sum (n : Nat) (hlt : n < 2 ^ 64) :
+    let b0 := n % 256
+    let b1 := (n / 2 ^ (8 * 1)) % 256
+    let b2 := (n / 2 ^ (8 * 2)) % 256
+    let b3 := (n / 2 ^ (8 * 3)) % 256
+    let b4 := (n / 2 ^ (8 * 4)) % 256
+    let b5 := (n / 2 ^ (8 * 5)) % 256
+    let b6 := (n / 2 ^ (8 * 6)) % 256
+    let b7 := (n / 2 ^ (8 * 7)) % 256
+    (b0 + b1 * 256 + b2 * 65536 + b3 * 16777216) +
+      (b4 + b5 * 256 + b6 * 65536 + b7 * 16777216) * 2 ^ 32 = n := by
+  intro b0 b1 b2 b3 b4 b5 b6 b7
+  have step : ∀ q : Nat, q % 256 + (q / 256) * 256 = q := fun q => by
+    rw [Nat.mul_comm, Nat.add_comm, Nat.div_add_mod]
+  have h2 : b2 = (n / 256 / 256) % 256 := by show _ = _; rw [Nat.div_div_eq_div_mul]; rfl
+  have h3 : b3 = (n / 256 / 256 / 256) % 256 := by
+    show _ = _; repeat rw [Nat.div_div_eq_div_mul]
+    rfl
+  have h4 : b4 = (n / 256 / 256 / 256 / 256) % 256 := by
+    show _ = _; repeat rw [Nat.div_div_eq_div_mul]
+    rfl
+  have h5 : b5 = (n / 256 / 256 / 256 / 256 / 256) % 256 := by
+    show _ = _; repeat rw [Nat.div_div_eq_div_mul]
+    rfl
+  have h6 : b6 = (n / 256 / 256 / 256 / 256 / 256 / 256) % 256 := by
+    show _ = _; repeat rw [Nat.div_div_eq_div_mul]
+    rfl
+  have h7 : b7 = n / 256 / 256 / 256 / 256 / 256 / 256 / 256 := by
+    show (n / 2 ^ (8 * 7)) % 256 = _
+    rw [Nat.mod_eq_of_lt (Nat.div_lt_of_lt_mul (show n < 2 ^ (8 * 7) * 256 from hlt))]
+    repeat rw [Nat.div_div_eq_div_mul]
+    rfl
+  change n % 256 + (n / 256) % 256 * 256 + b2 * 65536 + b3 * 16777216 +
+    (b4 + b5 * 256 + b6 * 65536 + b7 * 16777216) * 2 ^ 32 = n
+  rw [h2, h3, h4, h5, h6, h7]
+  calc
+    _ = n % 256 + (n / 256 % 256 + (n / 256 / 256 % 256 +
+          (n / 256 / 256 / 256 % 256 + (n / 256 / 256 / 256 / 256 % 256 +
+            (n / 256 / 256 / 256 / 256 / 256 % 256 +
+              (n / 256 / 256 / 256 / 256 / 256 / 256 % 256 +
+                n / 256 / 256 / 256 / 256 / 256 / 256 / 256 * 256) * 256) * 256) * 256) * 256) * 256) * 256 := by ring
+    _ = n := by simp only [step]
+
+/-- Reading 8 little-endian bytes that encode `v` recovers `v`. -/
+private theorem rdv64_of_bytes {r : List Std.U8} {off : Nat} {v : Std.U64}
+    (hb : ∀ j, j < 8 → (r[off + j]?).map UScalar.bv = some (((v.bv >>> (8 * j)) &&& 255#64).setWidth 8)) :
+    rdv64 r off = v.bv := by
+  obtain ⟨b0, h0, vb0⟩ := rdv64_byte_val (hb 0 (by decide))
+  obtain ⟨b1, h1, vb1⟩ := rdv64_byte_val (hb 1 (by decide))
+  obtain ⟨b2, h2, vb2⟩ := rdv64_byte_val (hb 2 (by decide))
+  obtain ⟨b3, h3, vb3⟩ := rdv64_byte_val (hb 3 (by decide))
+  obtain ⟨b4, h4, vb4⟩ := rdv64_byte_val (hb 4 (by decide))
+  obtain ⟨b5, h5, vb5⟩ := rdv64_byte_val (hb 5 (by decide))
+  obtain ⟨b6, h6, vb6⟩ := rdv64_byte_val (hb 6 (by decide))
+  obtain ⟨b7, h7, vb7⟩ := rdv64_byte_val (hb 7 (by decide))
+  have lo : rdv r off = b0.val + b1.val * 256 + b2.val * 65536 + b3.val * 16777216 :=
+    rdv_four_bytes (by rw [Nat.add_zero] at h0; exact h0) h1 h2 h3
+  have hi : rdv r (off + 4) = b4.val + b5.val * 256 + b6.val * 65536 + b7.val * 16777216 :=
+    rdv_four_bytes h4
+      (by rw [Nat.add_assoc]; exact h5)
+      (by rw [Nat.add_assoc]; exact h6)
+      (by rw [Nat.add_assoc]; exact h7)
+  have vb0' : b0.val = v.val % 256 := by simpa using vb0
+  unfold rdv64
+  rw [lo, hi, vb0', vb1, vb2, vb3, vb4, vb5, vb6, vb7]
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_ofNat, u64_bytes_sum v.val v.hBounds, Nat.mod_eq_of_lt (show v.val < 2 ^ 64 from v.hBounds)]
+  rfl
+
 /-! ## The descriptor's code -/
 
 /-- The code `encode::serialize_prim` gives a descriptor. -/
@@ -1235,10 +1674,36 @@ theorem code_cert {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8} 
   all_goals dsimp only at h
   all_goals
     repeat' first
+      | (simp only [BeamcCore.CertCheck.ssa.prim_opcode, bind_ok, Result.ok.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, _⟩ := h; simp [codeOf, global_simps])
+      | (simp only [BeamcCore.CertCheck.ssa.prim_opcode, bind_ok] at h)
       | (simp only [Result.ok.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, _⟩ := h; first
           | rfl
-          | (simp [codeOf, BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION, BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE,
-              BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY] <;> done))
+          | (simp [codeOf,
+              BeamcCore.CertCheck.ssa.PRIM_BS_CREATE_BIN, BeamcCore.CertCheck.ssa.PRIM_BS_ENSURE_AT_LEAST,
+              BeamcCore.CertCheck.ssa.PRIM_BS_ENSURE_EXACTLY, BeamcCore.CertCheck.ssa.PRIM_BS_EQUAL,
+              BeamcCore.CertCheck.ssa.PRIM_BS_GET, BeamcCore.CertCheck.ssa.PRIM_BS_GET_POSITION,
+              BeamcCore.CertCheck.ssa.PRIM_BS_GET_TAIL, BeamcCore.CertCheck.ssa.PRIM_BS_INIT_WRITABLE,
+              BeamcCore.CertCheck.ssa.PRIM_BS_MATCH_STRING, BeamcCore.CertCheck.ssa.PRIM_BS_SET_POSITION,
+              BeamcCore.CertCheck.ssa.PRIM_BS_SKIP, BeamcCore.CertCheck.ssa.PRIM_BS_START_MATCH,
+              BeamcCore.CertCheck.ssa.PRIM_BS_TEST_TAIL, BeamcCore.CertCheck.ssa.PRIM_BS_TEST_UNIT,
+              BeamcCore.CertCheck.ssa.PRIM_BUILD_STACKTRACE, BeamcCore.CertCheck.ssa.PRIM_CATCH_VALUE,
+              BeamcCore.CertCheck.ssa.PRIM_CHECK_TIMEOUT, BeamcCore.CertCheck.ssa.PRIM_CMP,
+              BeamcCore.CertCheck.ssa.PRIM_FLOAT_ARITH, BeamcCore.CertCheck.ssa.PRIM_FLOAT_BOX,
+              BeamcCore.CertCheck.ssa.PRIM_FLOAT_FROM_TERM, BeamcCore.CertCheck.ssa.PRIM_FLOAT_UNBOX,
+              BeamcCore.CertCheck.ssa.PRIM_GET_EXCEPTION, BeamcCore.CertCheck.ssa.PRIM_GET_RECORD_ELEMENTS,
+              BeamcCore.CertCheck.ssa.PRIM_GET_RECORD_FIELD, BeamcCore.CertCheck.ssa.PRIM_HAS_MAP_FIELDS,
+              BeamcCore.CertCheck.ssa.PRIM_IS_FUNCTION_ARITY, BeamcCore.CertCheck.ssa.PRIM_IS_NATIVE_RECORD,
+              BeamcCore.CertCheck.ssa.PRIM_IS_RECORD_ACCESSIBLE, BeamcCore.CertCheck.ssa.PRIM_IS_TAGGED_TUPLE,
+              BeamcCore.CertCheck.ssa.PRIM_MAP_GET_ELEMENTS, BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_ASSOC,
+              BeamcCore.CertCheck.ssa.PRIM_MAP_PUT_EXACT, BeamcCore.CertCheck.ssa.PRIM_NIF_START,
+              BeamcCore.CertCheck.ssa.PRIM_OP_CORE_ONLY, BeamcCore.CertCheck.ssa.PRIM_PUT_RECORD,
+              BeamcCore.CertCheck.ssa.PRIM_RAISE, BeamcCore.CertCheck.ssa.PRIM_RAW_RAISE,
+              BeamcCore.CertCheck.ssa.PRIM_RECV_MARKER_BIND, BeamcCore.CertCheck.ssa.PRIM_RECV_MARKER_CLEAR,
+              BeamcCore.CertCheck.ssa.PRIM_RECV_MARKER_RESERVE, BeamcCore.CertCheck.ssa.PRIM_RECV_MARKER_USE,
+              BeamcCore.CertCheck.ssa.PRIM_RECV_NEXT, BeamcCore.CertCheck.ssa.PRIM_RECV_TIMEOUT,
+              BeamcCore.CertCheck.ssa.PRIM_RE_RAISE, BeamcCore.CertCheck.ssa.PRIM_TEST_ARITY,
+              BeamcCore.CertCheck.ssa.PRIM_TUPLE_SET_ELEMENT, BeamcCore.CertCheck.ssa.PRIM_TYPE_TEST,
+              BeamcCore.CertCheck.ssa.PRIM_UPDATE_RECORD] <;> done))
       | split at h
       | (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h)
   all_goals
@@ -1270,492 +1735,598 @@ theorem primsLinked_inst {World : Type} {obj : Image} {st : Stages} {bootRet : B
     (enc : General.EncodedRunX86 World obj st bootRet literals addrOf final out w sites steps rets) :
     CutPrim.PrimsLinked (instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey addrOf).prog
       st.mach := by
-  intro g mf hmf j d l hop pd code key hpd hkey
-  have hl := certified_layout_same _ _ _ _ enc.layout
-  obtain ⟨v, hv⟩ := layout_bases hl
-  obtain ⟨s0, id, row, want, po, bs, row4, row8, poff, plen, blob, hs0, hid, hlt, hrow, hr4, hr8, hrd,
-    hrd4, hrd8, hpl, hblob, hbytes, hpo, hser⟩ :=
-    BeamcProofs.Sim.VerifyPrimRowX86.layout_prim_row enc.target hl (EncInX86.narrowWit_of_certified enc.layout)
-      (BeamcProofs.EncodeVerify.Certified.verify_certified_opKinds _ _ _ _ enc.layout).2.1 hv hmf hop
-  obtain rfl : po = pd := Option.some.inj (hpo.symm.trans hpd)
-  -- the literal check's table is the walk's
-  obtain ⟨a, b, t, n, hrange, ht, hn, hrows, hdr, hrow_bds⟩ :=
-    check_prims_ok (check_prims_of_check (BeamcProofs.EncodeVerify.Rows.verify_certified_lits _ _ _ _ enc.layout))
-  obtain ⟨htab, k, s, first, ha⟩ := table_of_range hrange
-  obtain ⟨k', s', first', hb, hcount⟩ := walk_bases_prim hv (by omega)
-  obtain rfl := first.uniq first'
-  have hab : v.2.1.val = a.val := hb.trans ha.symm
-  obtain ⟨-, hbl⟩ := FinishExports.table_bounds htab
-  have hc := BeamcProofs.EncodeVerify.Exports.rd32_some hcount
-  have hr := BeamcProofs.EncodeVerify.Exports.rd32_some hrd
-  have hr4' := BeamcProofs.EncodeVerify.Exports.rd32_some hrd4
-  have hr8' := BeamcProofs.EncodeVerify.Exports.rd32_some hrd8
-  have hn' := BeamcProofs.EncodeVerify.Exports.rd32_some hn
-  have ed : (alloc.vec.Vec.deref out.rodata).val = out.rodata.val := by simp [alloc.vec.Vec.deref]
-  have tl : t.val.length = b.val - a.val := by
-    rw [ht, List.length_take, List.length_drop]
-    omega
-  rw [ed, hab] at hc
-  rw [ed, hrow, hab] at hr
-  rw [ed, hr4, hrow, hab] at hr4'
-  rw [ed, hr8, hrow, hab] at hr8'
-  have h4 : 0 + 4 ≤ b.val - a.val := by omega
-  have z0 : (0#usize : Std.Usize).val = 0 := by first | rfl | simp
-  rw [ht, z0, rdLe32_slice h4, Nat.add_zero] at hn'
-  have hnv : n.val = v.2.2.val := Option.some.inj (hn'.symm.trans hc)
-  -- the export header is before it
-  obtain ⟨hsym, off, tail, lf, ho, hlink⟩ := enc.link
-  rw [LitSnap.export_offset_final] at ho
-  have hoff := LitSnap.export_header_spec hdr ho
-  have cast : (UScalar.cast .U32 a : Std.U32).val ≤ a.val := by
-    rw [UScalar.cast_val_eq]
-    exact Nat.mod_le _ _
-  have hr' : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val)) = some want.val := by
-    rw [← Nat.add_assoc]
-    exact hr
-  have hoff' : off.val + 8 ≤ a.val := by omega
-  have hlen : 8 + 16 * v.2.2.val ≤ b.val - a.val := by omega
-  have key' := programPrims_final hsym hlink htab hoff' hc hlen hlt hr'
-  -- the word the function loads is that row's number
-  have word : ((instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey addrOf).prog.consts
-      g).prims l = id.bv.setWidth 64 := by
-    show (((w.prims.ids.val[((w.prims.starts.val[g]?).map (·.val)).getD 0 + l.val]?).map
-      (·.bv.setWidth 64)).getD 0) = _
-    simp only [hs0, Option.map_some, Option.getD_some, hid]
-  have num : (id.bv.setWidth 64).toNat = id.val := by
-    rw [BitVec.toNat_setWidth]
-    exact Nat.mod_eq_of_lt (by have := id.hBounds; scalar_tac)
-  rw [word, num]
-  refine ⟨?_, ?_, ?_⟩
-  · rw [← code_same hser hkey]; exact key'
-  · intro sz idxs ip hpd_eq
-    subst hpd_eq
-    obtain ⟨hcode10, hmap⟩ := serialize_updateRecord_val hser
-    have hr10 : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val)) = some 10 := by
-      rw [hcode10] at hr'; exact hr'
-    have hoff_r : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val + 4)) = some poff.val := by
-      rw [show a.val + (8 + 16 * id.val + 4) = a.val + 8 + 16 * id.val + 4 by omega]; exact hr4'
-    have hlen_r : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val + 8)) = some plen.val := by
-      rw [show a.val + (8 + 16 * id.val + 8) = a.val + 8 + 16 * id.val + 8 by omega]; exact hr8'
-    obtain ⟨e4, e8, o4, l4, ve4, ve8, ho4, hl4, hfit4⟩ := hrow_bds id.val (by omega)
-    have ho4' := BeamcProofs.EncodeVerify.Exports.rd32_some ho4
-    have hl4' := BeamcProofs.EncodeVerify.Exports.rd32_some hl4
-    rw [ht, ve4, rdLe32_slice (by omega)] at ho4'
-    rw [ht, ve8, rdLe32_slice (by omega)] at hl4'
-    have epoff : o4.val = poff.val := Option.some.inj (ho4'.symm.trans hoff_r)
-    have eplen : l4.val = plen.val := Option.some.inj (hl4'.symm.trans hlen_r)
-    have hfit : 8 + 16 * v.2.2.val + poff.val + plen.val ≤ b.val - a.val := by omega
-    have hbase : blob.val = a.val + (8 + 16 * v.2.2.val + poff.val) := by omega
-    have hlen_bs : bs.val.length = 12 + 4 * idxs.val.length := by
-      have := congrArg List.length hmap
-      simp only [List.length_map, List.length_append, u32le_len, u32le_flatMap_len] at this
+  refine ⟨?_, ?_⟩
+  ·
+    intro g mf hmf j d l hop pd code key hpd hkey
+    have hl := certified_layout_same _ _ _ _ enc.layout
+    obtain ⟨v, hv⟩ := layout_bases hl
+    obtain ⟨s0, id, row, want, po, bs, row4, row8, poff, plen, blob, hs0, hid, hlt, hrow, hr4, hr8, hrd,
+      hrd4, hrd8, hpl, hblob, hbytes, hpo, hser⟩ :=
+      BeamcProofs.Sim.VerifyPrimRowX86.layout_prim_row enc.target hl (EncInX86.narrowWit_of_certified enc.layout)
+        (BeamcProofs.EncodeVerify.Certified.verify_certified_opKinds _ _ _ _ enc.layout).2.1 hv hmf hop
+    obtain rfl : po = pd := Option.some.inj (hpo.symm.trans hpd)
+    -- the literal check's table is the walk's
+    obtain ⟨a, b, t, n, hrange, ht, hn, hrows, hdr, hrow_bds⟩ :=
+      check_prims_ok (check_prims_of_check (BeamcProofs.EncodeVerify.Rows.verify_certified_lits _ _ _ _ enc.layout))
+    obtain ⟨htab, k, s, first, ha⟩ := table_of_range hrange
+    obtain ⟨k', s', first', hb, hcount⟩ := walk_bases_prim hv (by omega)
+    obtain rfl := first.uniq first'
+    have hab : v.2.1.val = a.val := hb.trans ha.symm
+    obtain ⟨-, hbl⟩ := FinishExports.table_bounds htab
+    have hc := BeamcProofs.EncodeVerify.Exports.rd32_some hcount
+    have hr := BeamcProofs.EncodeVerify.Exports.rd32_some hrd
+    have hr4' := BeamcProofs.EncodeVerify.Exports.rd32_some hrd4
+    have hr8' := BeamcProofs.EncodeVerify.Exports.rd32_some hrd8
+    have hn' := BeamcProofs.EncodeVerify.Exports.rd32_some hn
+    have ed : (alloc.vec.Vec.deref out.rodata).val = out.rodata.val := by simp [alloc.vec.Vec.deref]
+    have tl : t.val.length = b.val - a.val := by
+      rw [ht, List.length_take, List.length_drop]
       omega
-    have hpl_eq : plen.val = 12 + 4 * idxs.val.length := hpl.trans hlen_bs
-    have hsz : rdLe32 out.rodata.val (a.val + (8 + 16 * v.2.2.val + poff.val)) = some sz.val := by
-      have := rdLe32_of_u32le (r := out.rodata.val) (bs := bs) (base := blob.val) (x := sz.val)
-        (pref := []) (suf := u32le (if ip then 1 else 0) ++
-          u32le (UScalar.cast .U32 (alloc.vec.Vec.len idxs)).val ++ idxs.val.flatMap (fun x => u32le x.val))
-        (by have := sz.hBounds; scalar_tac)
-        (by simpa [List.append_assoc] using hmap) hbytes
-      simpa [hbase] using this
-    have hcnt : rdLe32 out.rodata.val (a.val + (8 + 16 * v.2.2.val + poff.val + 8)) = some idxs.val.length := by
-      have hcast_eq : (UScalar.cast .U32 (alloc.vec.Vec.len idxs)).val = idxs.val.length := by
-        rw [UScalar.cast_val_eq]
-        exact Nat.mod_eq_of_lt (by have := idxs.property; scalar_tac)
-      have := rdLe32_of_u32le (r := out.rodata.val) (bs := bs) (base := blob.val)
-        (x := idxs.val.length)
-        (pref := u32le sz.val ++ u32le (if ip then 1 else 0))
-        (suf := idxs.val.flatMap (fun x => u32le x.val))
-        (by have := idxs.property; scalar_tac)
-        (by rw [hcast_eq] at hmap; simpa [List.append_assoc] using hmap) hbytes
-      simpa [hbase, u32le_len, Nat.add_assoc] using this
-    have hidxs : ∀ k, k < idxs.val.length →
-        rdLe32 out.rodata.val (a.val + (8 + 16 * v.2.2.val + poff.val + 12 + 4 * k)) =
-          (idxs.val.map UScalar.val)[k]? := by
-      intro k hk
-      obtain ⟨p1, s1, heq, hp1⟩ := u32le_flatMap_slice idxs.val k hk
-      have := rdLe32_of_u32le (r := out.rodata.val) (bs := bs) (base := blob.val)
-        (x := idxs.val[k].val)
-        (pref := u32le sz.val ++ u32le (if ip then 1 else 0) ++
-          u32le (UScalar.cast .U32 (alloc.vec.Vec.len idxs)).val ++ p1)
-        (suf := s1)
-        (by have := idxs.val[k].hBounds; scalar_tac)
-        (by rw [heq] at hmap; simpa [List.append_assoc] using hmap) hbytes
-      rw [List.getElem?_map, List.getElem?_eq_getElem hk, Option.map_some]
-      have hidx_eq : a.val + (8 + 16 * v.2.2.val + poff.val + 12 + 4 * k) =
-          blob.val + (u32le sz.val ++ u32le (if ip then 1 else 0) ++
-            u32le (UScalar.cast .U32 (alloc.vec.Vec.len idxs)).val ++ p1).length := by
-        simp only [List.length_append, u32le_len, hp1, hbase]
-        omega
-      rwa [hidx_eq]
-    show ((programPrimPayloads final)[id.val]?).join = some (sz.val, idxs.val.map UScalar.val)
-    rw [programPrimPayloads_final hsym hlink htab hoff' hc hr10 hoff_r hlen_r hlen hlt hfit
-      (by simp) hpl_eq hsz hcnt hidxs]
-    rfl
-  · intro u segs hpd_eq
-    subst hpd_eq
-    have hlt_all : ∀ s ∈ segs.val, s.bytes.val.length < 2 ^ 32 := by
-      have hpad_len : ∀ (b b' : alloc.vec.Vec Std.U8) (sbs : Slice Std.U8),
-          encode.put_bytes_padded b sbs = ok b' → b.val.length + sbs.val.length ≤ b'.val.length := by
-        intro b b' sbs hp
-        unfold encode.put_bytes_padded at hp
-        simp only [lift, bind_ok] at hp
-        obtain ⟨b1, hb1, hp⟩ := (bind_eq_ok _ _ _).mp hp
-        obtain ⟨b2, hb2, hp⟩ := (bind_eq_ok _ _ _).mp hp
-        have l1 := congrArg List.length (put_u32_val hb1)
-        have l2 := congrArg List.length (put_bytes_padded_loop0_val hb2)
-        have l3 := congrArg List.length (put_bytes_padded_loop1_val hp)
-        simp only [List.length_map, List.length_append, u32le_len,
-          show (0#usize : Std.Usize).val = 0 from rfl, List.drop_zero,
-          List.length_replicate] at l1 l2 l3
-        omega
-      have hloop_len : ∀ (b b' : alloc.vec.Vec Std.U8) (i : Std.Usize),
-          encode.serialize_prim_loop segs b i = ok b' →
-          b.val.length ≤ b'.val.length ∧
-            ∀ s ∈ segs.val.drop i.val, s.bytes.val.length ≤ b'.val.length := by
-        intro b b' i hl
-        unfold encode.serialize_prim_loop at hl
-        exact BeamcProofs.Opt.Escape.loop_success _
-          (fun st => b.val.length ≤ st.1.val.length ∧
-            ∀ s ∈ segs.val.drop i.val, s ∈ segs.val.drop st.2.val ∨ s.bytes.val.length ≤ st.1.val.length)
-          (fun r => b.val.length ≤ r.val.length ∧
-            ∀ s ∈ segs.val.drop i.val, s.bytes.val.length ≤ r.val.length)
-          (by
-            rintro ⟨b0, j⟩ ⟨b1, j1⟩ ⟨hble, hall⟩ step
-            dsimp only at step
-            unfold encode.serialize_prim_loop.body at step
-            dsimp only at step
-            split at step
-            · obtain ⟨seg, hseg, step⟩ := (bind_eq_ok _ _ _).mp step
-              obtain ⟨kc, -, step⟩ := (bind_eq_ok _ _ _).mp step
-              obtain ⟨o1, ho1, step⟩ := (bind_eq_ok _ _ _).mp step
-              obtain ⟨o2, ho2, step⟩ := (bind_eq_ok _ _ _).mp step
-              obtain ⟨o3, ho3, step⟩ := (bind_eq_ok _ _ _).mp step
-              obtain ⟨o4, ho4, step⟩ := (bind_eq_ok _ _ _).mp step
-              obtain ⟨j2, hj2, step⟩ := (bind_eq_ok _ _ _).mp step
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective step))
-              obtain ⟨hj_lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hseg
-              have l1 := congrArg List.length (put_u32_val ho1)
-              have l2 := congrArg List.length (put_u32_val ho2)
-              have l3 := congrArg List.length (put_u32_val ho3)
-              simp only [List.length_map, List.length_append, u32le_len] at l1 l2 l3
-              have l4 := hpad_len o3 o4 (alloc.vec.Vec.deref segs.val[j.val].bytes) ho4
-              simp only [alloc.vec.Vec.deref, Slice.from_val] at l4
-              have hgrow : b0.val.length ≤ o4.val.length := by
-                have l1' : o1.val.length = b0.val.length + 4 := l1
-                have l2' : o2.val.length = o1.val.length + 4 := l2
-                have l3' : o3.val.length = o2.val.length + 4 := l3
-                omega
-              refine ⟨Nat.le_trans hble hgrow, fun s hs => ?_⟩
-              rcases hall s hs with hdrop | hle
-              · rw [List.drop_eq_getElem_cons hj_lt] at hdrop
-                rcases List.mem_cons.mp hdrop with rfl | hrest
-                · right
-                  have := l4
-                  linarith [this]
-                · left; rw [BeamcProofs.Ssa.add1_ok _ _ hj2]; exact hrest
-              · right; exact Nat.le_trans hle hgrow
-            · cases Result.ok_injective step)
-          (by
-            rintro ⟨b0, j⟩ r ⟨hble, hall⟩ step
-            dsimp only at step
-            unfold encode.serialize_prim_loop.body at step
-            dsimp only at step
-            split at step
-            · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-              obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-              obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-              obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-              obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-              obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-              obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-              cases Result.ok_injective step
-            · rename_i hge
-              obtain rfl := ControlFlow.done.inj (Result.ok_injective step)
-              have hge' : segs.val.length ≤ j.val := by
-                have hge'' : ¬ j.val < segs.val.length := by simpa [alloc.vec.Vec.len] using hge
-                omega
-              refine ⟨hble, fun s hs => ?_⟩
-              rcases hall s hs with hdrop | hle
-              · rw [List.drop_eq_nil_of_le hge'] at hdrop; cases hdrop
-              · exact hle)
-          (b, i) b' ⟨Nat.le_refl _, fun s hs => Or.inl hs⟩ hl
-      have hs := hser
-      unfold encode.serialize_prim at hs
-      obtain ⟨o1, -, hs⟩ := (bind_eq_ok _ _ _).mp hs
-      simp only [lift, bind_ok] at hs
-      obtain ⟨o2, -, hs⟩ := (bind_eq_ok _ _ _).mp hs
-      obtain ⟨o3, ho3, hs⟩ := (bind_eq_ok _ _ _).mp hs
-      simp only [ssa.prim_opcode, bind_ok] at hs
-      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hs)
-      have hplen_lt : plen.val < 2 ^ 32 := by have := plen.hBounds; scalar_tac
-      intro s hs
-      have hle := (hloop_len o2 o3 0#usize ho3).2 s (by simpa using hs)
-      exact lt_of_le_of_lt (by omega) hplen_lt
-    have hsum_eq : ∀ ss : List BeamcCore.Opt.ssa.BsSegment,
-        (ss.flatMap bsSegBytes).length =
-          (ss.map (fun s => 16 + s.bytes.val.length + (4 - s.bytes.val.length % 4) % 4)).sum := by
-      intro ss; induction ss with
-      | nil => rfl
-      | cons s tl ih =>
-        simp only [List.flatMap_cons, List.length_append, List.map_cons, List.sum_cons, bsSegBytes_len, ih]
-    have hsum_lt : (segs.val.map (fun s => 16 + s.bytes.val.length + (4 - s.bytes.val.length % 4) % 4)).sum + 8 <
-        2 ^ 32 := by
-      obtain ⟨_, hmap0⟩ := serialize_bsCreateBin_val hlt_all hser
-      have hlen0 := congrArg List.length hmap0
-      simp only [List.length_map, List.length_append, u32le_len] at hlen0
-      rw [← hsum_eq]
-      have := plen.hBounds
-      scalar_tac
-    refine ⟨hsum_lt, hlt_all, fun bsSegs hmapM => ?_⟩
-    obtain ⟨hcode48, hmap⟩ := serialize_bsCreateBin_val hlt_all hser
-    have hr48 : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val)) = some 48 := by
-      rw [hcode48] at hr'; exact hr'
-    have hoff_r : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val + 4)) = some poff.val := by
-      rw [show a.val + (8 + 16 * id.val + 4) = a.val + 8 + 16 * id.val + 4 by omega]; exact hr4'
-    have hlen_r : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val + 8)) = some plen.val := by
-      rw [show a.val + (8 + 16 * id.val + 8) = a.val + 8 + 16 * id.val + 8 by omega]; exact hr8'
-    obtain ⟨e4, e8, o4, l4, ve4, ve8, ho4, hl4, hfit4⟩ := hrow_bds id.val (by omega)
-    have ho4' := BeamcProofs.EncodeVerify.Exports.rd32_some ho4
-    have hl4' := BeamcProofs.EncodeVerify.Exports.rd32_some hl4
-    rw [ht, ve4, rdLe32_slice (by omega)] at ho4'
-    rw [ht, ve8, rdLe32_slice (by omega)] at hl4'
-    have epoff : o4.val = poff.val := Option.some.inj (ho4'.symm.trans hoff_r)
-    have eplen : l4.val = plen.val := Option.some.inj (hl4'.symm.trans hlen_r)
-    have hfit : 8 + 16 * v.2.2.val + poff.val + plen.val ≤ b.val - a.val := by omega
-    have hbase : blob.val = a.val + (8 + 16 * v.2.2.val + poff.val) := by omega
-    have hlen_bs : bs.val.length = 8 + (segs.val.flatMap bsSegBytes).length := by
-      have := congrArg List.length hmap
-      simp only [List.length_map, List.length_append, u32le_len] at this
-      omega
-    have hpl_eq : plen.val = 8 + (segs.val.flatMap bsSegBytes).length := hpl.trans hlen_bs
-    have hsegs_ge16 : ∀ ss : List BeamcCore.Opt.ssa.BsSegment, ss.length * 16 ≤ (ss.flatMap bsSegBytes).length := by
-      intro ss
-      induction ss with
-      | nil => simp
-      | cons s tl ih =>
-        have hs16 : 16 ≤ (bsSegBytes s).length := by
-          simp only [bsSegBytes, List.length_append, u32le_len, List.length_map, List.length_replicate]; omega
-        simp only [List.length_cons, List.flatMap_cons, List.length_append]
-        omega
-    have hsegs_lt : segs.val.length < 2 ^ 32 := by
-      have := hsegs_ge16 segs.val
-      have := plen.hBounds
-      scalar_tac
-    have hcast_eq : (UScalar.cast .U32 (alloc.vec.Vec.len segs)).val = segs.val.length := by
+    rw [ed, hab] at hc
+    rw [ed, hrow, hab] at hr
+    rw [ed, hr4, hrow, hab] at hr4'
+    rw [ed, hr8, hrow, hab] at hr8'
+    have h4 : 0 + 4 ≤ b.val - a.val := by omega
+    have z0 : (0#usize : Std.Usize).val = 0 := by first | rfl | simp
+    rw [ht, z0, rdLe32_slice h4, Nat.add_zero] at hn'
+    have hnv : n.val = v.2.2.val := Option.some.inj (hn'.symm.trans hc)
+    -- the export header is before it
+    obtain ⟨hsym, off, tail, lf, ho, hlink⟩ := enc.link
+    rw [LitSnap.export_offset_final] at ho
+    have hoff := LitSnap.export_header_spec hdr ho
+    have cast : (UScalar.cast .U32 a : Std.U32).val ≤ a.val := by
       rw [UScalar.cast_val_eq]
-      exact Nat.mod_eq_of_lt hsegs_lt
-    rw [hcast_eq] at hmap
-    have hcnt : rdLe32 out.rodata.val (a.val + (8 + 16 * v.2.2.val + poff.val + 4)) = some segs.val.length := by
-      have := rdLe32_of_u32le (r := out.rodata.val) (bs := bs) (base := blob.val)
-        (x := segs.val.length)
-        (pref := u32le u.val)
-        (suf := segs.val.flatMap bsSegBytes)
-        hsegs_lt
-        (by simpa [List.append_assoc] using hmap) hbytes
-      simpa [hbase, u32le_len, Nat.add_assoc] using this
-    obtain ⟨hab, hb⟩ := FinishExports.table_bounds htab
-    obtain ⟨-, grow, keep⟩ := FinishExports.link_keep hlink
-    have htabF : encode.verify.meta.table final abi.SYM_PRIM_TABLE = ok (.Ok (a, b)) :=
-      FinishExports.table_grow hsym.symm grow htab
-    have rd : ∀ p, p + 4 ≤ b.val - a.val →
-        rdLe32 ((final.rodata.val.drop a.val).take (b.val - a.val)) p = rdLe32 out.rodata.val (a.val + p) := by
-      intro p hp
-      rw [rdLe32_slice hp]
-      exact rdLe32_congr fun i h1 h2 => keep i (by omega) (.inr (by omega))
-    have ex : ∃ ab : Std.Usize × Std.Usize, encode.verify.meta.table final abi.SYM_PRIM_TABLE = ok (.Ok ab) :=
-      ⟨_, htabF⟩
-    have ch : ex.choose = (a, b) :=
-      core.result.Result.Ok.inj (Result.ok_injective (ex.choose_spec.symm.trans htabF))
-    show ((programPrimBsPayloads final)[id.val]?).join = some bsSegs
-    unfold programPrimBsPayloads
-    rw [dif_pos ex, ch]
-    dsimp only
-    set tf := (final.rodata.val.drop a.val).take (b.val - a.val)
-    have h0 : rdv tf 0 = v.2.2.val := by unfold rdv; rw [rd 0 (by omega), Nat.add_zero, hc]; rfl
-    have hc48 : rdv tf (8 + 16 * id.val) = 48 := by unfold rdv; rw [rd (8 + 16 * id.val) (by omega), hr48]; rfl
-    have ho48 : rdv tf (8 + 16 * id.val + 4) = poff.val := by
-      unfold rdv; rw [rd (8 + 16 * id.val + 4) (by omega), hoff_r]; rfl
-    have hl48 : rdv tf (8 + 16 * id.val + 8) = plen.val := by
-      unfold rdv; rw [rd (8 + 16 * id.val + 8) (by omega), hlen_r]; rfl
-    have hcn48 : rdv tf (8 + 16 * v.2.2.val + poff.val + 4) = segs.val.length := by
-      unfold rdv; rw [rd (8 + 16 * v.2.2.val + poff.val + 4) (by omega), hcnt]; rfl
-    have hdec : ∀ (ss : List BeamcCore.Opt.ssa.BsSegment) (outSegs : List BeamcProofs.Spec.BinSegment)
-        (pref suf : List Nat),
-        bs.val.map UScalar.val = pref ++ ss.flatMap bsSegBytes ++ suf →
-        (∀ s ∈ ss, s.bytes.val.length < 2 ^ 32) →
-        ss.mapM BeamcProofs.Top.CutPrim.bsSegModel = some outSegs →
-        BeamcProofs.Top.decodeBsSegments tf (8 + 16 * v.2.2.val + poff.val + pref.length)
-          (8 + 16 * v.2.2.val + poff.val + pref.length + (ss.flatMap bsSegBytes).length) ss.length =
-          some outSegs := by
-      intro ss
-      induction ss with
-      | nil =>
-        intro outSegs pref suf _ _ hm
-        simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hm
-        subst hm; rfl
-      | cons seg rest ih =>
-        intro outSegs pref suf hbm hlt_s hm
-        simp only [List.mapM_cons, Option.bind_eq_bind] at hm
-        cases hsm : BeamcProofs.Top.CutPrim.bsSegModel seg with
-        | none => rw [hsm] at hm; simp at hm
-        | some s0 =>
-          rw [hsm] at hm
-          cases hrm : rest.mapM BeamcProofs.Top.CutPrim.bsSegModel with
-          | none => rw [hrm] at hm; simp at hm
-          | some rs =>
-            rw [hrm] at hm
-            simp only [Option.bind_some, Option.pure_def, Option.some.injEq] at hm
-            subst hm
-            have hblen_lt : seg.bytes.val.length < 2 ^ 32 := hlt_s seg List.mem_cons_self
-            have hseg_eq : bsSegBytes seg = u32le (bsKindCode seg.kind) ++ u32le seg.unit.val ++
-                u32le seg.flags.val ++ u32le seg.bytes.val.length ++
-                seg.bytes.val.map UScalar.val ++
-                List.replicate ((4 - seg.bytes.val.length % 4) % 4) 0 := by
-              simp [bsSegBytes]
-            have hbm_flat : bs.val.map UScalar.val =
-                pref ++ u32le (bsKindCode seg.kind) ++ u32le seg.unit.val ++ u32le seg.flags.val ++
-                u32le seg.bytes.val.length ++ seg.bytes.val.map UScalar.val ++
-                List.replicate ((4 - seg.bytes.val.length % 4) % 4) 0 ++
-                rest.flatMap bsSegBytes ++ suf := by
-              rw [hbm, List.flatMap_cons, hseg_eq]
-              simp only [List.append_assoc]
-            have hlen_bs_tot : bs.val.length = (pref ++ (seg :: rest).flatMap bsSegBytes ++ suf).length := by
-              have := congrArg List.length hbm
-              simpa [List.length_map] using this
-            have hseg_fit : 8 + 16 * v.2.2.val + poff.val + pref.length + (bsSegBytes seg).length ≤ b.val - a.val := by
-              have hle_tot : pref.length + (bsSegBytes seg).length ≤ plen.val := by
-                rw [hpl, hlen_bs_tot]
-                simp only [List.length_append, List.flatMap_cons]
-                omega
-              omega
-            have hkc_lt : bsKindCode seg.kind < 2 ^ 32 := by cases seg.kind <;> simp [bsKindCode]
-            have hk_rd : rdv tf (8 + 16 * v.2.2.val + poff.val + pref.length) = bsKindCode seg.kind := by
-              have := rdLe32_of_u32le (r := out.rodata.val) (bs := bs) (base := blob.val)
-                (x := bsKindCode seg.kind) (pref := pref)
-                (suf := u32le seg.unit.val ++ u32le seg.flags.val ++ u32le seg.bytes.val.length ++
-                  seg.bytes.val.map UScalar.val ++
-                  List.replicate ((4 - seg.bytes.val.length % 4) % 4) 0 ++
-                  rest.flatMap bsSegBytes ++ suf)
-                hkc_lt (by simpa [List.append_assoc] using hbm_flat) hbytes
-              unfold rdv
-              rw [rd _ (by rw [bsSegBytes_len] at hseg_fit; omega)]
-              simpa [hbase, Nat.add_assoc] using congrArg (fun o => o.getD 0) this
-            have hu_rd : rdv tf (8 + 16 * v.2.2.val + poff.val + pref.length + 4) = seg.unit.val := by
-              have := rdLe32_of_u32le (r := out.rodata.val) (bs := bs) (base := blob.val)
-                (x := seg.unit.val) (pref := pref ++ u32le (bsKindCode seg.kind))
-                (suf := u32le seg.flags.val ++ u32le seg.bytes.val.length ++
-                  seg.bytes.val.map UScalar.val ++
-                  List.replicate ((4 - seg.bytes.val.length % 4) % 4) 0 ++
-                  rest.flatMap bsSegBytes ++ suf)
-                (by have := seg.unit.hBounds; scalar_tac)
-                (by simpa [List.append_assoc] using hbm_flat) hbytes
-              unfold rdv
-              rw [rd _ (by rw [bsSegBytes_len] at hseg_fit; omega)]
-              simpa [hbase, u32le_len, Nat.add_assoc] using congrArg (fun o => o.getD 0) this
-            have hf_rd : rdv tf (8 + 16 * v.2.2.val + poff.val + pref.length + 8) = seg.flags.val := by
-              have := rdLe32_of_u32le (r := out.rodata.val) (bs := bs) (base := blob.val)
-                (x := seg.flags.val)
-                (pref := pref ++ u32le (bsKindCode seg.kind) ++ u32le seg.unit.val)
-                (suf := u32le seg.bytes.val.length ++
-                  seg.bytes.val.map UScalar.val ++
-                  List.replicate ((4 - seg.bytes.val.length % 4) % 4) 0 ++
-                  rest.flatMap bsSegBytes ++ suf)
-                (by have := seg.flags.hBounds; scalar_tac)
-                (by simpa [List.append_assoc] using hbm_flat) hbytes
-              unfold rdv
-              rw [rd _ (by rw [bsSegBytes_len] at hseg_fit; omega)]
-              simpa [hbase, u32le_len, Nat.add_assoc] using congrArg (fun o => o.getD 0) this
-            have hbl_rd : rdv tf (8 + 16 * v.2.2.val + poff.val + pref.length + 12) = seg.bytes.val.length := by
-              have := rdLe32_of_u32le (r := out.rodata.val) (bs := bs) (base := blob.val)
-                (x := seg.bytes.val.length)
-                (pref := pref ++ u32le (bsKindCode seg.kind) ++ u32le seg.unit.val ++ u32le seg.flags.val)
-                (suf := seg.bytes.val.map UScalar.val ++
-                  List.replicate ((4 - seg.bytes.val.length % 4) % 4) 0 ++
-                  rest.flatMap bsSegBytes ++ suf)
-                hblen_lt
-                (by simpa [List.append_assoc] using hbm_flat) hbytes
-              unfold rdv
-              rw [rd _ (by rw [bsSegBytes_len] at hseg_fit; omega)]
-              simpa [hbase, u32le_len, Nat.add_assoc] using congrArg (fun o => o.getD 0) this
-            have htf_len : tf.length = b.val - a.val := by
-              simp only [tf, List.length_take, List.length_drop]
-              have hfl : out.rodata.val.length ≤ final.rodata.val.length := grow
-              omega
-            have hbytes_eq : ((tf.drop (8 + 16 * v.2.2.val + poff.val + pref.length + 16)).take
-                seg.bytes.val.length).map (fun b => UInt8.ofNat b.val) =
-                seg.bytes.val.map (fun b => UInt8.ofNat b.val) := by
-              refine List.ext_getElem ?_ fun idx hi1 hi2 => ?_
-              · rw [List.length_map, List.length_take, List.length_drop, List.length_map, htf_len]
-                rw [bsSegBytes_len] at hseg_fit; omega
-              · have hidx_lt : idx < seg.bytes.val.length := by simpa [List.length_map] using hi2
-                rw [List.getElem_map, List.getElem_take, List.getElem_drop, List.getElem_map]
-                have htf_idx : 8 + 16 * v.2.2.val + poff.val + pref.length + 16 + idx < tf.length := by
-                  rw [htf_len]; rw [bsSegBytes_len] at hseg_fit; omega
-                have htf_at : tf[8 + 16 * v.2.2.val + poff.val + pref.length + 16 + idx]? =
-                    out.rodata.val[a.val + (8 + 16 * v.2.2.val + poff.val + pref.length + 16 + idx)]? := by
-                  rw [List.getElem?_take_of_lt (by rw [bsSegBytes_len] at hseg_fit; omega),
-                    List.getElem?_drop]
-                  exact keep _ (by omega) (.inr (by omega))
-                have hbs_idx : pref.length + 16 + idx < bs.val.length := by
-                  rw [hlen_bs_tot]
-                  simp only [List.length_append, List.flatMap_cons, bsSegBytes_len]
+      exact Nat.mod_le _ _
+    have hr' : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val)) = some want.val := by
+      rw [← Nat.add_assoc]
+      exact hr
+    have hoff' : off.val + 8 ≤ a.val := by omega
+    have hlen : 8 + 16 * v.2.2.val ≤ b.val - a.val := by omega
+    have key' := programPrims_final hsym hlink htab hoff' hc hlen hlt hr'
+    -- the word the function loads is that row's number
+    have word : ((instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey addrOf).prog.consts
+        g).prims l = id.bv.setWidth 64 := by
+      show (((w.prims.ids.val[((w.prims.starts.val[g]?).map (·.val)).getD 0 + l.val]?).map
+        (·.bv.setWidth 64)).getD 0) = _
+      simp only [hs0, Option.map_some, Option.getD_some, hid]
+    have num : (id.bv.setWidth 64).toNat = id.val := by
+      rw [BitVec.toNat_setWidth]
+      exact Nat.mod_eq_of_lt (by have := id.hBounds; scalar_tac)
+    rw [word, num]
+    refine ⟨?_, ?_, ?_⟩
+    · rw [← code_same hser hkey]; exact key'
+    · intro sz idxs ip hpd_eq
+      subst hpd_eq
+      obtain ⟨hcode10, hmap⟩ := serialize_updateRecord_val hser
+      have hr10 : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val)) = some 10 := by
+        rw [hcode10] at hr'; exact hr'
+      have hoff_r : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val + 4)) = some poff.val := by
+        rw [show a.val + (8 + 16 * id.val + 4) = a.val + 8 + 16 * id.val + 4 by omega]; exact hr4'
+      have hlen_r : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val + 8)) = some plen.val := by
+        rw [show a.val + (8 + 16 * id.val + 8) = a.val + 8 + 16 * id.val + 8 by omega]; exact hr8'
+      obtain ⟨e4, e8, o4, l4, ve4, ve8, ho4, hl4, hfit4⟩ := hrow_bds id.val (by omega)
+      have ho4' := BeamcProofs.EncodeVerify.Exports.rd32_some ho4
+      have hl4' := BeamcProofs.EncodeVerify.Exports.rd32_some hl4
+      rw [ht, ve4, rdLe32_slice (by omega)] at ho4'
+      rw [ht, ve8, rdLe32_slice (by omega)] at hl4'
+      have epoff : o4.val = poff.val := Option.some.inj (ho4'.symm.trans hoff_r)
+      have eplen : l4.val = plen.val := Option.some.inj (hl4'.symm.trans hlen_r)
+      have hfit : 8 + 16 * v.2.2.val + poff.val + plen.val ≤ b.val - a.val := by omega
+      have hbase : blob.val = a.val + (8 + 16 * v.2.2.val + poff.val) := by omega
+      have hlen_bs : bs.val.length = 12 + 4 * idxs.val.length := by
+        have := congrArg List.length hmap
+        simp only [List.length_map, List.length_append, u32le_len, u32le_flatMap_len] at this
+        omega
+      have hpl_eq : plen.val = 12 + 4 * idxs.val.length := hpl.trans hlen_bs
+      have hsz : rdLe32 out.rodata.val (a.val + (8 + 16 * v.2.2.val + poff.val)) = some sz.val := by
+        have := rdLe32_of_u32le (r := out.rodata.val) (bs := bs) (base := blob.val) (x := sz.val)
+          (pref := []) (suf := u32le (if ip then 1 else 0) ++
+            u32le (UScalar.cast .U32 (alloc.vec.Vec.len idxs)).val ++ idxs.val.flatMap (fun x => u32le x.val))
+          (by have := sz.hBounds; scalar_tac)
+          (by simpa [List.append_assoc] using hmap) hbytes
+        simpa [hbase] using this
+      have hcnt : rdLe32 out.rodata.val (a.val + (8 + 16 * v.2.2.val + poff.val + 8)) = some idxs.val.length := by
+        have hcast_eq : (UScalar.cast .U32 (alloc.vec.Vec.len idxs)).val = idxs.val.length := by
+          rw [UScalar.cast_val_eq]
+          exact Nat.mod_eq_of_lt (by have := idxs.property; scalar_tac)
+        have := rdLe32_of_u32le (r := out.rodata.val) (bs := bs) (base := blob.val)
+          (x := idxs.val.length)
+          (pref := u32le sz.val ++ u32le (if ip then 1 else 0))
+          (suf := idxs.val.flatMap (fun x => u32le x.val))
+          (by have := idxs.property; scalar_tac)
+          (by rw [hcast_eq] at hmap; simpa [List.append_assoc] using hmap) hbytes
+        simpa [hbase, u32le_len, Nat.add_assoc] using this
+      have hidxs : ∀ k, k < idxs.val.length →
+          rdLe32 out.rodata.val (a.val + (8 + 16 * v.2.2.val + poff.val + 12 + 4 * k)) =
+            (idxs.val.map UScalar.val)[k]? := by
+        intro k hk
+        obtain ⟨p1, s1, heq, hp1⟩ := u32le_flatMap_slice idxs.val k hk
+        have := rdLe32_of_u32le (r := out.rodata.val) (bs := bs) (base := blob.val)
+          (x := idxs.val[k].val)
+          (pref := u32le sz.val ++ u32le (if ip then 1 else 0) ++
+            u32le (UScalar.cast .U32 (alloc.vec.Vec.len idxs)).val ++ p1)
+          (suf := s1)
+          (by have := idxs.val[k].hBounds; scalar_tac)
+          (by rw [heq] at hmap; simpa [List.append_assoc] using hmap) hbytes
+        rw [List.getElem?_map, List.getElem?_eq_getElem hk, Option.map_some]
+        have hidx_eq : a.val + (8 + 16 * v.2.2.val + poff.val + 12 + 4 * k) =
+            blob.val + (u32le sz.val ++ u32le (if ip then 1 else 0) ++
+              u32le (UScalar.cast .U32 (alloc.vec.Vec.len idxs)).val ++ p1).length := by
+          simp only [List.length_append, u32le_len, hp1, hbase]
+          omega
+        rwa [hidx_eq]
+      show ((programPrimPayloads final)[id.val]?).join = some (sz.val, idxs.val.map UScalar.val)
+      rw [programPrimPayloads_final hsym hlink htab hoff' hc hr10 hoff_r hlen_r hlen hlt hfit
+        (by simp) hpl_eq hsz hcnt hidxs]
+      rfl
+
+    · intro u segs hpd_eq
+      subst hpd_eq
+      have hlt_all : ∀ s ∈ segs.val, s.bytes.val.length < 2 ^ 32 := by
+        have hpad_len : ∀ (b b' : alloc.vec.Vec Std.U8) (sbs : Slice Std.U8),
+            encode.put_bytes_padded b sbs = ok b' → b.val.length + sbs.val.length ≤ b'.val.length := by
+          intro b b' sbs hp
+          unfold encode.put_bytes_padded at hp
+          simp only [lift, bind_ok] at hp
+          obtain ⟨b1, hb1, hp⟩ := (bind_eq_ok _ _ _).mp hp
+          obtain ⟨b2, hb2, hp⟩ := (bind_eq_ok _ _ _).mp hp
+          have l1 := congrArg List.length (put_u32_val hb1)
+          have l2 := congrArg List.length (put_bytes_padded_loop0_val hb2)
+          have l3 := congrArg List.length (put_bytes_padded_loop1_val hp)
+          simp only [List.length_map, List.length_append, u32le_len,
+            show (0#usize : Std.Usize).val = 0 from rfl, List.drop_zero,
+            List.length_replicate] at l1 l2 l3
+          omega
+        have hloop_len : ∀ (b b' : alloc.vec.Vec Std.U8) (i : Std.Usize),
+            encode.serialize_prim_loop segs b i = ok b' →
+            b.val.length ≤ b'.val.length ∧
+              ∀ s ∈ segs.val.drop i.val, s.bytes.val.length ≤ b'.val.length := by
+          intro b b' i hl
+          unfold encode.serialize_prim_loop at hl
+          exact BeamcProofs.Opt.Escape.loop_success _
+            (fun st => b.val.length ≤ st.1.val.length ∧
+              ∀ s ∈ segs.val.drop i.val, s ∈ segs.val.drop st.2.val ∨ s.bytes.val.length ≤ st.1.val.length)
+            (fun r => b.val.length ≤ r.val.length ∧
+              ∀ s ∈ segs.val.drop i.val, s.bytes.val.length ≤ r.val.length)
+            (by
+              rintro ⟨b0, j⟩ ⟨b1, j1⟩ ⟨hble, hall⟩ step
+              dsimp only at step
+              unfold encode.serialize_prim_loop.body at step
+              dsimp only at step
+              split at step
+              · obtain ⟨seg, hseg, step⟩ := (bind_eq_ok _ _ _).mp step
+                obtain ⟨kc, -, step⟩ := (bind_eq_ok _ _ _).mp step
+                obtain ⟨o1, ho1, step⟩ := (bind_eq_ok _ _ _).mp step
+                obtain ⟨o2, ho2, step⟩ := (bind_eq_ok _ _ _).mp step
+                obtain ⟨o3, ho3, step⟩ := (bind_eq_ok _ _ _).mp step
+                obtain ⟨o4, ho4, step⟩ := (bind_eq_ok _ _ _).mp step
+                obtain ⟨j2, hj2, step⟩ := (bind_eq_ok _ _ _).mp step
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective step))
+                obtain ⟨hj_lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hseg
+                have l1 := congrArg List.length (put_u32_val ho1)
+                have l2 := congrArg List.length (put_u32_val ho2)
+                have l3 := congrArg List.length (put_u32_val ho3)
+                simp only [List.length_map, List.length_append, u32le_len] at l1 l2 l3
+                have l4 := hpad_len o3 o4 (alloc.vec.Vec.deref segs.val[j.val].bytes) ho4
+                simp only [alloc.vec.Vec.deref, Slice.from_val] at l4
+                have hgrow : b0.val.length ≤ o4.val.length := by
+                  have l1' : o1.val.length = b0.val.length + 4 := l1
+                  have l2' : o2.val.length = o1.val.length + 4 := l2
+                  have l3' : o3.val.length = o2.val.length + 4 := l3
                   omega
-                have hr_at := hbytes (pref.length + 16 + idx) hbs_idx
-                rw [show blob.val + (pref.length + 16 + idx) =
-                    a.val + (8 + 16 * v.2.2.val + poff.val + pref.length + 16 + idx) by omega] at hr_at
-                have hplen_pre : (pref ++ u32le (bsKindCode seg.kind) ++ u32le seg.unit.val ++
-                    u32le seg.flags.val ++ u32le seg.bytes.val.length).length = pref.length + 16 := by
-                  simp only [List.length_append, u32le_len]
-                have hbm_split : bs.val.map UScalar.val =
-                    (pref ++ u32le (bsKindCode seg.kind) ++ u32le seg.unit.val ++
-                      u32le seg.flags.val ++ u32le seg.bytes.val.length) ++
+                refine ⟨Nat.le_trans hble hgrow, fun s hs => ?_⟩
+                rcases hall s hs with hdrop | hle
+                · rw [List.drop_eq_getElem_cons hj_lt] at hdrop
+                  rcases List.mem_cons.mp hdrop with rfl | hrest
+                  · right
+                    have := l4
+                    linarith [this]
+                  · left; rw [BeamcProofs.Ssa.add1_ok _ _ hj2]; exact hrest
+                · right; exact Nat.le_trans hle hgrow
+              · cases Result.ok_injective step)
+            (by
+              rintro ⟨b0, j⟩ r ⟨hble, hall⟩ step
+              dsimp only at step
+              unfold encode.serialize_prim_loop.body at step
+              dsimp only at step
+              split at step
+              · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+                obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+                obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+                obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+                obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+                obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+                obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+                cases Result.ok_injective step
+              · rename_i hge
+                obtain rfl := ControlFlow.done.inj (Result.ok_injective step)
+                have hge' : segs.val.length ≤ j.val := by
+                  have hge'' : ¬ j.val < segs.val.length := by simpa [alloc.vec.Vec.len] using hge
+                  omega
+                refine ⟨hble, fun s hs => ?_⟩
+                rcases hall s hs with hdrop | hle
+                · rw [List.drop_eq_nil_of_le hge'] at hdrop; cases hdrop
+                · exact hle)
+            (b, i) b' ⟨Nat.le_refl _, fun s hs => Or.inl hs⟩ hl
+        have hs := hser
+        unfold encode.serialize_prim at hs
+        obtain ⟨o1, -, hs⟩ := (bind_eq_ok _ _ _).mp hs
+        simp only [lift, bind_ok] at hs
+        obtain ⟨o2, -, hs⟩ := (bind_eq_ok _ _ _).mp hs
+        obtain ⟨o3, ho3, hs⟩ := (bind_eq_ok _ _ _).mp hs
+        simp only [ssa.prim_opcode, bind_ok] at hs
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hs)
+        have hplen_lt : plen.val < 2 ^ 32 := by have := plen.hBounds; scalar_tac
+        intro s hs
+        have hle := (hloop_len o2 o3 0#usize ho3).2 s (by simpa using hs)
+        exact lt_of_le_of_lt (by omega) hplen_lt
+      have hsum_eq : ∀ ss : List BeamcCore.Opt.ssa.BsSegment,
+          (ss.flatMap bsSegBytes).length =
+            (ss.map (fun s => 16 + s.bytes.val.length + (4 - s.bytes.val.length % 4) % 4)).sum := by
+        intro ss; induction ss with
+        | nil => rfl
+        | cons s tl ih =>
+          simp only [List.flatMap_cons, List.length_append, List.map_cons, List.sum_cons, bsSegBytes_len, ih]
+      have hsum_lt : (segs.val.map (fun s => 16 + s.bytes.val.length + (4 - s.bytes.val.length % 4) % 4)).sum + 8 <
+          2 ^ 32 := by
+        obtain ⟨_, hmap0⟩ := serialize_bsCreateBin_val hlt_all hser
+        have hlen0 := congrArg List.length hmap0
+        simp only [List.length_map, List.length_append, u32le_len] at hlen0
+        rw [← hsum_eq]
+        have := plen.hBounds
+        scalar_tac
+      refine ⟨hsum_lt, hlt_all, fun bsSegs hmapM => ?_⟩
+      obtain ⟨hcode48, hmap⟩ := serialize_bsCreateBin_val hlt_all hser
+      have hr48 : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val)) = some 48 := by
+        rw [hcode48] at hr'; exact hr'
+      have hoff_r : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val + 4)) = some poff.val := by
+        rw [show a.val + (8 + 16 * id.val + 4) = a.val + 8 + 16 * id.val + 4 by omega]; exact hr4'
+      have hlen_r : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val + 8)) = some plen.val := by
+        rw [show a.val + (8 + 16 * id.val + 8) = a.val + 8 + 16 * id.val + 8 by omega]; exact hr8'
+      obtain ⟨e4, e8, o4, l4, ve4, ve8, ho4, hl4, hfit4⟩ := hrow_bds id.val (by omega)
+      have ho4' := BeamcProofs.EncodeVerify.Exports.rd32_some ho4
+      have hl4' := BeamcProofs.EncodeVerify.Exports.rd32_some hl4
+      rw [ht, ve4, rdLe32_slice (by omega)] at ho4'
+      rw [ht, ve8, rdLe32_slice (by omega)] at hl4'
+      have epoff : o4.val = poff.val := Option.some.inj (ho4'.symm.trans hoff_r)
+      have eplen : l4.val = plen.val := Option.some.inj (hl4'.symm.trans hlen_r)
+      have hfit : 8 + 16 * v.2.2.val + poff.val + plen.val ≤ b.val - a.val := by omega
+      have hbase : blob.val = a.val + (8 + 16 * v.2.2.val + poff.val) := by omega
+      have hlen_bs : bs.val.length = 8 + (segs.val.flatMap bsSegBytes).length := by
+        have := congrArg List.length hmap
+        simp only [List.length_map, List.length_append, u32le_len] at this
+        omega
+      have hpl_eq : plen.val = 8 + (segs.val.flatMap bsSegBytes).length := hpl.trans hlen_bs
+      have hsegs_ge16 : ∀ ss : List BeamcCore.Opt.ssa.BsSegment, ss.length * 16 ≤ (ss.flatMap bsSegBytes).length := by
+        intro ss
+        induction ss with
+        | nil => simp
+        | cons s tl ih =>
+          have hs16 : 16 ≤ (bsSegBytes s).length := by
+            simp only [bsSegBytes, List.length_append, u32le_len, List.length_map, List.length_replicate]; omega
+          simp only [List.length_cons, List.flatMap_cons, List.length_append]
+          omega
+      have hsegs_lt : segs.val.length < 2 ^ 32 := by
+        have := hsegs_ge16 segs.val
+        have := plen.hBounds
+        scalar_tac
+      have hcast_eq : (UScalar.cast .U32 (alloc.vec.Vec.len segs)).val = segs.val.length := by
+        rw [UScalar.cast_val_eq]
+        exact Nat.mod_eq_of_lt hsegs_lt
+      rw [hcast_eq] at hmap
+      have hcnt : rdLe32 out.rodata.val (a.val + (8 + 16 * v.2.2.val + poff.val + 4)) = some segs.val.length := by
+        have := rdLe32_of_u32le (r := out.rodata.val) (bs := bs) (base := blob.val)
+          (x := segs.val.length)
+          (pref := u32le u.val)
+          (suf := segs.val.flatMap bsSegBytes)
+          hsegs_lt
+          (by simpa [List.append_assoc] using hmap) hbytes
+        simpa [hbase, u32le_len, Nat.add_assoc] using this
+      obtain ⟨hab, hb⟩ := FinishExports.table_bounds htab
+      obtain ⟨-, grow, keep⟩ := FinishExports.link_keep hlink
+      have htabF : encode.verify.meta.table final abi.SYM_PRIM_TABLE = ok (.Ok (a, b)) :=
+        FinishExports.table_grow hsym.symm grow htab
+      have rd : ∀ p, p + 4 ≤ b.val - a.val →
+          rdLe32 ((final.rodata.val.drop a.val).take (b.val - a.val)) p = rdLe32 out.rodata.val (a.val + p) := by
+        intro p hp
+        rw [rdLe32_slice hp]
+        exact rdLe32_congr fun i h1 h2 => keep i (by omega) (.inr (by omega))
+      have ex : ∃ ab : Std.Usize × Std.Usize, encode.verify.meta.table final abi.SYM_PRIM_TABLE = ok (.Ok ab) :=
+        ⟨_, htabF⟩
+      have ch : ex.choose = (a, b) :=
+        core.result.Result.Ok.inj (Result.ok_injective (ex.choose_spec.symm.trans htabF))
+      show ((programPrimBsPayloads final)[id.val]?).join = some bsSegs
+      unfold programPrimBsPayloads
+      rw [dif_pos ex, ch]
+      dsimp only
+      set tf := (final.rodata.val.drop a.val).take (b.val - a.val)
+      have h0 : rdv tf 0 = v.2.2.val := by unfold rdv; rw [rd 0 (by omega), Nat.add_zero, hc]; rfl
+      have hc48 : rdv tf (8 + 16 * id.val) = 48 := by unfold rdv; rw [rd (8 + 16 * id.val) (by omega), hr48]; rfl
+      have ho48 : rdv tf (8 + 16 * id.val + 4) = poff.val := by
+        unfold rdv; rw [rd (8 + 16 * id.val + 4) (by omega), hoff_r]; rfl
+      have hl48 : rdv tf (8 + 16 * id.val + 8) = plen.val := by
+        unfold rdv; rw [rd (8 + 16 * id.val + 8) (by omega), hlen_r]; rfl
+      have hcn48 : rdv tf (8 + 16 * v.2.2.val + poff.val + 4) = segs.val.length := by
+        unfold rdv; rw [rd (8 + 16 * v.2.2.val + poff.val + 4) (by omega), hcnt]; rfl
+      have hdec : ∀ (ss : List BeamcCore.Opt.ssa.BsSegment) (outSegs : List BeamcProofs.Spec.BinSegment)
+          (pref suf : List Nat),
+          bs.val.map UScalar.val = pref ++ ss.flatMap bsSegBytes ++ suf →
+          (∀ s ∈ ss, s.bytes.val.length < 2 ^ 32) →
+          ss.mapM BeamcProofs.Top.CutPrim.bsSegModel = some outSegs →
+          BeamcProofs.Top.decodeBsSegments tf (8 + 16 * v.2.2.val + poff.val + pref.length)
+            (8 + 16 * v.2.2.val + poff.val + pref.length + (ss.flatMap bsSegBytes).length) ss.length =
+            some outSegs := by
+        intro ss
+        induction ss with
+        | nil =>
+          intro outSegs pref suf _ _ hm
+          simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hm
+          subst hm; rfl
+        | cons seg rest ih =>
+          intro outSegs pref suf hbm hlt_s hm
+          simp only [List.mapM_cons, Option.bind_eq_bind] at hm
+          cases hsm : BeamcProofs.Top.CutPrim.bsSegModel seg with
+          | none => rw [hsm] at hm; simp at hm
+          | some s0 =>
+            rw [hsm] at hm
+            cases hrm : rest.mapM BeamcProofs.Top.CutPrim.bsSegModel with
+            | none => rw [hrm] at hm; simp at hm
+            | some rs =>
+              rw [hrm] at hm
+              simp only [Option.bind_some, Option.pure_def, Option.some.injEq] at hm
+              subst hm
+              have hblen_lt : seg.bytes.val.length < 2 ^ 32 := hlt_s seg List.mem_cons_self
+              have hseg_eq : bsSegBytes seg = u32le (bsKindCode seg.kind) ++ u32le seg.unit.val ++
+                  u32le seg.flags.val ++ u32le seg.bytes.val.length ++
+                  seg.bytes.val.map UScalar.val ++
+                  List.replicate ((4 - seg.bytes.val.length % 4) % 4) 0 := by
+                simp [bsSegBytes]
+              have hbm_flat : bs.val.map UScalar.val =
+                  pref ++ u32le (bsKindCode seg.kind) ++ u32le seg.unit.val ++ u32le seg.flags.val ++
+                  u32le seg.bytes.val.length ++ seg.bytes.val.map UScalar.val ++
+                  List.replicate ((4 - seg.bytes.val.length % 4) % 4) 0 ++
+                  rest.flatMap bsSegBytes ++ suf := by
+                rw [hbm, List.flatMap_cons, hseg_eq]
+                simp only [List.append_assoc]
+              have hlen_bs_tot : bs.val.length = (pref ++ (seg :: rest).flatMap bsSegBytes ++ suf).length := by
+                have := congrArg List.length hbm
+                simpa [List.length_map] using this
+              have hseg_fit : 8 + 16 * v.2.2.val + poff.val + pref.length + (bsSegBytes seg).length ≤ b.val - a.val := by
+                have hle_tot : pref.length + (bsSegBytes seg).length ≤ plen.val := by
+                  rw [hpl, hlen_bs_tot]
+                  simp only [List.length_append, List.flatMap_cons]
+                  omega
+                omega
+              have hkc_lt : bsKindCode seg.kind < 2 ^ 32 := by cases seg.kind <;> simp [bsKindCode]
+              have hk_rd : rdv tf (8 + 16 * v.2.2.val + poff.val + pref.length) = bsKindCode seg.kind := by
+                have := rdLe32_of_u32le (r := out.rodata.val) (bs := bs) (base := blob.val)
+                  (x := bsKindCode seg.kind) (pref := pref)
+                  (suf := u32le seg.unit.val ++ u32le seg.flags.val ++ u32le seg.bytes.val.length ++
                     seg.bytes.val.map UScalar.val ++
-                    (List.replicate ((4 - seg.bytes.val.length % 4) % 4) 0 ++
-                      rest.flatMap bsSegBytes ++ suf) := by
-                  simpa only [List.append_assoc] using hbm_flat
-                have hb_val : bs.val[pref.length + 16 + idx].val = seg.bytes.val[idx].val := by
-                  have h1 := congrArg (fun l => l[pref.length + 16 + idx]?) hbm_split
-                  rw [List.getElem?_map, List.getElem?_eq_getElem hbs_idx, Option.map_some] at h1
-                  rw [List.append_assoc, List.getElem?_append_right (by rw [hplen_pre]; omega),
-                    hplen_pre, show pref.length + 16 + idx - (pref.length + 16) = idx by omega,
-                    List.getElem?_append_left (by simp [hidx_lt]),
-                    List.getElem?_map, List.getElem?_eq_getElem hidx_lt, Option.map_some] at h1
-                  exact Option.some.inj h1
-                have hget : tf[8 + 16 * v.2.2.val + poff.val + pref.length + 16 + idx]'htf_idx =
-                    bs.val[pref.length + 16 + idx]'hbs_idx := by
-                  have h1 := List.getElem?_eq_getElem htf_idx
-                  have h2 := List.getElem?_eq_getElem hbs_idx
-                  exact Option.some.inj (h1.symm.trans (htf_at.trans (hr_at.trans h2)))
-                rw [hget, hb_val]
-            have hnext_eq : 8 + 16 * v.2.2.val + poff.val + pref.length + 16 + seg.bytes.val.length +
-                (4 - seg.bytes.val.length % 4) % 4 =
-                8 + 16 * v.2.2.val + poff.val + (pref ++ bsSegBytes seg).length := by
-              simp only [List.length_append, bsSegBytes_len]; omega
-            have hih := ih rs (pref ++ bsSegBytes seg) suf
-              (by rw [hbm, List.flatMap_cons]; simp only [List.append_assoc])
-              (fun s hs => hlt_s s (List.mem_cons_of_mem _ hs)) hrm
-            have hstop_eq : 8 + 16 * v.2.2.val + poff.val + pref.length +
-                ((seg :: rest).flatMap bsSegBytes).length =
-                8 + 16 * v.2.2.val + poff.val + (pref ++ bsSegBytes seg).length +
-                (rest.flatMap bsSegBytes).length := by
-              simp only [List.length_append, List.flatMap_cons]; omega
-            unfold BeamcProofs.Top.decodeBsSegments
-            rw [List.length_cons]
-            dsimp only
-            rw [if_pos (by simp only [List.flatMap_cons, List.length_append, bsSegBytes_len]; omega),
-              hk_rd, hu_rd, hf_rd, hbl_rd, hnext_eq,
-              if_pos (by rw [hstop_eq]; omega), hbytes_eq,
-              bsSegmentOfCode_eq_bsSegModel seg, hsm, hstop_eq, hih]
-    unfold primBsPayloadsOf
-    rw [h0, List.getElem?_map, List.getElem?_range hlt, Option.map_some]
-    simp only [Option.join]
-    unfold primBsPayloadAt
-    dsimp only
-    rw [hc48, show (48 == 48) = true from rfl, if_pos rfl, ho48, hl48, h0,
-      if_pos (by omega : 8 ≤ plen.val), hcn48]
-    have hdec0 := hdec segs.val bsSegs (u32le u.val ++ u32le segs.val.length) []
-      (by simpa [List.append_nil, List.append_assoc] using hmap) hlt_all hmapM
-    simpa [u32le_len, hpl_eq, List.length_append, Nat.add_assoc] using hdec0
+                    List.replicate ((4 - seg.bytes.val.length % 4) % 4) 0 ++
+                    rest.flatMap bsSegBytes ++ suf)
+                  hkc_lt (by simpa [List.append_assoc] using hbm_flat) hbytes
+                unfold rdv
+                rw [rd _ (by rw [bsSegBytes_len] at hseg_fit; omega)]
+                simpa [hbase, Nat.add_assoc] using congrArg (fun o => o.getD 0) this
+              have hu_rd : rdv tf (8 + 16 * v.2.2.val + poff.val + pref.length + 4) = seg.unit.val := by
+                have := rdLe32_of_u32le (r := out.rodata.val) (bs := bs) (base := blob.val)
+                  (x := seg.unit.val) (pref := pref ++ u32le (bsKindCode seg.kind))
+                  (suf := u32le seg.flags.val ++ u32le seg.bytes.val.length ++
+                    seg.bytes.val.map UScalar.val ++
+                    List.replicate ((4 - seg.bytes.val.length % 4) % 4) 0 ++
+                    rest.flatMap bsSegBytes ++ suf)
+                  (by have := seg.unit.hBounds; scalar_tac)
+                  (by simpa [List.append_assoc] using hbm_flat) hbytes
+                unfold rdv
+                rw [rd _ (by rw [bsSegBytes_len] at hseg_fit; omega)]
+                simpa [hbase, u32le_len, Nat.add_assoc] using congrArg (fun o => o.getD 0) this
+              have hf_rd : rdv tf (8 + 16 * v.2.2.val + poff.val + pref.length + 8) = seg.flags.val := by
+                have := rdLe32_of_u32le (r := out.rodata.val) (bs := bs) (base := blob.val)
+                  (x := seg.flags.val)
+                  (pref := pref ++ u32le (bsKindCode seg.kind) ++ u32le seg.unit.val)
+                  (suf := u32le seg.bytes.val.length ++
+                    seg.bytes.val.map UScalar.val ++
+                    List.replicate ((4 - seg.bytes.val.length % 4) % 4) 0 ++
+                    rest.flatMap bsSegBytes ++ suf)
+                  (by have := seg.flags.hBounds; scalar_tac)
+                  (by simpa [List.append_assoc] using hbm_flat) hbytes
+                unfold rdv
+                rw [rd _ (by rw [bsSegBytes_len] at hseg_fit; omega)]
+                simpa [hbase, u32le_len, Nat.add_assoc] using congrArg (fun o => o.getD 0) this
+              have hbl_rd : rdv tf (8 + 16 * v.2.2.val + poff.val + pref.length + 12) = seg.bytes.val.length := by
+                have := rdLe32_of_u32le (r := out.rodata.val) (bs := bs) (base := blob.val)
+                  (x := seg.bytes.val.length)
+                  (pref := pref ++ u32le (bsKindCode seg.kind) ++ u32le seg.unit.val ++ u32le seg.flags.val)
+                  (suf := seg.bytes.val.map UScalar.val ++
+                    List.replicate ((4 - seg.bytes.val.length % 4) % 4) 0 ++
+                    rest.flatMap bsSegBytes ++ suf)
+                  hblen_lt
+                  (by simpa [List.append_assoc] using hbm_flat) hbytes
+                unfold rdv
+                rw [rd _ (by rw [bsSegBytes_len] at hseg_fit; omega)]
+                simpa [hbase, u32le_len, Nat.add_assoc] using congrArg (fun o => o.getD 0) this
+              have htf_len : tf.length = b.val - a.val := by
+                simp only [tf, List.length_take, List.length_drop]
+                have hfl : out.rodata.val.length ≤ final.rodata.val.length := grow
+                omega
+              have hbytes_eq : ((tf.drop (8 + 16 * v.2.2.val + poff.val + pref.length + 16)).take
+                  seg.bytes.val.length).map (fun b => UInt8.ofNat b.val) =
+                  seg.bytes.val.map (fun b => UInt8.ofNat b.val) := by
+                refine List.ext_getElem ?_ fun idx hi1 hi2 => ?_
+                · rw [List.length_map, List.length_take, List.length_drop, List.length_map, htf_len]
+                  rw [bsSegBytes_len] at hseg_fit; omega
+                · have hidx_lt : idx < seg.bytes.val.length := by simpa [List.length_map] using hi2
+                  rw [List.getElem_map, List.getElem_take, List.getElem_drop, List.getElem_map]
+                  have htf_idx : 8 + 16 * v.2.2.val + poff.val + pref.length + 16 + idx < tf.length := by
+                    rw [htf_len]; rw [bsSegBytes_len] at hseg_fit; omega
+                  have htf_at : tf[8 + 16 * v.2.2.val + poff.val + pref.length + 16 + idx]? =
+                      out.rodata.val[a.val + (8 + 16 * v.2.2.val + poff.val + pref.length + 16 + idx)]? := by
+                    rw [List.getElem?_take_of_lt (by rw [bsSegBytes_len] at hseg_fit; omega),
+                      List.getElem?_drop]
+                    exact keep _ (by omega) (.inr (by omega))
+                  have hbs_idx : pref.length + 16 + idx < bs.val.length := by
+                    rw [hlen_bs_tot]
+                    simp only [List.length_append, List.flatMap_cons, bsSegBytes_len]
+                    omega
+                  have hr_at := hbytes (pref.length + 16 + idx) hbs_idx
+                  rw [show blob.val + (pref.length + 16 + idx) =
+                      a.val + (8 + 16 * v.2.2.val + poff.val + pref.length + 16 + idx) by omega] at hr_at
+                  have hplen_pre : (pref ++ u32le (bsKindCode seg.kind) ++ u32le seg.unit.val ++
+                      u32le seg.flags.val ++ u32le seg.bytes.val.length).length = pref.length + 16 := by
+                    simp only [List.length_append, u32le_len]
+                  have hbm_split : bs.val.map UScalar.val =
+                      (pref ++ u32le (bsKindCode seg.kind) ++ u32le seg.unit.val ++
+                        u32le seg.flags.val ++ u32le seg.bytes.val.length) ++
+                      seg.bytes.val.map UScalar.val ++
+                      (List.replicate ((4 - seg.bytes.val.length % 4) % 4) 0 ++
+                        rest.flatMap bsSegBytes ++ suf) := by
+                    simpa only [List.append_assoc] using hbm_flat
+                  have hb_val : bs.val[pref.length + 16 + idx].val = seg.bytes.val[idx].val := by
+                    have h1 := congrArg (fun l => l[pref.length + 16 + idx]?) hbm_split
+                    rw [List.getElem?_map, List.getElem?_eq_getElem hbs_idx, Option.map_some] at h1
+                    rw [List.append_assoc, List.getElem?_append_right (by rw [hplen_pre]; omega),
+                      hplen_pre, show pref.length + 16 + idx - (pref.length + 16) = idx by omega,
+                      List.getElem?_append_left (by simp [hidx_lt]),
+                      List.getElem?_map, List.getElem?_eq_getElem hidx_lt, Option.map_some] at h1
+                    exact Option.some.inj h1
+                  have hget : tf[8 + 16 * v.2.2.val + poff.val + pref.length + 16 + idx]'htf_idx =
+                      bs.val[pref.length + 16 + idx]'hbs_idx := by
+                    have h1 := List.getElem?_eq_getElem htf_idx
+                    have h2 := List.getElem?_eq_getElem hbs_idx
+                    exact Option.some.inj (h1.symm.trans (htf_at.trans (hr_at.trans h2)))
+                  rw [hget, hb_val]
+              have hnext_eq : 8 + 16 * v.2.2.val + poff.val + pref.length + 16 + seg.bytes.val.length +
+                  (4 - seg.bytes.val.length % 4) % 4 =
+                  8 + 16 * v.2.2.val + poff.val + (pref ++ bsSegBytes seg).length := by
+                simp only [List.length_append, bsSegBytes_len]; omega
+              have hih := ih rs (pref ++ bsSegBytes seg) suf
+                (by rw [hbm, List.flatMap_cons]; simp only [List.append_assoc])
+                (fun s hs => hlt_s s (List.mem_cons_of_mem _ hs)) hrm
+              have hstop_eq : 8 + 16 * v.2.2.val + poff.val + pref.length +
+                  ((seg :: rest).flatMap bsSegBytes).length =
+                  8 + 16 * v.2.2.val + poff.val + (pref ++ bsSegBytes seg).length +
+                  (rest.flatMap bsSegBytes).length := by
+                simp only [List.length_append, List.flatMap_cons]; omega
+              unfold BeamcProofs.Top.decodeBsSegments
+              rw [List.length_cons]
+              dsimp only
+              rw [if_pos (by simp only [List.flatMap_cons, List.length_append, bsSegBytes_len]; omega),
+                hk_rd, hu_rd, hf_rd, hbl_rd, hnext_eq,
+                if_pos (by rw [hstop_eq]; omega), hbytes_eq,
+                bsSegmentOfCode_eq_bsSegModel seg, hsm, hstop_eq, hih]
+      unfold primBsPayloadsOf
+      rw [h0, List.getElem?_map, List.getElem?_range hlt, Option.map_some]
+      simp only [Option.join]
+      unfold primBsPayloadAt
+      dsimp only
+      rw [hc48, show (48 == 48) = true from rfl, if_pos rfl, ho48, hl48, h0,
+        if_pos (by omega : 8 ≤ plen.val), hcn48]
+      have hdec0 := hdec segs.val bsSegs (u32le u.val ++ u32le segs.val.length) []
+        (by simpa [List.append_nil, List.append_assoc] using hmap) hlt_all hmapM
+      simpa [u32le_len, hpl_eq, List.length_append, Nat.add_assoc] using hdec0
+
+  · intro g mf hmf j d l hop cls hpd
+    have hl := certified_layout_same _ _ _ _ enc.layout
+    obtain ⟨v, hv⟩ := layout_bases hl
+    obtain ⟨s0, id, row, want, po, bs, row4, row8, po1, pl, blob, hs0, hid, hlt,
+      hrow, hroff, hrlen, hrd, hpoff, hplen, hpl_eq, hblob, hbytes, hpo, hser⟩ :=
+      BeamcProofs.Sim.VerifyPrimRowX86.layout_prim_row enc.target hl (EncInX86.narrowWit_of_certified enc.layout)
+        (BeamcProofs.EncodeVerify.Certified.verify_certified_opKinds _ _ _ _ enc.layout).2.1 hv hmf hop
+    obtain rfl : po = .Raise cls := Option.some.inj (hpo.symm.trans hpd)
+    have hwant : want.val = 23 := code_verify hser
+    unfold encode.serialize_prim encode.put_u64 at hser
+    obtain ⟨bs', hput, hser_eq⟩ := (bind_eq_ok _ _ _).mp hser
+    obtain ⟨_, -, hser_eq⟩ := (bind_eq_ok _ _ _).mp hser_eq
+    obtain ⟨-, hbs_eq⟩ := Prod.mk.inj (Result.ok_injective hser_eq)
+    subst hbs_eq
+    obtain ⟨bslen, -, hpb⟩ := put_u64_loop_bytes_verify cls 8 (alloc.vec.Vec.new Std.U8) 0#i32 bs'
+      (by decide) (by decide) rfl hput
+    rw [show (alloc.vec.Vec.new Std.U8).val.length = 0 from rfl] at bslen hpb
+    simp only [Nat.zero_add] at bslen hpb
+    -- the literal check's table is the walk's
+    obtain ⟨a, b, t, n, hrange, ht, hn, hrows, hdr, _hrow_bds⟩ :=
+      check_prims_ok (check_prims_of_check (BeamcProofs.EncodeVerify.Rows.verify_certified_lits _ _ _ _ enc.layout))
+    obtain ⟨htab, k, s, first, ha⟩ := table_of_range hrange
+    obtain ⟨k', s', first', hb, hcount⟩ := walk_bases_prim hv (by omega)
+    obtain rfl := first.uniq first'
+    have hab : v.2.1.val = a.val := hb.trans ha.symm
+    obtain ⟨-, hbl⟩ := FinishExports.table_bounds htab
+    have hc := BeamcProofs.EncodeVerify.Exports.rd32_some hcount
+    have hr := BeamcProofs.EncodeVerify.Exports.rd32_some hrd
+    have hpo_r := BeamcProofs.EncodeVerify.Exports.rd32_some hpoff
+    have hpl_r := BeamcProofs.EncodeVerify.Exports.rd32_some hplen
+    have hn' := BeamcProofs.EncodeVerify.Exports.rd32_some hn
+    have ed : (alloc.vec.Vec.deref out.rodata).val = out.rodata.val := by simp [alloc.vec.Vec.deref]
+    have tl : t.val.length = b.val - a.val := by
+      rw [ht, List.length_take, List.length_drop]
+      omega
+    rw [ed, hab] at hc
+    rw [ed, hrow, hab] at hr
+    rw [ed, hroff, hrow, hab] at hpo_r
+    rw [ed, hrlen, hrow, hab] at hpl_r
+    have h4 : 0 + 4 ≤ b.val - a.val := by omega
+    have z0 : (0#usize : Std.Usize).val = 0 := by first | rfl | simp
+    rw [ht, z0, rdLe32_slice h4, Nat.add_zero] at hn'
+    have hnv : n.val = v.2.2.val := Option.some.inj (hn'.symm.trans hc)
+    obtain ⟨hsym, off, tail, lf, ho, hlink⟩ := enc.link
+    rw [LitSnap.export_offset_final] at ho
+    have hoff := LitSnap.export_header_spec hdr ho
+    have cast : (UScalar.cast .U32 a : Std.U32).val ≤ a.val := by
+      rw [UScalar.cast_val_eq]
+      exact Nat.mod_le _ _
+    have hoff' : off.val + 8 ≤ a.val := by omega
+    have hlen : 8 + 16 * v.2.2.val ≤ b.val - a.val := by omega
+    have hr' : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val)) = some 23 := by
+      rw [← Nat.add_assoc, ← hwant]; exact hr
+    have hpo' : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val + 4)) = some po1.val := by
+      rw [show a.val + (8 + 16 * id.val + 4) = a.val + 8 + 16 * id.val + 4 by omega]; exact hpo_r
+    have hpl' : rdLe32 out.rodata.val (a.val + (8 + 16 * id.val + 8)) = some 8 := by
+      have hpl8 : pl.val = 8 := hpl_eq.trans bslen
+      rw [show a.val + (8 + 16 * id.val + 8) = a.val + 8 + 16 * id.val + 8 by omega, hpl_r, hpl8]
+    have hfit' : 8 + 16 * v.2.2.val + po1.val + 8 ≤ b.val - a.val := by
+      obtain ⟨a2, b2, t2, n2, hrange2, ht2, hn2, hrows2, hrowfits⟩ :=
+        check_prims_row_fits (check_prims_of_check (BeamcProofs.EncodeVerify.Rows.verify_certified_lits _ _ _ _ enc.layout))
+      have heq_ab : (a, b) = (a2, b2) := Option.some.inj (Result.ok_injective (hrange.symm.trans hrange2))
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq_ab
+      have hnt2 := BeamcProofs.EncodeVerify.Exports.rd32_some hn2
+      rw [ht2, z0, rdLe32_slice h4, Nat.add_zero] at hnt2
+      have hnv2 : n2.val = v.2.2.val := Option.some.inj (hnt2.symm.trans hc)
+      obtain ⟨j1, j2, o4, l2, hj1, hj2, ho4, hl2, hf2⟩ := hrowfits id.val (by omega)
+      have hro4 := BeamcProofs.EncodeVerify.Exports.rd32_some ho4
+      have hrl2 := BeamcProofs.EncodeVerify.Exports.rd32_some hl2
+      have tl2 : t2.val.length = b.val - a.val := by rw [ht2, List.length_take, List.length_drop]; omega
+      rw [ht2, rdLe32_slice (by omega)] at hro4
+      rw [ht2, rdLe32_slice (by omega)] at hrl2
+      have eo4 : o4.val = po1.val := Option.some.inj (by rw [← hro4, hj1, ← hpo'])
+      have el2 : l2.val = 8 := Option.some.inj (by rw [← hrl2, hj2, ← hpl'])
+      omega
+    have key' := programPrimRaiseClasses_final hsym hlink htab hoff' hc hlen hlt hr' hpo' hpl' hfit'
+    have hbv : ∀ j, j < 8 → (out.rodata.val[a.val + (8 + 16 * v.2.2.val + po1.val) + j]?).map UScalar.bv =
+        some (((cls.bv >>> (8 * j)) &&& 255#64).setWidth 8) := by
+      intro j hj
+      have hb1 := hbytes j (by omega)
+      have hidx : blob.val + j = a.val + (8 + 16 * v.2.2.val + po1.val) + j := by
+        rw [hblob, hab]; omega
+      rw [← hidx, hb1]
+      have hpj := hpb j hj
+      rw [show (0#i32 : Std.I32).val.toNat = 0 from rfl, Nat.zero_add] at hpj
+      exact hpj
+    have hword_eq : rdv64 out.rodata.val (a.val + (8 + 16 * v.2.2.val + po1.val)) = cls.bv :=
+      rdv64_of_bytes hbv
+    rw [hword_eq] at key'
+    have word : ((instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey addrOf).prog.consts
+        g).prims l = id.bv.setWidth 64 := by
+      show (((w.prims.ids.val[((w.prims.starts.val[g]?).map (·.val)).getD 0 + l.val]?).map
+        (·.bv.setWidth 64)).getD 0) = _
+      simp only [hs0, Option.map_some, Option.getD_some, hid]
+    have num : (id.bv.setWidth 64).toNat = id.val := by
+      rw [BitVec.toNat_setWidth]
+      exact Nat.mod_eq_of_lt (by have := id.hBounds; scalar_tac)
+    show ((programPrimRaiseClasses final)[((instX86 st (Image.ofProgram final) out w steps bootRet literals
+      bifOfKey addrOf).prog.consts g).prims l |>.toNat]?).join = some cls.bv
+    rw [word, num, key']
+    rfl
+
 
 end BeamcProofs.Top.PrimOfImage

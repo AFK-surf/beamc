@@ -826,6 +826,7 @@ fn admitted_prims_match_the_lean_spec() {
         (PrimOp::MapPutExact, PrimResult::XRegs(1)),
         (PrimOp::GetException, PrimResult::XRegs(3)),
         (PrimOp::ReRaise, PrimResult::XRegs(0)),
+        (PrimOp::Raise { class: crate::abi::EXC_ERROR }, PrimResult::XRegs(0)),
         (PrimOp::BsCreateBin { unit: 8, segments: Vec::new() }, PrimResult::XRegs(1)),
         (PrimOp::NifStart, PrimResult::Query),
     ];
@@ -851,6 +852,7 @@ fn prim_codes_match_the_lean_row() {
         ("primMapPutExact", PrimOp::MapPutExact),
         ("primGetException", PrimOp::GetException),
         ("primReRaise", PrimOp::ReRaise),
+        ("primRaise", PrimOp::Raise { class: crate::abi::EXC_ERROR }),
         ("primBsCreateBin", PrimOp::BsCreateBin { unit: 8, segments: Vec::new() }),
         ("primNifStart", PrimOp::NifStart),
     ] {

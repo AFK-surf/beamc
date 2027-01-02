@@ -925,6 +925,7 @@ theorem sound_callDirect {dsts id args exc}
           (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand entry),
           .keepMany ((dsts.val.map fun d => (d, NONE)).map (fun d => slot entry d.1))) by
         simp only [effectArgs, hc]
+        cases t <;> first | rfl | cases hc
       have shape := BeamcProofs.Opt.Extracted.CoreToFullSsa.directCall_relocate_entry_info
         (Rel := fun _ _ _ _ => True) ht ht
         (fun cid fS pcS h => ⟨fS, pcS, h, rfl, rfl, rfl, rfl, rfl, fun _ => trivial⟩)

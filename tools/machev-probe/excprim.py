@@ -1,8 +1,9 @@
-"""C37 (U-RT-EXC-PRIMS): `RowSem.prim`, a handler's `GetException` and `ReRaise` (CallRt Prim, `beamrt_prim_thunk(ctx, desc,
-nargs)`). What probe.py reads at such a call and at its return, and what check.py compares. No gdb: memory comes from `rd`."""
+"""C37 (U-RT-EXC-PRIMS): `RowSem.prim`, a handler's `GetException` and `ReRaise`, and `Raise` (CallRt Prim,
+`beamrt_prim_thunk(ctx, desc, nargs)`). What probe.py reads at such a call and at its return, and what check.py
+compares. No gdb: memory comes from `rd`."""
 import struct, zlib
 
-GET_EXCEPTION, RE_RAISE = 18, 22  # encode PRIM_GET_EXCEPTION / PRIM_RE_RAISE, MachEv primGetException / primReRaise
+GET_EXCEPTION, RE_RAISE, RAISE = 18, 22, 23  # encode PRIM_GET_EXCEPTION / PRIM_RE_RAISE / PRIM_RAISE
 BRANCH_ONLY = 1 << 32             # abi_names PRIM_BRANCH_ONLY
 CLASSES = {1: "throw", 2: "error", 3: "exit"}  # abi.rs EXC_*
 ENTRY = 16                        # PrimTableEntry, its first word the opcode
@@ -140,7 +141,7 @@ def check(e, atoms, allows, marks, stats, fail):
             fail("C37 class", "the raw trace says %s, pending %s" % (got, cls))
         if q["gc"] != p["gc"]:
             stats[(c, "c37-collected")] += 1
-    else:
+    elif op == RE_RAISE:
         stats[(c, "c37-reraise")] += 1
         if p["nargs"] & ~BRANCH_ONLY != 2:
             fail("C37 argument count", "ReRaise called with %#x" % p["nargs"])
@@ -152,3 +153,16 @@ def check(e, atoms, allows, marks, stats, fail):
         term("reason", a["x1"], b["reason"])
         if q["gc"] != p["gc"]:
             fail("C37 collects", "ReRaise collected")
+    elif op == RAISE:
+        stats[(c, "c37-raise")] += 1
+        if p["nargs"] & ~BRANCH_ONLY != 1:
+            fail("C37 argument count", "Raise called with %#x" % p["nargs"])
+        if rax != 0:
+            fail("C37 result", "Raise returned %#x" % rax)
+        if CLASSES.get(b["class"]) is None:
+            fail("C37 class", "class word %#x pending after Raise" % b["class"])
+        term("reason", a["x0"], b["reason"])
+        if q["gc"] != p["gc"]:
+            fail("C37 collects", "Raise collected")
+    else:
+        stats[(c, "c37-undecided")] += 1

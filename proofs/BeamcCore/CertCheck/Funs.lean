@@ -39460,9 +39460,19 @@ def certcheck_mach.raw_instr_ok
         else ok false
       else ok false
     | BeamcCore.Opt.ssa.PrimOp.Raise _ =>
-      let us ← ssa.verify.instr_uses ins (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
-      let s := alloc.vec.Vec.deref us
-      certcheck_mach.none_raw s 0#usize raw
+      let i := alloc.vec.Vec.len args
+      if i = 1#usize
+      then
+        let vi ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.ValId)
+            args 0#usize
+        let b ← certcheck_mach.is_term f vi
+        if b
+        then
+          let s := alloc.vec.Vec.deref args
+          certcheck_mach.none_raw s 0#usize raw
+        else ok false
+      else ok false
     | BeamcCore.Opt.ssa.PrimOp.FloatFromTerm =>
       let us ← ssa.verify.instr_uses ins (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
       let s := alloc.vec.Vec.deref us
@@ -46944,8 +46954,8 @@ def certcheck_mach.finish_barrier
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.ADMITTED_PRIMS
-  : Array mach_verify.linear.table.AdmittedPrim 10#usize :=
-  Array.make 10#usize [
+  : Array mach_verify.linear.table.AdmittedPrim 11#usize :=
+  Array.make 11#usize [
     {
       code := 2#u32,
       result := mach_verify.linear.table.PrimResult.Query,
@@ -46997,6 +47007,13 @@ def mach_verify.linear.table.ADMITTED_PRIMS
     },
     {
       code := 22#u32,
+      result := (mach_verify.linear.table.PrimResult.XRegs 0#u32),
+      collects := false,
+      barrier := mach_verify.linear.table.BAR_PRIM,
+      branch_only := false
+    },
+    {
+      code := 23#u32,
       result := (mach_verify.linear.table.PrimResult.XRegs 0#u32),
       collects := false,
       barrier := mach_verify.linear.table.BAR_PRIM,

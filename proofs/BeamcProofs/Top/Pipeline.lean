@@ -296,6 +296,9 @@ structure Image where
   /-- The decoded `BinSegment` lists of `BsCreateBin` rows of `beamc_prim_table`, in row order (`IMAGE-DATA`,
   `programPrimBsPayloads`). -/
   primBsPayloads : List (Option (List BeamcProofs.Spec.BinSegment)) := []
+  /-- The 8-byte exception class word of each `Raise` row of `beamc_prim_table`, in row order (`programPrimRaiseClasses`);
+  `none` for every other opcode. -/
+  primRaiseClasses : List (Option (BitVec 64)) := []
   /-- The text offset of `beamc_xret` (`SYM_XRET`), the return trampoline of the boot frame and of
   x-entry calls; `none` if the object defines no such symbol. -/
   xret : Option Nat := none
@@ -504,6 +507,26 @@ opcode first (`PrimTableEntry`; the layout `lits::check_prims` checks). -/
 def primRowsOf (t : List Std.U8) : List Nat :=
   (List.range (rdv t 0)).map fun r => rdv t (8 + 16 * r)
 
+/-- Little-endian 64-bit word read from a byte list. -/
+def rdv64 (t : List Std.U8) (off : Nat) : BitVec 64 :=
+  BitVec.ofNat 64 (rdv t off + rdv t (off + 4) * 2 ^ 32)
+
+/-- The 8-byte exception class word of each `Raise` row (opcode 23, payload length 8) of a `beamc_prim_table`. -/
+def primRaiseClassesOf (t : List Std.U8) : List (Option (BitVec 64)) :=
+  let rows := rdv t 0
+  (List.range rows).map fun r =>
+    if rdv t (8 + 16 * r) == 23 && rdv t (8 + 16 * r + 8) == 8 then
+      some (rdv64 t (8 + 16 * rows + rdv t (8 + 16 * r + 4)))
+    else none
+
+/-- **The exception class words of `Raise` rows in a compiled program's `.rodata`** (`Image.primRaiseClasses`). -/
+noncomputable def programPrimRaiseClasses (out : BeamcCore.Verify.encode.CompiledProgram) : List (Option (BitVec 64)) :=
+  open Classical in
+  if h : ∃ ab : Std.Usize × Std.Usize,
+      BeamcCore.Verify.encode.verify.meta.table out beamc_core.abi.SYM_PRIM_TABLE = ok (.Ok ab) then
+    primRaiseClassesOf ((out.rodata.val.drop h.choose.1.val).take (h.choose.2.val - h.choose.1.val))
+  else []
+
 /-- **The primitive codes of a compiled program's `.rodata`** (`Image.prims`), read at the `beamc_prim_table` symbol.
 A fixed definition of `out`: no proof chooses how it is read. -/
 noncomputable def programPrims (out : BeamcCore.Verify.encode.CompiledProgram) : List Nat :=
@@ -616,6 +639,7 @@ noncomputable def Image.ofProgram (out : BeamcCore.Verify.encode.CompiledProgram
     prims := programPrims out
     primPayloads := programPrimPayloads out
     primBsPayloads := programPrimBsPayloads out
+    primRaiseClasses := programPrimRaiseClasses out
     litProg := some out }
 
 /-- **The FunT index of function `g`'s closures in the object** (FUNINDEX-OF-IMAGE): the
@@ -639,6 +663,9 @@ def Image.primUpdateRecordOf (obj : Image) (w : Nat) : Option (Nat × List Nat) 
 /-- **The `BsCreateBin` payload of a descriptor word in the object**. -/
 def Image.primBsCreateBinOf (obj : Image) (w : Nat) : Option (List BeamcProofs.Spec.BinSegment) :=
   (obj.primBsPayloads[w]?).join
+
+/-- **The exception class word of a `Raise` descriptor row in the object.** -/
+def Image.primRaiseClass (obj : Image) (w : Nat) : Option (BitVec 64) := (obj.primRaiseClasses[w]?).join
 
 /-- **The object's lambda table** (`LoadsImage.lambdas`): the x-entry of the lambda of module atom `m`
 and FunT index `index` with `arity` arguments and `n` captures, `none` when the object has no such
