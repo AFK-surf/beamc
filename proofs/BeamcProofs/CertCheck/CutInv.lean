@@ -980,7 +980,8 @@ theorem termValRegs_of_envDenote {X : CutCtx World} {pi : Std.Usize}
     (pre : ar.nodes.val <+: arS.nodes.val)
     (tie : TermsInEnv X pi ar st psS)
     (env : BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es X.f X.entry psS σs.frame.regs pos)
-    (hden : ∀ w v x, arS.nodes.val[w.val]? = some (.Val v) → vn w.val = some (.Term, x) →
+    (hden : ∀ (w : Std.U32) (v : BeamcCore.Opt.ssa.ValId) (x : FullVal),
+      arS.nodes.val[w.val]? = some (.Val v) → vn w.val = some (.Term, x) →
       BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena arS) Es w.val = some x) :
     TermValRegs X pi ar st vn σs := by
   intro hpc hnd w v x hwm hwv hvn hnr
