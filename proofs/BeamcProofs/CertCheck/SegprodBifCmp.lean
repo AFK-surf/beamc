@@ -783,7 +783,7 @@ theorem step_bifcmp_op {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
           · exact body hx hr
         · exact body hx hr
       obtain ⟨_, _, _, hbar⟩ := step h1 rfl
-      have heq := bar_op_eq hbar
+      have heq := (opt_verify.seg.StepKind.Barrier.inj hbar).1
       first
         | exact absurd heq (by unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_BIFCMP; decide)
         | exact absurd heq (by unfold mach_verify.segprod.B_BS_MATCH mach_verify.segprod.B_BIFCMP; decide)

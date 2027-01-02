@@ -108,6 +108,10 @@ theorem srcTail_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     cases b4bo
     case true => exact absurd h prim_bo_row_not_left
     replace h := iteB_f rfl h
+    bindv h as b5bo with hb5bo
+    cases b5bo
+    case true => exact absurd h bs_start_bo_row_not_left
+    replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b3 with hb3
     cases b3
@@ -138,6 +142,10 @@ theorem srcTail_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as b4bo with hb4bo
     cases b4bo
     case true => exact absurd h prim_bo_row_not_left
+    replace h := iteB_f rfl h
+    bindv h as b5bo with hb5bo
+    cases b5bo
+    case true => exact absurd h bs_start_bo_row_not_left
     replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b3 with hb3
@@ -473,8 +481,74 @@ theorem src_taken_keep {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨h2, h3⟩ := pair_barrier_next_bar hp
     obtain ⟨n, rfl⟩ := exc_decide_shape hex
     exact .inr ⟨h1, h2, h3⟩
-  · obtain ⟨-, -, key, r, ar3, ps1, w1, -, hp, -, -, hbo⟩ := tk
-    obtain ⟨h2a, h2b, h2c⟩ := prim_bo_row_left_held hbo
+  · obtain ⟨-, -, key, r, ar3, ps1, w1, -, hp, -, hbo⟩ := tk
+    have h2 : ps'.next_pair = ps1.next_pair ∧ ps'.next_bar = ps1.next_bar ∧ RowHeld ps' = RowHeld ps1 := by
+      rcases hbo with ⟨-, hbo⟩ | ⟨-, hbo⟩
+      · exact prim_bo_row_left_held hbo
+      · unfold BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row at hbo
+        dsimp only at hbo
+        by_cases hlen : (r.deref.len != 1#usize) = true
+        · rw [if_pos hlen] at hbo; exact absurd (Result.ok_injective hbo) (by simp)
+        · rw [if_neg hlen] at hbo
+          obtain ⟨i1, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+          obtain ⟨i2, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+          obtain ⟨⟨atom_true, ar1⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+          obtain ⟨i3, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+          obtain ⟨i4, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+          obtain ⟨⟨failed, ar2⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+          change (if ar2.overflow = true then _ else _) = _ at hbo
+          split at hbo
+          · exact absurd (Result.ok_injective hbo) (by simp)
+          · obtain ⟨⟨o, ps1d⟩, hnd, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+            obtain ⟨n1, hp1⟩ := next_dec_shape hnd
+            cases o with
+            | none => exact absurd (Result.ok_injective hbo) (by simp)
+            | some x =>
+              obtain ⟨b, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+              split at hbo
+              · obtain ⟨⟨j, ar3d, w1d⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+                change (if ar3d.overflow = true then _ else _) = _ at hbo
+                split at hbo
+                · exact absurd (Result.ok_injective hbo) (by simp)
+                · split at hbo
+                  · simp only [↓reduceIte] at hbo
+                    obtain ⟨ps2d, hcl, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+                    have e := Result.ok_injective hbo; simp only [Prod.mk.injEq] at e
+                    have hcl_eq : ps2d.next_pair = ps1d.next_pair ∧ ps2d.next_bar = ps1d.next_bar ∧ RowHeld ps2d = RowHeld ps1d := by
+                      unfold BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs
+                        BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop at hcl
+                      refine BeamcProofs.Opt.Escape.loop_success _
+                        (fun x => x.1.next_pair = ps1d.next_pair ∧ x.1.next_bar = ps1d.next_bar ∧ RowHeld x.1 = RowHeld ps1d)
+                        (fun y => y.next_pair = ps1d.next_pair ∧ y.next_bar = ps1d.next_bar ∧ RowHeld y = RowHeld ps1d)
+                        (fun x x' hx hs => ?_) (fun x y hx hs => ?_) _ _ ⟨rfl, rfl, rfl⟩ hcl
+                      · rcases x with ⟨p1, d1⟩
+                        change BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop.body s3.defs.deref p1 d1 = ok _ at hs
+                        unfold BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop.body at hs
+                        by_cases hlt : d1 < s3.defs.deref.len
+                        · replace hs := iteP_t hlt hs
+                          obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                          obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                          obtain ⟨⟨_, _⟩, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                          obtain ⟨⟨_, _⟩, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                          obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                          cases Result.ok_injective hs; exact hx
+                        · replace hs := iteP_f hlt hs; cases Result.ok_injective hs
+                      · rcases x with ⟨p1, d1⟩
+                        change BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop.body s3.defs.deref p1 d1 = ok _ at hs
+                        unfold BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop.body at hs
+                        by_cases hlt : d1 < s3.defs.deref.len
+                        · replace hs := iteP_t hlt hs
+                          obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                          obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                          obtain ⟨⟨_, _⟩, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                          obtain ⟨⟨_, _⟩, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                          obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+                          cases Result.ok_injective hs
+                        · replace hs := iteP_f hlt hs; cases Result.ok_injective hs; exact hx
+                    rw [← e.2.2.1]; obtain ⟨a1, a2, a3⟩ := hcl_eq; rw [a1, a2, a3, hp1]; exact ⟨rfl, rfl, rfl⟩
+                  · exact absurd (Result.ok_injective hbo) (by simp)
+              · exact absurd (Result.ok_injective hbo) (by simp)
+    obtain ⟨h2a, h2b, h2c⟩ := h2
     obtain ⟨h3a, h3b⟩ := pair_barrier_next_bar hp
     have h3c := pair_barrier_next hp
     exact .inr ⟨by rw [h2a]; exact h3c, by rw [h2b]; exact h3a, h2c.trans h3b⟩

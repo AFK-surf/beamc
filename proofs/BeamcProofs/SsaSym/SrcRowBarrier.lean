@@ -175,9 +175,12 @@ def BarPrimBo (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar2 f px ps key w = ok (some r, ar3, ps1, w1) ∧
     ar3.overflow = false ∧
     BeamcCore.CertCheck.certcheck_mach.path_check.exit_block s3.exit = ok handler ∧
-    BeamcCore.CertCheck.certcheck_mach.path_check.is_prim_branch_only key.1 handler = ok true ∧
-    BeamcCore.CertCheck.certcheck_mach.path_check.prim_bo_row ar3 ps1 px s3.defs.deref r.deref handler false w1 =
-      ok (.Next, ar', ps', w')
+    ((BeamcCore.CertCheck.certcheck_mach.path_check.is_prim_branch_only key.1 handler = ok true ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.prim_bo_row ar3 ps1 px s3.defs.deref r.deref handler false w1 =
+        ok (.Next, ar', ps', w')) ∨
+     (BeamcCore.CertCheck.certcheck_mach.path_check.is_bs_start_branch_only key.1 handler = ok true ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.bs_start_bo_row ar3 ps1 px s3.defs.deref r.deref handler false w1 =
+        ok (.Next, ar', ps', w')))
 
 theorem barNextOrBo_of {f : ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64} {ins : ssa.SsaInstr}
@@ -384,7 +387,11 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     · exact absurd h bad_ne
     bindv h as b4bo with hb4bo
     cases b4bo
-    case true => exact .inr ⟨.inl hk, key, ps1, ar3, r, w1, handler, ho, hp, hov3, hh, hb4bo, iteB_t rfl h⟩
+    case true => exact .inr ⟨.inl hk, key, ps1, ar3, r, w1, handler, ho, hp, hov3, hh, Or.inl ⟨hb4bo, iteB_t rfl h⟩⟩
+    replace h := iteB_f rfl h
+    bindv h as b5bo with hb5bo
+    cases b5bo
+    case true => exact .inr ⟨.inl hk, key, ps1, ar3, r, w1, handler, ho, hp, hov3, hh, Or.inr ⟨hb5bo, iteB_t rfl h⟩⟩
     replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b3 with hb3
@@ -424,7 +431,11 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     · exact absurd h bad_ne
     bindv h as b4bo with hb4bo
     cases b4bo
-    case true => exact .inr ⟨.inr hk, key, ps1, ar3, r, w1, handler, ho, hp, hov3, hh, hb4bo, iteB_t rfl h⟩
+    case true => exact .inr ⟨.inr hk, key, ps1, ar3, r, w1, handler, ho, hp, hov3, hh, Or.inl ⟨hb4bo, iteB_t rfl h⟩⟩
+    replace h := iteB_f rfl h
+    bindv h as b5bo with hb5bo
+    cases b5bo
+    case true => exact .inr ⟨.inr hk, key, ps1, ar3, r, w1, handler, ho, hp, hov3, hh, Or.inr ⟨hb5bo, iteB_t rfl h⟩⟩
     replace h := iteB_f rfl h
     bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
     bindv h as b3 with hb3
