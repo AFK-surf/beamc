@@ -452,7 +452,9 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     (C : CallProp low .LinuxX86_64 mach' nt cret) {g : Nat} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     (hmf : mach'.functions.val[g]? = some mf) {j : Nat} {r : U8} {n : U32}
     (hop : mf.ops.val[j]? = some (.CallInd r n)) :
-    (W g).mf = mf ∧ (BeamcProofs.RouteB.Checker.CutUnwind.LocalCheck (wprog E p t mach'.functions.val.length D W rd) g j ∨
+    (W g).mf = mf ∧ ((BeamcProofs.RouteB.Checker.CutUnwind.LocalCheck (wprog E p t mach'.functions.val.length D W rd) g j ∧
+        ∃ f' n', mf.ops.val[j - 3]? = some (.CallFunc f' n') ∧
+          mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f') ∨
       ∃ (q : Usize) (l : U32), q.val = j ∧ CheckAt (W g).p0 (W g).mf q l) := by
   obtain ⟨lf, mf', labels, _, _, r0, hr0_of, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
   obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
@@ -479,8 +481,8 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
           exact ⟨i, by have e := UScalar.sub_equiv q 3#usize; rw [hi] at e; exact e.2.1.symm, htr⟩
         · simp at htr
     obtain ⟨pos, hpos, hsh⟩ := htr_pos
-    obtain ⟨_, _, _, _, l_chk, target, -, -, -, -, h3, h4, ⟨op5, h5, hcmp⟩, h6, hnp⟩ := trampShapeAt_inv hsh
-    rw [deref_val] at h3 h4 h5 h6
+    obtain ⟨f', n', _, _, l_chk, target, hf', h0, -, -, h3, h4, ⟨op5, h5, hcmp⟩, h6, hnp⟩ := trampShapeAt_inv hsh
+    rw [deref_val] at h0 h3 h4 h5 h6
     have hg := (List.getElem?_eq_some_iff.mp hmf).1
     obtain ⟨ri, hri, hcret_eq⟩ := C.reg
     have hcret_val : (W g).p0.ri.cret = cret := by
@@ -516,11 +518,12 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     obtain ⟨q3, hi2, hq3v⟩ := add_ex' q1 2#usize (by rw [hq1v']; have : (2#usize : Usize).val = 2 := rfl; omega)
     have hq2v' : q2.val = q.val + 2 := by rw [hq2v, hq1v]; rfl
     have hq3v' : q3.val = q.val + 3 := by rw [hq3v, hq1v]; rfl
-    refine ⟨em, .inl (.inr ⟨r, n, l_chk, q1, target,
+    refine ⟨em, .inl ⟨.inr ⟨r, n, l_chk, q1, target,
       by change (W g).mf.ops.val[q.val]? = some (.CallInd r n); rw [em]; exact hop,
       by change (W g).mf.ops.val[q.val + 1]? = some (.Label l_chk); rw [em, show q.val + 1 = pos.val + 4 by omega]; exact h4,
       hq1v', ?_,
-      by change (W g).mf.ops.val[q.val + 3]? = some (.Jcc .Eq target); rw [em, show q.val + 3 = pos.val + 6 by omega]; exact h6, ?_⟩)⟩
+      by change (W g).mf.ops.val[q.val + 3]? = some (.Jcc .Eq target); rw [em, show q.val + 3 = pos.val + 6 by omega]; exact h6, ?_⟩,
+      f', n', by rw [show q.val - 3 = pos.val by omega]; exact h0, hf'⟩⟩
     · change mach_verify.segprod.own_check_at (alloc.vec.Vec.deref (W g).mf.ops) (W g).p0.ri.cret q1 = ok true
       rw [em, hcret_val]
       unfold mach_verify.segprod.own_check_at
@@ -657,7 +660,7 @@ theorem callNt_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX86
     · exact .inr (.inr ⟨mf, labels, q, hmf, hl, hq, cret, ho⟩)
   · obtain ⟨mf, hmf, ho⟩ := codeOf L g pc _ hop
     obtain ⟨em_ind, hind⟩ := ind_checked (rd := rd) h A C hmf ho
-    rcases hind with hlc | ⟨q_ind, l_ind, hq_ind, hck_ind⟩
+    rcases hind with ⟨hlc, -⟩ | ⟨q_ind, l_ind, hq_ind, hck_ind⟩
     · exact .inl hlc
     right
     obtain ⟨hr, j, rfl, R⟩ := st.callInd (progIn_of L) g mf.ops.val pc r sf (ops_of L hmf) ho
