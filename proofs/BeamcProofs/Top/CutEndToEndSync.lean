@@ -15072,7 +15072,9 @@ theorem prim_eval_mailbox_quiet_drain
             simp [Prim.eval, drainProc] at h ⊢
           all_goals
             obtain ⟨rfl, rfl, rfl⟩ := h
-            split_ifs <;> simp [enqueueAll_bind]
+            first
+            | (split_ifs <;> simp [enqueueAll_bind])
+            | simp [enqueueAll_bind]
   · cases args with
     | nil => simp [Prim.eval] at h
     | cons a rest =>
