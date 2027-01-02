@@ -158,6 +158,7 @@ theorem bars_prefix_of_tgt_event (R : Reads) {X : CutCtx World} {pi ci : Std.Usi
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
     {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
     {cur cur2 : certcheck_mach.Cursor} {ps' : certcheck_mach.path_check.P} {step op imm args}
     (hi : Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
@@ -169,7 +170,7 @@ theorem bars_prefix_of_tgt_event (R : Reads) {X : CutCtx World} {pi ci : Std.Usi
     ps'.bars.val <+: psS0.bars.val := by
   obtain ⟨_, _, arE, stE, curE, stp, e, psE, run, hlog, -, -, -⟩ :=
     BeamcProofs.CertCheck.CutWalk.tgt_rest R ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs
-  have hz : Relation.ReflTransGen (BeamcProofs.CertCheck.CutWalk.MStep X.segs.val[ci.val]
+  have hz : Relation.ReflTransGen (BeamcProofs.CertCheck.WalkRecord.MStep X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)) (y, psT)
       ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
     (Relation.ReflTransGen.single (.iter hi)).tail (.event hte)
@@ -178,46 +179,6 @@ theorem bars_prefix_of_tgt_event (R : Reads) {X : CutCtx World} {pi ci : Std.Usi
   simp only at hC
   rw [show psS0.bars = psE.bars from congrArg (·.1) hlog, hC]
   exact List.prefix_append _ _
-
-private theorem hdefs1_cb_aux (f : BeamcCore.Opt.ssa.SsaFunction)
-    {dst m fn bargs exc ar3 s ar''} {args : Slice Std.U32}
-    (h : certcheck_mach.path_check.instr_sym ar3 f (.CallBif dst m fn bargs exc) args = ok (s, ar'')) :
-    s.defs.val.map (·.1) = [dst] := by
-  cases exc <;> unfold certcheck_mach.path_check.instr_sym at h <;>
-    simp only [Std.bind_ok] at h
-  · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-    obtain ⟨rfl, -⟩ := e; rfl
-  · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-    obtain ⟨rfl, -⟩ := e; rfl
-
-private theorem hcall_kind_aux (f : BeamcCore.Opt.ssa.SsaFunction)
-    (dst m fn bargs exc ar1) (args : Slice Std.U32) :
-    ∃ s3 ar2,
-      certcheck_mach.path_check.instr_sym ar1 f (.CallBif dst m fn bargs exc) args = ok (s3, ar2) ∧
-      (s3.kind = .Raising ∨ s3.kind = .Effect) := by
-  cases exc <;> unfold certcheck_mach.path_check.instr_sym <;> simp only [Std.bind_ok]
-  · obtain ⟨v, hv⟩ : ∃ v, alloc.vec.Vec.push (alloc.vec.Vec.new (BeamcCore.Opt.ssa.ValId × Std.U32))
-        (dst, ssa_sym.sym.NONE) = ok v := by
-      have hmax : 0 < Usize.max := by
-        rcases System.Platform.numBits_eq with h | h <;>
-          simp [Usize.max, UScalarTy.numBits, h, Usize.numBits]
-      obtain ⟨v, hv, -⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
-        (alloc.vec.Vec.push_spec (alloc.vec.Vec.new (BeamcCore.Opt.ssa.ValId × Std.U32))
-          (dst, ssa_sym.sym.NONE) (by simpa [alloc.vec.Vec.new] using hmax))
-      exact ⟨v, hv⟩
-    exact ⟨_, ar1, by rw [hv]; rfl, .inr rfl⟩
-  · obtain ⟨v, hv⟩ : ∃ v, alloc.vec.Vec.push (alloc.vec.Vec.new (BeamcCore.Opt.ssa.ValId × Std.U32))
-        (dst, ssa_sym.sym.NONE) = ok v := by
-      have hmax : 0 < Usize.max := by
-        rcases System.Platform.numBits_eq with h | h <;>
-          simp [Usize.max, UScalarTy.numBits, h, Usize.numBits]
-      obtain ⟨v, hv, -⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
-        (alloc.vec.Vec.push_spec (alloc.vec.Vec.new (BeamcCore.Opt.ssa.ValId × Std.U32))
-          (dst, ssa_sym.sym.NONE) (by simpa [alloc.vec.Vec.new] using hmax))
-      exact ⟨v, hv⟩
-    exact ⟨_, ar1, by rw [hv]; rfl, .inl rfl⟩
 
 private theorem src_walk_hsrc_edge_term
     {ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -232,7 +193,7 @@ private theorem src_walk_hsrc_edge_term
   obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hblk
   have heq : blk = sb := Option.some.inj ((List.getElem?_eq_getElem hlt).symm.trans hb)
   subst heq
-  cases htm : blk.term with
+  cases htm : sb.term with
   | Jump d a' => exact .inl (.inl ⟨d, a', rfl⟩)
   | Branch c t1 a1 t2 a2 => exact .inl (.inr ⟨c, t1, a1, t2, a2, rfl⟩)
   | Switch val kind cs df da => exact .inr ⟨val, kind, cs, df, da, rfl⟩
