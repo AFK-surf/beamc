@@ -9066,10 +9066,6 @@ theorem fullSsa_execPrim_drain_of_quiet
           rw [huD']
           simp only [TracedStep.prepend, htr]
         refine ⟨?_, hpid.trans hpid0, hworld.trans hworld0⟩
-        simp only [show (drainState s pending w').currentModule = s.currentModule from rfl,
-          show (drainState s pending w').process = drainProc s.process pending w' from rfl]
-        rw [hdev]
-        simp only [hf, FullMachine.State.raise, drainState]
         exact hfinal
 
 end BeamcProofs.Top.CutEndToEndSync
