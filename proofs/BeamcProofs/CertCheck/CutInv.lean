@@ -960,6 +960,43 @@ def TermValRegs (X : CutCtx World) (pi : Std.Usize) (ar : BeamcCore.Opt.ssa_sym.
       ¬ BeamcProofs.SsaSym.Ext.RawId X.f v →
       σs.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry v) = some x
 
+/-- Every `.Val v` node in `st.terms` is already bound in `envOf psS` or marked `readable` in `psS`
+(when `f_blocks.Nodup`, `clear_defs` only runs on `RowOut::Left`, so `envOf`/`readable` are monotone
+on non-`Left` paths and `apply_src_projs` only appends `.Load` nodes to `st.terms`). -/
+def TermsInEnv (X : CutCtx World) (pi : Std.Usize) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (st : certcheck_mach.MState) (psS : certcheck_mach.path_check.P) : Prop :=
+  ∀ (hpc : pi.val < X.cert.cut.paths.val.length),
+    X.cert.cut.paths.val[pi.val].f_blocks.val.Nodup →
+    ∀ w v, w ∈ st.terms.val → ar.nodes.val[w.val]? = some (.Val v) →
+      ((BeamcProofs.SsaSym.Ext.envOf psS)[v.val]? = some w.val ∧ w.val ≠ BeamcProofs.SsaSym.NONE) ∨
+        ((BeamcProofs.SsaSym.Ext.envOf psS)[v.val]? = some BeamcProofs.SsaSym.NONE ∧
+          psS.readable.val[v.val]? = some true)
+
+/-- Option (b): `TermValRegs` is a direct corollary of `EnvDenote` + `TermsInEnv`. -/
+theorem termValRegs_of_envDenote {X : CutCtx World} {pi : Std.Usize}
+    {ar arS : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
+    {psS : certcheck_mach.path_check.P} {Es : Env} {σs : State World}
+    {pos : Nat × Nat} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
+    (pre : ar.nodes.val <+: arS.nodes.val)
+    (tie : TermsInEnv X pi ar st psS)
+    (env : BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es X.f X.entry psS σs.frame.regs pos)
+    (hden : ∀ w v x, arS.nodes.val[w.val]? = some (.Val v) → vn w.val = some (.Term, x) →
+      BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena arS) Es w.val = some x) :
+    TermValRegs X pi ar st vn σs := by
+  intro hpc hnd w v x hwm hwv hvn hnr
+  have hwS : arS.nodes.val[w.val]? = some (.Val v) :=
+    BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hwv
+  have hd := hden w v x hwS hvn
+  rcases tie hpc hnd w v hwm hwv with ⟨hb, hne⟩ | ⟨hb, hrd⟩
+  · have hr := (env.1 v w.val hb hne).2.1 hnr
+    rw [hd] at hr; exact hr.symm
+  · have hEv : Es.val v.val = some x := by
+      unfold BeamcProofs.SsaSym.denote at hd
+      simp only [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, hwS, Option.map_some] at hd
+      exact hd
+    have hr := (env.2.1 v hb hrd).1 hnr
+    rw [hEv] at hr; exact hr.symm
+
 /-- **`Inv`'s conclusion at one walk state** `y` (record `psT`) of path `pi`, with the literals the
 record holds (`psT.lits`: those the branches taken so far gave, less the ones a collection dropped; the
 start contract's own are empty on an accepted certificate, `check_mach_listed` refuses facts):
