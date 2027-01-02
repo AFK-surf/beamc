@@ -14147,12 +14147,16 @@ private theorem finishTailCall_eq_done {p : LiftSsaExt.Program} {s : FullMachine
     {returns : Bool} {res : TracedStep (FullMachine.State World)} {ev : Trace} {final : Final} :
     p.finishTailCall s returns res = .done ev final ↔ res = .done ev final := by
   cases res <;> simp [LiftSsaExt.Program.finishTailCall]
+  cases returns <;> cases s.stack <;> simp
+  split <;> simp
 
 /-- Helper: `Program.finishTailCall` is the identity on `.stuck`. -/
 private theorem finishTailCall_eq_stuck {p : LiftSsaExt.Program} {s : FullMachine.State World}
     {returns : Bool} {res : TracedStep (FullMachine.State World)} :
     p.finishTailCall s returns res = .stuck ↔ res = .stuck := by
   cases res <;> simp [LiftSsaExt.Program.finishTailCall]
+  cases returns <;> cases s.stack <;> simp
+  split <;> simp
 
 /-- **`LiftSsaExt.step` returning `.done` is preserved identically under `drainState`**
 across both `.reference` and `.extended` programs (all non-wait, non-ext blocks). -/
@@ -14233,7 +14237,7 @@ theorem liftSsaExt_step_done_drain
   cases p with
   | reference code =>
     obtain ⟨blk, hfetch, hblk, hbif⟩ := hstep
-    exact fullSsa_step_done_drain hfetch hblk
+    exact fullSsa_step_done_drain hfetch (by cases blk <;> first | exact hblk | trivial)
       (fun m f xs mode hd => callExt_done_drain_of_bif hbif hd)
       (fun fn xs mode hd => callFun_done_drain_of_bif hbif hd)
       (fun m f xs mode hd => apply_done_drain_of_bif hbif hd)
@@ -14245,6 +14249,7 @@ theorem liftSsaExt_step_done_drain
     dsimp only [LiftSsaExt.step] at hdone ⊢
     rw [hfetch] at hdone
     rw [hfetchD]
+    dsimp only at hdone ⊢
     cases blk with
     | reference rb =>
       cases rb with
@@ -14382,9 +14387,15 @@ theorem liftSsaExt_step_done_drain
           (fun fn xs mode hd => callFun_done_drain_of_bif hbif hd)
           (fun m f xs mode hd => apply_done_drain_of_bif hbif hd)
           hdone
-    | select _ _ _ _ =>
+    | select kind value cs fallback =>
       dsimp only [LiftSsaExt.exec] at hdone
-      split at hdone <;> first | cases hdone | (unfold FullMachine.jump at hdone; split at hdone <;> cases hdone)
+      cases hval : value.read s.frame.regs with
+      | none => rw [hval] at hdone; cases hdone
+      | some val =>
+        rw [hval] at hdone; dsimp only at hdone
+        unfold FullMachine.jump at hdone
+        by_cases hle : (LiftSsaExt.selectDestination kind val cs fallback).target ≤ s.frame.point.pc <;>
+          simp [hle] at hdone
     | landing _ _ =>
       dsimp only [LiftSsaExt.exec] at hdone
       split at hdone <;> cases hdone
@@ -14469,7 +14480,7 @@ theorem liftSsaExt_step_stuck_drain
   cases p with
   | reference code =>
     obtain ⟨blk, hfetch, hblk, hbif⟩ := hstep
-    exact fullSsa_step_stuck_drain hfetch hblk
+    exact fullSsa_step_stuck_drain hfetch (by cases blk <;> first | exact hblk | trivial)
       (fun m f xs mode hs => callExt_stuck_drain_of_bif hbif hs)
       (fun fn xs mode hs => callFun_stuck_drain_of_bif hbif hs)
       (fun m f xs mode hs => apply_stuck_drain_of_bif hbif hs)
@@ -14481,6 +14492,7 @@ theorem liftSsaExt_step_stuck_drain
     dsimp only [LiftSsaExt.step] at hstuck ⊢
     rw [hfetch] at hstuck
     rw [hfetchD]
+    dsimp only at hstuck ⊢
     cases blk with
     | reference rb =>
       cases rb with
