@@ -418,7 +418,7 @@ theorem land_op {ci : Usize} (hs : ci.val < (P.X g).segs.val.length) {j : Nat}
               rwa [← hfl]
             have hrh' : BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W g).p0 (P.W g).mf q = ok true := by
               rwa [← hfl]
-            exact hu.1 ⟨q, cal, .inr hpc_eq, by rwa [hfl], hcr_q, hrh'⟩
+            exact hu.1 ⟨q, cal, .inr hpq, hcal_q, hcr_q, hrh⟩
           · cases Option.some.inj (hop1.symm.trans h)
     exact ⟨h1.trans hf, h2⟩
 

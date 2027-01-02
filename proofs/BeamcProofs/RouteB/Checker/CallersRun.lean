@@ -143,7 +143,7 @@ theorem stepAt_call (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat} 
       obtain ⟨hlp, hbelow, huniq, _⟩ := hP.tramp _ _ hops
       obtain ⟨hcmp, l1, l_chk, h1l, lp_rerr, d_nv, imm_nv, imm_chk,
         hj1, hlp_rerr, hlbl_rerr, hd_nv, hmov, himm_nv, hjmp, hlbl_chk, hcmp1, himm_chk, hj2⟩ :=
-        resolver_tramp_spec hshape hlp hbelow
+        MacroWindow.resolver_tramp_spec hshape hlp hbelow
       have at_ : ∀ m, P.prog.opAt (τ.st j).func m = (P.W (τ.st j).func).mf.ops.val[m]? := by
         intro m; simp [MachEv.Prog.opAt, hops]
       have ho1 : P.prog.opAt (τ.st (j + 1)).func (τ.st (j + 1)).m.pc =
