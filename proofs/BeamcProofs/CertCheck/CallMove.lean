@@ -1700,7 +1700,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
               exact hnoEdge sb insM eM hsb0 (by rwa [← hb_eq, ← hk_eq]) hMe
             · obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hsR hs0
               have hrcR := BeamcProofs.CertCheck.CutWalk.raised_call_exc (hpc := hpc) (hpx := hpx) hA hs0 h1R h2R hraisR
-              have ⟨sideR, aliveLtR⟩ := cutEnv_side S.lk S.lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi ar0 w0)
+              obtain ⟨sideR, aliveLtR⟩ := cutEnv_side S.lk S.lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi ar0 w0)
                 (by
                   have ev := BeamcProofs.CertCheck.WalkRecord.iter_evEp R0 hi (.inr fun k hk => by cases hk)
                     (.inr ⟨.inl hy, rfl⟩)
