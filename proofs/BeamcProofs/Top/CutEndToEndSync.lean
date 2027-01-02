@@ -15194,7 +15194,7 @@ theorem erasableCheck_of_project
               Option.some.injEq] at hblk
           all_goals
             first
-            | (split at hblk <;> simp at hblk)
+            | (split at hblk <;> simp_all)
             | simp at hblk
         | heap words =>
           cases op with
@@ -15206,7 +15206,7 @@ theorem erasableCheck_of_project
             simp only [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt,
               Option.some.injEq] at hblk
             first
-            | (split at hblk <;> simp at hblk)
+            | (split at hblk <;> simp_all)
             | simp at hblk
       | caughtPrimitive op args writes handler =>
         cases her <;>
