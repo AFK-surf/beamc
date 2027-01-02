@@ -10745,7 +10745,7 @@ noncomputable def quietCloseHop {S T : Type} {target : Opt.FullPassSound.StepFn 
               rwa [hmin1] at hsg1
             generalize he1 : endAt t1 s' hr1 = e1 at this
             cases this; rfl
-          simp only [hrel, hr1, ↓reduceDIte, hmin1, hr, hend1]
+          simp only [hrel, hr1, ↓reduceDIte, hmin1, hr, hend1, htEq]
           exact Or.inr ⟨trivial, hlt hk0⟩
         | succ r' =>
           have hsegS : Opt.FullPassSound.Segment (resumeStep target) t (r' + 1) raw (endAt t s hrel) := by
