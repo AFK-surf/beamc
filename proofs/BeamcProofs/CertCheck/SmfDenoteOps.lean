@@ -904,7 +904,7 @@ theorem argsDenote_of_read_uses
     (hsym_eq : symOperands ins = instrOperands ins)
     (hnotraw : ∀ u ∈ instrOperands ins, ¬ BeamcProofs.SsaSym.Ext.RawId f u) :
     ArgsDenote (absArena ar) E entry regs (instrOperands ins) (args.val.map (·.val)) := by
-  have ⟨-, hlen, hspec⟩ := read_uses_spec (by simp [alloc.vec.Vec.new])
+  obtain ⟨-, hlen, hspec⟩ := read_uses_spec (by simp [alloc.vec.Vec.new])
     (fun _ _ h => by simp [alloc.vec.Vec.new] at h) hread
   have huses_eq : uses.val = instrOperands ins := (cc_uses_eq huses).trans hsym_eq
   refine List.forall₂_iff_get.mpr ⟨by rw [List.length_map, hlen, huses_eq], fun k hk1 hk2 => ?_⟩
