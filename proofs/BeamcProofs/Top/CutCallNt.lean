@@ -174,7 +174,19 @@ private theorem vecIdx_of_sliceIdx {α} (v : alloc.vec.Vec α) (i : Usize) (x : 
     (h : Slice.index_usize (alloc.vec.Vec.deref v) i = ok x) :
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = ok x := by
   rw [alloc.vec.Vec.index_slice_index]
-  simpa [alloc.vec.Vec.index_usize, Slice.index_usize, deref_val] using h
+  unfold alloc.vec.Vec.index_usize
+  unfold Slice.index_usize at h
+  split at h
+  · simp at h
+  · rename_i y hy
+    have hlt : i.val < v.val.length :=
+      (List.getElem?_eq_some_iff.mp (by simpa [deref_val] using hy)).1
+    rw [if_pos (by change i.val < v.val.length; exact hlt)]
+    have hy' : v.val[i.val]? = some y := by simpa [deref_val] using hy
+    rw [List.getElem?_eq_getElem hlt] at hy'
+    have := Option.some.inj hy'
+    have := Result.ok_injective h
+    simp_all
 
 /-- Extract list lookup from `Slice.index_usize`. -/
 private theorem sliceIdx_get {α} (s : Slice α) (i : Usize) (x : α)
@@ -183,11 +195,8 @@ private theorem sliceIdx_get {α} (s : Slice α) (i : Usize) (x : α)
   unfold Slice.index_usize at h
   split at h
   · simp at h
-  · rename_i hlt
-    have hlt' : i.val < s.val.length := by
-      simpa [Slice.len] using hlt
-    rw [List.getElem?_eq_getElem hlt']
-    simp_all
+  · rename_i y hy
+    rw [hy, Result.ok_injective h]
 
 /-- `prop_from_loop` stays in the rejecting state `4#u8`. -/
 private theorem propFromLoop_four
@@ -250,37 +259,39 @@ private theorem propFromLoop_ne_three_of_pastLabels
           obtain rfl : mo = op := Option.some.inj (hmo.symm.trans hop')
           unfold mach_verify.segprod.prop_from_loop at hst
           rw [loop.eq_1] at hst
-          unfold mach_verify.segprod.prop_from_loop.body at hst
-          simp only [show (0#u8 : U8) < 3#u8 by decide, ↓reduceIte, hlt_x] at hst
-          rw [vecIdx_of_sliceIdx mf.ops x mo hop, bind_ok] at hst
+          obtain ⟨cf, hcf, hst⟩ := (bind_eq_ok _ _ _).mp hst
+          unfold mach_verify.segprod.prop_from_loop.body at hcf
+          simp only [show (0#u8 : U8) < 3#u8 by decide, ↓reduceIte, hlt_x] at hcf
+          rw [vecIdx_of_sliceIdx mf.ops x mo hop, bind_ok] at hcf
           have hnotlab : ∀ lab, mo ≠ .Label lab := by
             intro lab hlab; subst hlab
             unfold mach_verify.segprod.is_plain_label at hb
             obtain ⟨u, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
             have : u ≥ 0#usize := by change (0#usize : Usize).val ≤ u.val; exact Nat.zero_le _
             simp [this] at hb
+          have hstep4 : (do let i13 ← x + 1#usize; ok (ControlFlow.cont (4#u8, i13, false))) = ok cf → False := by
+            intro hc
+            obtain ⟨x', _, hc⟩ := (bind_eq_ok _ _ _).mp hc
+            have hcf_eq := Result.ok_injective hc
+            subst hcf_eq
+            have h4 := propFromLoop_four p mf x' false
+            cases Result.ok_injective (hst.symm.trans h4)
           cases mo with
           | Label lab => exact absurd rfl (hnotlab lab)
           | MovRI dst imm =>
             have hbad : ¬ (dst = p.ri.cret ∧ imm = abi.TERM_THE_NON_VALUE) := by
               intro ⟨hd, hi⟩; subst hd; subst hi
               simp [mach_verify.segprod.is_mov_value] at hnotmov
-            simp only [↓reduceIte] at hst
+            simp only [↓reduceIte] at hcf
             by_cases hd : dst = p.ri.cret
             · have hi : imm ≠ abi.TERM_THE_NON_VALUE := fun hi => hbad ⟨hd, hi⟩
-              simp only [hd, ↓reduceIte, hi, bind_ok] at hst
-              obtain ⟨x', _, hst⟩ := (bind_eq_ok _ _ _).mp hst
-              have h4 := propFromLoop_four p mf x' false
-              cases Result.ok_injective (hst.symm.trans h4)
-            · simp only [hd, ↓reduceIte, bind_ok] at hst
-              obtain ⟨x', _, hst⟩ := (bind_eq_ok _ _ _).mp hst
-              have h4 := propFromLoop_four p mf x' false
-              cases Result.ok_injective (hst.symm.trans h4)
+              simp only [hd, ↓reduceIte, hi, bind_ok] at hcf
+              exact hstep4 hcf
+            · simp only [hd, ↓reduceIte, bind_ok] at hcf
+              exact hstep4 hcf
           | _ =>
-            simp only [bind_ok, show ¬ ((0#u8 : U8) > 0#u8) by decide, ↓reduceIte] at hst
-            obtain ⟨x', _, hst⟩ := (bind_eq_ok _ _ _).mp hst
-            have h4 := propFromLoop_four p mf x' false
-            cases Result.ok_injective (hst.symm.trans h4)
+            simp only [bind_ok, show ¬ ((0#u8 : U8) > 0#u8) by decide, ↓reduceIte] at hcf
+            exact hstep4 hcf
       · rename_i hge_s
         cases Result.ok_injective hy
         exact absurd hmlt (by simpa [deref_val] using hge_s)
@@ -305,22 +316,27 @@ private theorem propFromLoop_ne_three_of_pastLabels
             simpa [alloc.vec.Vec.len, deref_val] using hlt_s
           unfold mach_verify.segprod.prop_from_loop at hst
           rw [loop.eq_1] at hst
-          unfold mach_verify.segprod.prop_from_loop.body at hst
-          simp only [show (0#u8 : U8) < 3#u8 by decide, ↓reduceIte, hlt_x] at hst
-          rw [vecIdx_of_sliceIdx mf.ops x (.Label lab) hop, bind_ok] at hst
-          obtain ⟨⟨st1, x2, hp1⟩, hpair, hst⟩ := (bind_eq_ok _ _ _).mp hst
+          obtain ⟨cf, hcf, hst⟩ := (bind_eq_ok _ _ _).mp hst
+          unfold mach_verify.segprod.prop_from_loop.body at hcf
+          simp only [show (0#u8 : U8) < 3#u8 by decide, ↓reduceIte, hlt_x] at hcf
+          rw [vecIdx_of_sliceIdx mf.ops x (.Label lab) hop, bind_ok] at hcf
+          obtain ⟨⟨st1, x2, hp1⟩, hpair, hcf⟩ := (bind_eq_ok _ _ _).mp hcf
           obtain ⟨ci, _, hpair⟩ := (bind_eq_ok _ _ _).mp hpair
           by_cases hcut : (ci != opt_verify.seg.NONE) = true
           · simp only [hcut, ↓reduceIte, bind_ok] at hpair
             have hpeq := Result.ok_injective hpair
             cases hpeq
-            obtain ⟨x3, _, hst⟩ := (bind_eq_ok _ _ _).mp hst
+            obtain ⟨x3, _, hcf⟩ := (bind_eq_ok _ _ _).mp hcf
+            have hcf_eq := Result.ok_injective hcf
+            subst hcf_eq
             have h4 := propFromLoop_four p mf x3 false
             cases Result.ok_injective (hst.symm.trans h4)
           · simp only [hcut, Bool.false_eq_true, ↓reduceIte, bind_ok] at hpair
             have hpeq := Result.ok_injective hpair
             cases hpeq
-            simp only [hx1, bind_ok] at hst
+            simp only [hx1, bind_ok] at hcf
+            have hcf_eq := Result.ok_injective hcf
+            subst hcf_eq
             refine ⟨hst, ?_⟩
             have h1v : (1#usize : Usize).val = 1 := rfl
             have hxlt : x.val < mf.ops.val.length := by simpa [alloc.vec.Vec.len] using hlt_x
