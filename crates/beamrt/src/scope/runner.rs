@@ -226,7 +226,7 @@ impl Runner {
             let next = {
                 let mut queue = scope.island().queue.lock().unwrap_or_else(|e| e.into_inner());
                 let next = queue.ready.pick();
-                queue.idle = next.is_none();
+                queue.idle = next.is_none() && self.ending.is_none();
                 next
             };
             if let Some((_, pr)) = next {
@@ -234,6 +234,10 @@ impl Runner {
             } else if self.ending.is_none() {
                 // What the processes let go of in this turn: nothing brings the scope back for it.
                 crate::ets::pterm::reap(scope);
+                // Whoever ended the scope before `idle` was set does not wake the runner.
+                if self.cut_short().is_some() {
+                    continue;
+                }
                 return Some(Y_WAIT);
             } else if !self.cancel_timer(p) {
                 self.entry = None;
@@ -680,6 +684,22 @@ pub(crate) mod tests {
                 h.receive_any(None);
             });
             let (s, scope) = started(h, 4 * MB, entry, Eterm::NIL);
+            assert_eq!(outcome(h, &s, &scope), "memory_exceeded");
+            assert_eq!(scope.account().used(), 0);
+        });
+    }
+
+    #[test]
+    fn a_scope_that_waits_ends_when_another_thread_passes_its_limit() {
+        owner(|h| {
+            let (s, scope) = started(h, 4 * MB, body(|h| _ = h.receive_any(None)), Eterm::NIL);
+            while !scope.island().queue.lock().unwrap().idle {
+                h.yield_now();
+            }
+            let in_scope = enter(ScopeRef::new(&scope));
+            account::other(5 * MB as i64);
+            account::other(-5 * MB as i64);
+            drop(in_scope);
             assert_eq!(outcome(h, &s, &scope), "memory_exceeded");
             assert_eq!(scope.account().used(), 0);
         });

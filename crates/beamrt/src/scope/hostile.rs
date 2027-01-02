@@ -1806,9 +1806,11 @@ fn what_is_calculated_at_once_does_not_take_long() {
 #[test]
 fn what_goes_to_another_scope_needs_room_here() {
     type Way = fn(&mut Proc, Eterm, Eterm);
-    let ways: [Way; 2] = [
+    let ways: [Way; 3] = [
         |h, to, message| h.send(to, message),
         |h, to, message| assert!(named(h, "erlang:send_after/3", &[Eterm::small(0), to, message]).is_some()),
+        // By then all processes of the scope wait.
+        |h, to, message| assert!(named(h, "erlang:send_after/3", &[Eterm::small(300), to, message]).is_some()),
     ];
     for way in ways {
         owner(move |h| {
