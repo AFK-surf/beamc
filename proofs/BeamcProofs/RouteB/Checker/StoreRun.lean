@@ -558,7 +558,7 @@ private theorem handler_no_store_or_exit {P : WProg World} {mabi : MachEv.Abi} {
     rw [hfn1, hpc1, at_, hq]; exact hcmp0
   rcases Nat.lt_or_ge j (i + 2) with hlt | hge
   · obtain rfl : j = i + 1 := by omega
-    exact ⟨fun _ _ _ h => by rw [ho1] at h; cases h, fun _ h => by rw [ho1] at h; cases h⟩
+    exact ⟨(fun _ _ _ h => by rw [ho1] at h; cases h), (fun _ h => by rw [ho1] at h; cases h)⟩
   obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (i + 1) (hin.le (by omega)))
   have f2 : (τ.st (i + 2)).func = (τ.st i).func := by rw [e2]; exact hfn1
   have p2 : (τ.st (i + 2)).m.pc = (τ.st i).m.pc + 2 := by rw [e2]; simp [MState.adv, MState.setFlags, hpc1]
@@ -566,7 +566,7 @@ private theorem handler_no_store_or_exit {P : WProg World} {mabi : MachEv.Abi} {
     rw [f2, p2, at_, hq]; exact hj1
   rcases Nat.lt_or_ge j (i + 3) with hlt | hge
   · obtain rfl : j = i + 2 := by omega
-    exact ⟨fun _ _ _ h => by rw [ho2] at h; cases h, fun _ h => by rw [ho2] at h; cases h⟩
+    exact ⟨(fun _ _ _ h => by rw [ho2] at h; cases h), (fun _ h => by rw [ho2] at h; cases h)⟩
   have hcond2 : (τ.st (i + 2)).m.condition .Eq = some true := by
     rw [e2]; simp only [MState.condition, MState.setFlags, MState.adv, cmpCond]
     rw [hP.cret, z]; simp
@@ -583,7 +583,7 @@ private theorem handler_no_store_or_exit {P : WProg World} {mabi : MachEv.Abi} {
     rw [f3, p3, at_, ← hq3_eq]; exact hq3_lbl
   rcases Nat.lt_or_ge j (i + 4) with hlt | hge
   · obtain rfl : j = i + 3 := by omega
-    exact ⟨fun _ _ _ h => by rw [ho3] at h; cases h, fun _ h => by rw [ho3] at h; cases h⟩
+    exact ⟨(fun _ _ _ h => by rw [ho3] at h; cases h), (fun _ h => by rw [ho3] at h; cases h)⟩
   have e4 := MacroWindow.local_step_label (by rw [f3]; exact hops) ho3 (τ.step (i + 3) (hin.le (by omega)))
   have f4 : (τ.st (i + 4)).func = (τ.st i).func := by rw [e4]; exact f3
   have p4 : (τ.st (i + 4)).m.pc = lp_rerr.val + 1 := by rw [e4]; simp [MState.adv, p3]
@@ -591,7 +591,7 @@ private theorem handler_no_store_or_exit {P : WProg World} {mabi : MachEv.Abi} {
     rw [f4, p4, at_]; exact hmov
   rcases Nat.lt_or_ge j (i + 5) with hlt | hge
   · obtain rfl : j = i + 4 := by omega
-    exact ⟨fun _ _ _ h => by rw [ho4] at h; cases h, fun _ h => by rw [ho4] at h; cases h⟩
+    exact ⟨(fun _ _ _ h => by rw [ho4] at h; cases h), (fun _ h => by rw [ho4] at h; cases h)⟩
   have e5 := MacroWindow.local_step_movRI (by rw [f4]; exact hops) ho4 (τ.step (i + 4) (hin.le (by omega)))
   have f5 : (τ.st (i + 5)).func = (τ.st i).func := by rw [e5]; exact f4
   have p5 : (τ.st (i + 5)).m.pc = lp_rerr.val + 2 := by rw [e5]; simp [MState.adv, MState.set]; omega
@@ -599,7 +599,7 @@ private theorem handler_no_store_or_exit {P : WProg World} {mabi : MachEv.Abi} {
     rw [f5, p5, at_]; exact hjmp
   rcases Nat.lt_or_ge j (i + 6) with hlt | hge
   · obtain rfl : j = i + 5 := by omega
-    exact ⟨fun _ _ _ h => by rw [ho5] at h; cases h, fun _ h => by rw [ho5] at h; cases h⟩
+    exact ⟨(fun _ _ _ h => by rw [ho5] at h; cases h), (fun _ h => by rw [ho5] at h; cases h)⟩
   obtain ⟨q6, hq6_lbl, e6⟩ := MacroWindow.local_step_jmp (by rw [f5]; exact hops) ho5
     (τ.step (i + 5) (hin.le (by omega)))
   have hq6_eq : q6 = q.val + 4 := huniq l_chk q6 (q.val + 4) hq6_lbl hlbl_chk
@@ -609,7 +609,7 @@ private theorem handler_no_store_or_exit {P : WProg World} {mabi : MachEv.Abi} {
     rw [f6, p6, at_]; exact hlbl_chk
   rcases Nat.lt_or_ge j (i + 7) with hlt | hge
   · obtain rfl : j = i + 6 := by omega
-    exact ⟨fun _ _ _ h => by rw [ho6] at h; cases h, fun _ h => by rw [ho6] at h; cases h⟩
+    exact ⟨(fun _ _ _ h => by rw [ho6] at h; cases h), (fun _ h => by rw [ho6] at h; cases h)⟩
   have e7 := MacroWindow.local_step_label (by rw [f6]; exact hops) ho6 (τ.step (i + 6) (hin.le (by omega)))
   have f7 : (τ.st (i + 7)).func = (τ.st i).func := by rw [e7]; exact f6
   have p7 : (τ.st (i + 7)).m.pc = q.val + 5 := by rw [e7]; simp [MState.adv, p6]
@@ -618,14 +618,14 @@ private theorem handler_no_store_or_exit {P : WProg World} {mabi : MachEv.Abi} {
     rw [f7, p7, at_]; exact hcmp1
   rcases Nat.lt_or_ge j (i + 8) with hlt | hge
   · obtain rfl : j = i + 7 := by omega
-    exact ⟨fun _ _ _ h => by rw [ho7] at h; cases h, fun _ h => by rw [ho7] at h; cases h⟩
+    exact ⟨(fun _ _ _ h => by rw [ho7] at h; cases h), (fun _ h => by rw [ho7] at h; cases h)⟩
   obtain rfl : j = i + 8 := by omega
   obtain ⟨-, e8⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho7 (τ.step (i + 7) (hin.le (by omega)))
   have ho8 : P.prog.opAt (τ.st (i + 8)).func (τ.st (i + 8)).m.pc = some (.Jcc .Eq h1) := by
     rw [show (τ.st (i + 8)).func = (τ.st i).func by rw [e8]; exact f7,
         show (τ.st (i + 8)).m.pc = q.val + 6 by rw [e8]; simp [MState.adv, MState.setFlags, p7],
         at_]; exact hj2
-  exact ⟨fun _ _ _ h => by rw [ho8] at h; cases h, fun _ h => by rw [ho8] at h; cases h⟩
+  exact ⟨(fun _ _ _ h => by rw [ho8] at h; cases h), (fun _ h => by rw [ho8] at h; cases h)⟩
 
 /-- **Where a `Store` at a position of a followed run goes.** -/
 theorem store_run (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row sigs)
