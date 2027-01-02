@@ -8979,7 +8979,7 @@ theorem fullSsa_execPrim_drain_of_quiet
           (pending := pending) (w' := w') hnm hq).1 he
         simp only [show (drainState s pending w').currentModule = s.currentModule from rfl, hdev,
           hb, FullMachine.State.advance, FullMachine.State.withRegs, drainState, drainProc]
-        exact ⟨rfl, hpid, hworld⟩
+        exact ⟨by simp, hpid, hworld⟩
     | failed exc proc tr =>
       rw [he] at hnext
       cases hf : block.failBlock with
@@ -8995,7 +8995,7 @@ theorem fullSsa_execPrim_drain_of_quiet
           simp only [show (drainState s pending w').currentModule = s.currentModule from rfl, hdev,
             hf, FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc,
             drainState, drainProc, hle, ↓reduceIte, TracedStep.prepend]
-          exact ⟨rfl, hpid, hworld⟩
+          exact ⟨by simp, hpid, hworld⟩
         · simp only [hle, ↓reduceIte, TracedStep.prepend, TracedStep.next.injEq] at hnext
           obtain ⟨rfl, rfl⟩ := hnext
           rw [eraseInternalEvents_append] at hq
@@ -9004,7 +9004,7 @@ theorem fullSsa_execPrim_drain_of_quiet
           simp only [show (drainState s pending w').currentModule = s.currentModule from rfl, hdev,
             hf, FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc,
             drainState, drainProc, hle, ↓reduceIte, TracedStep.prepend]
-          exact ⟨rfl, hpid, hworld⟩
+          exact ⟨by simp, hpid, hworld⟩
       | none =>
         simp only [hf, FullMachine.State.raise] at hnext
         obtain ⟨_, b, hb, hbQ⟩ := eraseInternalEvents_prepend_left hnext hq
@@ -9057,6 +9057,7 @@ theorem fullSsa_execPrim_drain_of_quiet
           rw [hb] at hnext
           simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
           exact hnext.1
-        exact ⟨by rw [huD']; simp [TracedStep.prepend, htr], hpid.trans hpid0, hworld.trans hworld0⟩
+        exact ⟨by simpa only [FullMachine.State.raise, TracedStep.prepend, htr] using
+            congrArg (TracedStep.prepend tr) huD', hpid.trans hpid0, hworld.trans hworld0⟩
 
 end BeamcProofs.Top.CutEndToEndSync
