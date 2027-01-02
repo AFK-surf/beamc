@@ -809,7 +809,10 @@ theorem next_boundary {st : Nat → MachEv.State World}
         · exact ⟨i0 + 6, by omega, .inr (.inr (.inl (.inr ⟨i0, htr, rfl⟩)))⟩
       · exact ⟨i + 1, by omega, b_of_produced hp hs hw⟩
   · exact ⟨i + 1, by omega, b_of_end he⟩
-  · exact ⟨i + 1, by omega, b_of_unwind hu⟩
+  · by_cases htr : ∃ r, i = r + 2 ∧ TrampRaised P st r
+    · obtain ⟨r, rfl, htr⟩ := htr
+      exact ⟨r + 6, by omega, .inr (.inr (.inl (.inr ⟨r, htr, rfl⟩)))⟩
+    · exact ⟨i + 1, by omega, b_of_unwind hu htr⟩
   · exact ⟨i + 1, by omega, .inr (.inr (.inr (.inl hi)))⟩
 
 /-- The last boundary at or before a position. -/

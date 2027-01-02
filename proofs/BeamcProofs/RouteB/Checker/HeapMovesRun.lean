@@ -271,7 +271,8 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
             refine ⟨⟨_, rfl⟩, ?_⟩
             exact MidState.invBody_goto hb (next hsp)
           | true =>
-            exact (noB (b_of_unwind (.inl ⟨l, hop, not_produced_of_fold T hf hp.symm hr np' lp hl, hcond⟩))).elim
+            exact (noB (b_of_unwind (.inl ⟨l, hop, not_produced_of_fold T hf hp.symm hr np' lp hl, hcond⟩)
+              fun ⟨r, hr', htr⟩ => outW (r + 2) (by omega) (by omega) (.inr ⟨r, by omega, by omega, htr⟩))).elim
       · exact (outW i hki (by omega) (callInd_window hP h0 hz thunk T hin' hf hp.symm hr lp hl)).elim
       · exfalso
         obtain ⟨j, rfl, res⟩ := cmpRI_after h0 hz thunk T hin' hf hp.symm hr lp hl

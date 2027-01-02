@@ -163,7 +163,8 @@ def TrampRaised (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : 
 from the landing on, every step is a propagation op; or it is at the check after a packed resolver whose builtin raised
 (it returned `0`; the check's `CmpRI` is no producer call, and its `Jcc` is the unwinding jump; RAISE-RESOLVER). -/
 def InProp (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
-  (∃ i, i < j ∧ (UnwindJump P (st i) ∨ BifRaised P st i) ∧ ∀ m, i < m → m < j →
+  (∃ i, i < j ∧ ((UnwindJump P (st i) ∧ ¬ ∃ r, i = r + 2 ∧ TrampRaised P st r) ∨ BifRaised P st i) ∧
+    ∀ m, i < m → m < j →
     ∃ ops, P.prog.funcs[(st m).func]? = some ops ∧ (st (m + 1)).func = (st m).func ∧
       RunOp P.arch P.prog (st m).func ops (st m).m.pc (st (m + 1)).m.pc) ∨
   ∃ i, i < j ∧ j ≤ i + 2 ∧ AtResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0 ∧
@@ -229,10 +230,10 @@ theorem b_of_produced {P : WProg World} {st : Nat → MachEv.State World} {i : N
     (hw : ¬ InWindow P st (i + 1)) : B P st (i + 1) :=
   .inr (.inr (.inr (.inr ⟨i, rfl, .inl ⟨h, hs, hw⟩⟩)))
 
-/-- Just after an unwinding jump is a boundary. -/
+/-- Just after an unwinding jump (not a cold trampoline's internal branch) is a boundary. -/
 theorem b_of_unwind {P : WProg World} {st : Nat → MachEv.State World} {i : Nat}
-    (h : UnwindJump P (st i)) : B P st (i + 1) :=
-  .inr (.inr (.inr (.inl (.inl ⟨i, Nat.lt_succ_self i, .inl h, fun m h1 h2 => by omega⟩))))
+    (h : UnwindJump P (st i)) (nt : ¬ ∃ r, i = r + 2 ∧ TrampRaised P st r) : B P st (i + 1) :=
+  .inr (.inr (.inr (.inl (.inl ⟨i, Nat.lt_succ_self i, .inl ⟨h, nt⟩, fun m h1 h2 => by omega⟩))))
 
 /-- **A resolver met on the way to the next boundary `k'` returned**, when `k'` is in no propagation code: after one
 whose builtin raised the next state is a boundary, in the code (when it has no cold trampoline). -/

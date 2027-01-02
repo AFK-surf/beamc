@@ -245,7 +245,7 @@ include hRB hE
 
 /-- **Past an unwinding jump or a builtin that raised** at `i`, the code's positions are its steps'. -/
 theorem unwPos_jump {i L j k : Nat} {σs : State World} (hi : i < k)
-    (uj : UnwindJump P (R.T.st i) ∨ BifRaised P R.T.st i)
+    (uj : (UnwindJump P (R.T.st i) ∧ ¬ ∃ r, i = r + 2 ∧ TrampRaised P R.T.st r) ∨ BifRaised P R.T.st i)
     (mid : ∀ m, i < m → m < k → PropAt P R.T.st m) (hL : L ∈ P.ulens) (hu : unwW P mabi L j σs (R.T.st k)) :
     R.UnwPos L j k := by
   have run := run_code hP hA hL mid hu
@@ -284,6 +284,7 @@ theorem unwPos_cons {L j k : Nat} (h0 : R.E k = 0)
 
 /-- **At an unwinding jump of the code.** -/
 theorem unwPos_atJump {L j k : Nat} {σs : State World} (h0 : R.E k = 0) (uj : UnwindJump P (R.T.st k))
+    (nt : ¬ ∃ r, k = r + 2 ∧ TrampRaised P R.T.st r)
     (hL : L ∈ P.ulens) (hu : unwW P mabi L j σs (R.T.st k)) : R.UnwPos L j k := by
   have hj := code_pos hu
   have hj1 : j + 1 < L := by
@@ -291,8 +292,8 @@ theorem unwPos_atJump {L j k : Nat} {σs : State World} (h0 : R.E k = 0) (uj : U
     · exact h
     · have hr := code_last h hu
       rcases uj with ⟨l, h, -⟩ | ⟨l, _, _, h, -⟩ <;> cases hr.symm.trans h
-  refine unwPos_cons h0 fun hin => ⟨by rw [hRB]; exact b_of_unwind uj, ?_⟩
-  exact unwPos_jump hP hA hRB hE (Nat.lt_succ_self k) (.inl uj) (fun m a b => by omega) hL
+  refine unwPos_cons h0 fun hin => ⟨by rw [hRB]; exact b_of_unwind uj nt, ?_⟩
+  exact unwPos_jump hP hA hRB hE (Nat.lt_succ_self k) (.inl ⟨uj, nt⟩) (fun m a b => by omega) hL
     (code_next hP hA hL hin hj1 hu)
 
 variable (hW : ProducerOf P) (cl : ∀ g, g < P.nfun → CutLabels P g)
@@ -300,13 +301,38 @@ include hW cl
 
 /-- **After a raise** (`CutUnwindEntry.unwW_entry_raise`'s landing): the code starts at the `Jmp` behind the
 `CallRt Raise`. -/
-theorem unwPos_raise {L k p : Nat} {σs : State World} {l sf : U32} (hop : opOf P (R.T.st k) = some (.Jmp l))
+theorem unwPos_raise {L k p : Nat} {σs : State World} {l sf : U32} (hin : InLen R.T.len k)
+    (hop : opOf P (R.T.st k) = some (.Jmp l))
     (hp : (R.T.st k).m.pc = p + 1) (hr : P.prog.opAt (R.T.st k).func p = some (.CallRt .Raise sf))
     (hL : L ∈ P.ulens) (hu : unwW P mabi L 0 σs (R.T.st k)) : R.UnwPos L 0 k := by
   have uj : UnwindJump P (R.T.st k) := .inr ⟨l, p, sf, hop, hp, hr⟩
-  refine unwPos_atJump hP hA hRB hE ?_ uj hL hu
+  have nt : ¬ ∃ r, k = r + 2 ∧ TrampRaised P R.T.st r := by
+    rintro ⟨r, rfl, ⟨⟨c0, hcal0, hcr0⟩, q, hq, -⟩, ⟨qt, hqt, htr_ok⟩, -⟩
+    have hqq : qt = q := UScalar.eq_of_val_eq (hqt.symm.trans hq)
+    subst hqq
+    obtain ⟨l_rerr, -, -, -, -, o1, o2, -⟩ := tramp_ops htr_ok
+    obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(R.T.st r).func]? = some ops := by
+      cases hf : P.prog.funcs[(R.T.st r).func]? with
+      | some ops => exact ⟨ops, rfl⟩
+      | none => simp [MachEv.AbiTable.calleeAt, MachEv.Prog.opAt, hf] at hcal0
+    have hmf := hW.ops _ _ hops
+    have at_ : ∀ m, P.prog.opAt (R.T.st r).func m = ops[m]? := fun m => by simp [MachEv.Prog.opAt, hops]
+    obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal0 (R.T.step r (hin.le (by omega)))
+    unfold MachEv.RowSat at hrow
+    obtain ⟨hres, -, -⟩ := hrow
+    rw [hW.next c0 hcr0] at hres
+    obtain ⟨hpc1, hfn1, -, -, -⟩ := hres
+    have op1 : P.prog.opAt (R.T.st (r + 1)).func (R.T.st (r + 1)).m.pc =
+        some (.CmpRI (P.W (R.T.st r).func).p0.ri.cret 0#i32) := by
+      rw [hfn1, hpc1, at_, hmf, hq]; exact o1
+    obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI op1 (R.T.step (r + 1) (hin.le (by omega)))
+    have op2 : opOf P (R.T.st (r + 2)) = some (.Jcc .Eq l_rerr) := by
+      show P.prog.opAt _ _ = _
+      rw [e2]; simp only [MState.adv, MState.setFlags]; rw [hfn1, hpc1, at_, hmf, hq]; exact o2
+    cases Option.some.inj (hop.symm.trans op2)
+  refine unwPos_atJump hP hA hRB hE ?_ uj nt hL hu
   rw [hE]
-  refine E_off hW cl hop (by simp) (by omega) (not_lead hop (.inr (.inl ⟨l, rfl⟩)) ?_) fun _ => b_of_unwind uj
+  refine E_off hW cl hop (by simp) (by omega) (not_lead hop (.inr (.inl ⟨l, rfl⟩)) ?_) fun _ => b_of_unwind uj nt
   rintro sb ⟨_, _, h, -⟩
   cases hop.symm.trans h
 
@@ -320,6 +346,7 @@ theorem unwPos_check {L k : Nat} {σs : State World} {r : U8} {imm : I32} {l : U
     (hop : opOf P (R.T.st k) = some (.CmpRI r imm)) (h0 : 0 < (R.T.st k).m.pc)
     (hj : P.prog.opAt (R.T.st k).func ((R.T.st k).m.pc + 1) = some (.Jcc .Eq l))
     (fold : ¬ StepAt P (R.T.st k).func ((R.T.st k).m.pc + 1)) (b1 : InLen R.T.len (k + 1) → B P R.T.st (k + 1))
+    (nt : ¬ ∃ r0, k = r0 + 1 ∧ TrampRaised P R.T.st r0)
     (hL : L ∈ P.ulens) (hu : unwW P mabi L 0 σs (R.T.st k)) : R.UnwPos L 0 k := by
   have hj1 : 0 + 1 < L := by
     rcases Nat.lt_or_eq_of_le (show 0 + 1 ≤ L from code_pos hu) with h | h
@@ -342,10 +369,11 @@ theorem unwPos_check {L k : Nat} {σs : State World} {r : U8} {imm : I32} {l : U
     refine .inl ⟨l, hop1, fun h => fold ?_, code_taken hu1 hop1⟩
     unfold Produced at h
     rwa [ef, ep] at h
-  refine unwPos_atJump hP hA hRB hE ?_ uj hL hu1
+  have nt' : ¬ ∃ r0, k + 1 = r0 + 2 ∧ TrampRaised P R.T.st r0 := fun ⟨r0, e0, htr⟩ => nt ⟨r0, by omega, htr⟩
+  refine unwPos_atJump hP hA hRB hE ?_ uj nt' hL hu1
   rw [hE]
   exact E_off hW cl hop1 (by simp) (by omega)
-    (not_lead hop1 (.inr (.inr ⟨_, _, rfl⟩)) (code_noStub hW lp below hu1)) fun _ => b_of_unwind uj
+    (not_lead hop1 (.inr (.inr ⟨_, _, rfl⟩)) (code_noStub hW lp below hu1)) fun _ => b_of_unwind uj nt'
 
 omit hP hA hRB hE hW cl lp below in
 /-- Inside a packed resolver's cold trampoline, no position `j` with `i + 1 < j < i + 6` is a `CmpRI`. -/
@@ -479,7 +507,8 @@ theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k 
     simp [MachEv.Prog.opAt, hops]
   refine unwPos_check hP hA hRB hE hW cl lp below (r := (P.W (R.T.st k).func).p0.ri.cret) (imm := 0#i32) (l := l)
     ?_ (by omega) ?_ ?_
-    (fun _ => .inr (.inr (.inr (.inl (.inr ⟨k, by omega, by omega, hr, hz, nt⟩))))) hL hu
+    (fun _ => .inr (.inr (.inr (.inl (.inr ⟨k, by omega, by omega, hr, hz, nt⟩)))))
+    (fun ⟨r0, e0, htr⟩ => by obtain rfl : r0 = k := by omega; exact nt htr.2.1) hL hu
   · show P.prog.opAt _ _ = _
     rw [hfn, hpc, at_, hq]
     exact h1
@@ -502,7 +531,14 @@ theorem unwPos_prim {L k : Nat} {σs : State World} {sf : U32} (hin : InLen R.T.
     rw [hfn, hpc]
     exact hcmp
   obtain ⟨l, hj⟩ := site.2.2.1
-  refine unwPos_check hP hA hRB hE hW cl lp below hop1 site.1 hj site.2.2.2 (fun _ => ?_) hL hu
+  refine unwPos_check hP hA hRB hE hW cl lp below hop1 site.1 hj site.2.2.2 (fun _ => ?_)
+    (fun ⟨r0, e0, htr⟩ => by
+      obtain rfl : r0 = k := by omega
+      obtain ⟨c, hc, hr⟩ := htr.1.1
+      simp only [MachEv.AbiTable.calleeAt, hop, Option.some.injEq] at hc
+      subst hc
+      rcases hr with h | h | h <;> cases h)
+    hL hu
   refine b_check hop1 site.2.1 ns ?_ (fun h => ?_) (fun i h hres => ?_) (fun i hlt h6 htr => ?_)
   · rintro sb ⟨_, _, h, -⟩
     have h : P.prog.opAt (R.T.st k).func (R.T.st k).m.pc = _ := h
@@ -546,7 +582,13 @@ theorem enter_of
     simp [MachEv.Prog.opAt, hf', hcmp]
   rw [← ef, ← ep] at site
   obtain ⟨l, hj⟩ := site.2.2.1
-  refine unwPos_check hP hA hRB hE hW cl lp below hop site.1 hj site.2.2.2 (fun _ => ?_) hL' hu'
+  refine unwPos_check hP hA hRB hE hW cl lp below hop site.1 hj site.2.2.2 (fun _ => ?_)
+    (fun ⟨r0, e0, htr⟩ => by
+      obtain rfl : r0 = k := by omega
+      obtain ⟨c, hc, -⟩ := htr.1.1
+      have hr' : P.prog.opAt (R.T.st k).func (R.T.st k).m.pc = some .Ret := hr
+      simp [MachEv.AbiTable.calleeAt, hr'] at hc)
+    hL' hu'
   refine b_check hop site.2.1 (fun h => ?_) ?_ (fun h => ?_) (fun i h hres => ?_) (fun i hlt h6 htr => ?_)
   · obtain ⟨op, ho, hs⟩ := ops k (hin.le (by omega)) h
     cases Option.some.inj (ho.symm.trans hr)

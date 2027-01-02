@@ -80,7 +80,7 @@ theorem raise_lands {e : Exception} {l sf : U32}
   have hR := hrow.1
   rw [hres] at hR
   obtain ⟨hpc', hfn, -⟩ := hR
-  refine unwPos_raise hP hA hRB hE hW cl (p := (R.T.st i).m.pc) (l := l) (sf := sf) ?_ hpc' ?_ hL hu
+  refine unwPos_raise hP hA hRB hE hW cl (p := (R.T.st i).m.pc) (l := l) (sf := sf) hin ?_ hpc' ?_ hL hu
   · show P.prog.opAt _ _ = _
     rw [hfn, hpc']
     simp [MachEv.Prog.opAt, hops, hjmp]
