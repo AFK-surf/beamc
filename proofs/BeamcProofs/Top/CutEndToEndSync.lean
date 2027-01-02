@@ -6463,4 +6463,134 @@ theorem nativeRefinesCut_source_closed_hdiv_weak
   intro u v hrel hc
   exact hcsMid prefixEvents landed prefixSteps quiet covered hrel hc
 
+/-- **End-to-end `NativeRefinesCut` directly from `FollowedProg` fields**, eliminating `F`, `mf`,
+and `rf` via `FollowStubCut.follow_all_cut`, `StubRunCut.macroFactsCut_run`, and
+`CutSelHopSync.runFactsRel_followed_cut`. -/
+theorem nativeRefinesCut_of_followed_prog_weak
+    {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
+    {model : NativeModel isa.St World} {obj : Image}
+    {i : MachEvInst} {guard : MachEv.State World → Prop}
+    (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
+    (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)
+    (drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop)
+    (run : CutStmtSync.CertifiedRunCutSync prod raw target witness st img)
+    (real : RealLift st.core)
+    {lifted : LiftSsaExt.Program} {input lowered : FullSsa.Program}
+    (linked : LiftSsaExt.program st.core (linkExternal real.link) real.funTable = some lifted)
+    (hlinkEq : real.link = model.link)
+    (htableEq : real.funTable = some st.funIndex)
+    (atoms : RuntimeAtomsAgree real.link.names model.runtime)
+    (shape : LiftFamilySites.ProgramShape real.beam)
+    (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names)
+    (inLinks : Opt.Extracted.CoreToFullSsa.programExt st.core (linkExternal real.link)
+      real.funTable = some input)
+    (hopt : st.optimized = st.core)
+    (lowLinks : Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+      (linkExternal model.link) (some st.funIndex) = some lowered)
+    (call : Opt.FullPassSound.ExportedCall) (process : Process World) (s t : Point)
+    (valid : call.ValidFor input)
+    (runtimeLinked : input.RuntimeLinked model.runtime)
+    (hs : call.entry input = some s) (ht : call.entry lowered = some t)
+    {P : RouteB.Checker.CutWhole.WProg World}
+    {row : MachEv.AbiRow} {sigs : SsaSym.Sigs} {cert : Sim.MachRel.Cert}
+    (harch : P.arch = i.arch) (hprogP : P.prog = i.prog) (htbl : P.tbl = i.tbl World)
+    (hruntime : P.runtime = model.runtime) (hcode : P.code = lowered)
+    (hf0Adm : P.prog.f0Adm = CutStmtSync.commutesOf model.link.names)
+    (hstat : ∀ cm ma pw, RouteB.Checker.WholeStep.ProgStat
+      (RouteB.Checker.CutWholeBootRun.withProph P cm ma pw) i.abi row sigs)
+    (ulens : ∀ L ∈ P.ulens, 0 < L) (hne : ∃ L, L ∈ P.ulens)
+    (hX : RouteB.Checker.CutWholeBoot.BootX P i.abi cert)
+    (hcert : ∀ g fc, cert.funcs g = some fc → g < P.nfun)
+    {native : EventState isa.St World} {s0 : MachEv.State World}
+    (srcStart : FullMachine.State World)
+    (boot : SourceBoot real.canonical call process srcStart)
+    (bP : RouteB.Checker.FollowRun.Boot P i.abi cert s0
+      (FullMachine.State.initial t process call.args))
+    (O : RouteB.Checker.FollowCut.RunsOweCut P i.abi drainPrefix row
+      (FullMachine.State.initial t process call.args) s0)
+    (safeCutW : ∀ τ : Traj (RouteB.Checker.CutWholeRuns.edgeW P i.abi) s0,
+      RouteB.Checker.CutWholeSync.SafeFromWCut
+        (RouteB.Checker.FollowRun.selfProg τ) i.abi
+        (RouteB.Checker.FollowRun.selfRun τ) drainPrefix
+        (FullMachine.State.initial t process call.args))
+    (ap : RouteB.Checker.RecvTotal.RetApart P.arch)
+    (live : ∀ {x}, guard x → RouteB.Checker.CutDead.LiveGuard P.arch i.abi P.prog P.tbl x)
+    (outer : FirstHopI isa reds model obj i guard)
+    (howedNil : ∀ {t' m owed}, outer.related t' m owed → owed = [])
+    (rel0 : outer.related native s0 [])
+    (hguard : ∀ {n tr s'}, RelSeg (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) s0 n tr s' → guard s')
+    (hprog : ∀ trace reached, EventPath (stripEdge (NativeEdge isa reds model obj)) native trace reached →
+      (∃ events next, stripEdge (NativeEdge isa reds model obj) reached events next) ∨
+        (∃ last final, EventFinal model.abi.strip reached last final) ∨
+        model.abi.strip.failStopAt reached.cpu ∨
+        ∃ e, model.abi.strip.envEndAt reached.cpu reached.world e)
+    (safeLow : SafeFromCut
+      (addSyncEdge model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix
+        (resumeStep (FullSsa.step model.runtime input)))
+      (FullSsa.step model.runtime input) (FullMachine.State.initial s process call.args))
+    (safe : SafeFromCut (sourceStepCutResumed model.runtime model.link.names drainPrefix real.canonical)
+      (LiftGuard.sourceStep model.runtime real.canonical) srcStart)
+    (safeCanon : SafeFrom (LiftGuard.sourceStep model.runtime real.canonical) srcStart)
+    (safeCutFold : ∀ n tr s'',
+      RelSeg (addSyncEdge model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix
+        (resumeStep (LiftGuard.sourceStep model.runtime real.folded))) srcStart n tr s'' →
+      LiftGuard.sourceStep model.runtime real.folded s'' ≠ .stuck)
+    (hcsMid : ∀ (prefixEvents : Trace) (landed : FullMachine.State World)
+      (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step model.runtime lifted)
+        (FullMachine.State.initial s process call.args) prefixEvents landed)
+      (quiet : eraseInternalEvents prefixEvents = [])
+      (covered : @JoinedCoveredSync World model.runtime
+        (CutStmtSync.commutesOf model.link.names) drainPrefix st.core real.progOf
+        real.folded lifted srcStart landed
+        (fun a b => @LiftMixed.StatesAgree World st.core real.progOf lifted a b ∨
+          @LiftReceiveWait.WaitPair World model.runtime
+            (LiftIndirect.foldClosureTails real.tailSites real.canonical) lifted st.core real.progOf a b)),
+      ∀ {u v},
+        (Classical.choice (LiftProjectStep.projectHopSync
+          (commutes := CutStmtSync.commutesOf model.link.names) (drainPrefix := drainPrefix)
+          model.runtime
+          (show LiftSsaExt.program st.core (linkExternal model.link) (some st.funIndex) = some lifted by
+            rwa [← hlinkEq, ← htableEq])
+          (show Opt.Extracted.CoreToFullSsa.programExt st.core (linkExternal model.link)
+              (some st.funIndex) = some input by
+            rwa [← hlinkEq, ← htableEq])
+          s process call.args)).hop.sim.related u v →
+        AtSyncChain input u.currentModule u.frame.point.pc →
+        @canSyncOfSyncWeak World model.runtime
+          (CutStmtSync.commutesOf model.link.names) drainPrefix st.core real.progOf
+          real.folded lifted
+          srcStart (FullMachine.State.initial s process call.args) landed
+          (fun a b => @LiftReceiveWait.WaitPair World model.runtime
+            (LiftIndirect.foldClosureTails real.tailSites real.canonical) lifted st.core real.progOf a b)
+          prefixEvents prefixSteps quiet covered v) :
+    NativeRefinesCut
+      (stripEdge (NativeEdge isa reds model obj))
+      model.abi.strip
+      native
+      (sourceStepCutResumed model.runtime model.link.names drainPrefix real.canonical)
+      (sourceDoneCut model.runtime real.canonical)
+      (fun x tr x' => stripStep (LiftGuard.sourceStep model.runtime real.canonical) x = .blocked tr x')
+      srcStart := by
+  let R0 : SsaSym.W.Reads := SsaSym.W.Reads.ofState s0.m
+  have hguardP : ∀ {n tr s'}, RelSeg (RouteB.Checker.CutWholeRuns.edgeW P i.abi) s0 n tr s' → guard s' := by
+    intro n tr s' seg
+    rw [RouteB.Checker.CutWholeRuns.edgeW, harch, hprogP, htbl, hruntime] at seg
+    exact hguard seg
+  have F := fun τ => RouteB.Checker.FollowStubCut.follow_all_cut R0 hstat ulens hne hX hcert bP O safeCutW τ
+  have mf := fun τ => RouteB.Checker.StubRunCut.macroFactsCut_run R0 hstat ulens hne hX hcert bP O safeCutW τ
+  have rfP := CutSelHopSync.runFactsRel_followed_cut R0 hstat ulens hne hX hcert bP O safeCutW ap hguardP live
+  have rf : RunFactsRel
+      (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime)
+      (Ends i.arch i.abi i.prog (i.tbl World))
+      (lowCut model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix lowered)
+      (fun x last final => CutCompose.low model.runtime lowered x = .done last final)
+      (fun x => CutCompose.low model.runtime lowered x = .stuck)
+      guard (MidStop i.arch i.abi i.prog (i.tbl World)) s0
+      (FullMachine.State.initial t process call.args) := by
+    simpa only [RouteB.Checker.CutWholeRuns.edgeW, harch, hprogP, htbl, hruntime, hcode, hf0Adm] using rfP
+  exact nativeRefinesCut_source_closed_hdiv_weak prod raw target witness st img drainPrefix
+    run real linked hlinkEq htableEq atoms shape bifs inLinks hopt lowLinks call process s t
+    valid runtimeLinked hs ht harch hprogP htbl hruntime hcode hf0Adm srcStart boot outer howedNil rel0
+    hguard F mf rf hprog safeLow safe safeCanon safeCutFold hcsMid
+
 end BeamcProofs.Top.CutEndToEndSync
