@@ -406,7 +406,7 @@ theorem fnStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : CutE
       revert stat
       rw [hX]
       exact fun stat => edgeStat_of hd E p t harch wf ids row stat
-    call := ⟨link, lits, fwd, stat, by rw [hX]; exact small, raisedOff _⟩
+    call := ⟨link, lits, fwd, stat, by rw [hX]; exact small, raisedOff _, by rw [hX]; exact uniq⟩
     callees := callees
     room := by rw [harF]; exact room_of hd
     args := fun ci n cl hc => by rw [hB ci n cl hc, hP]; exact hargs

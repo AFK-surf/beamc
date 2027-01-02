@@ -975,6 +975,7 @@ structure CallStat (X : CutCtx World) : Prop where
   /-- The function's block ids are below `NONE`. -/
   small : X.f.blocks.val.length < 2 ^ 32
   raised : RaisedOff X
+  uniq : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs X.f
 
 /-- **What one accepted path gives at a paired barrier, besides the source's side** (`EventPrem`'s target half). -/
 structure CallPrem (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
