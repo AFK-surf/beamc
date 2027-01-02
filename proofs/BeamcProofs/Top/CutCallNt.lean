@@ -207,31 +207,37 @@ theorem handler_tramp_at_label {ops : Slice beamc_core.mach.MachOp} {labels : Sl
     ∃ l_chk, ops.val[pos.val + 4]? = some (.Label l_chk) := by
   unfold mach_verify.segprod.handler_tramp_at at htr
   dsimp only at htr
-  obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
-  split at htr; · cases Result.ok_injective htr
+  obtain ⟨i, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
+  by_cases hge : i ≥ Slice.len ops
+  · rw [if_pos hge] at htr; cases Result.ok_injective htr
+  rw [if_neg hge] at htr
   obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
   obtain ⟨b0, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
   cases b0 with
-  | false => simp only [Bool.false_eq_true, ↓reduceIte] at htr; cases Result.ok_injective htr
+  | false => rw [if_neg Bool.false_ne_true] at htr; cases Result.ok_injective htr
   | true =>
+    rw [if_pos rfl] at htr
     obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
     obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
     obtain ⟨b1, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
     cases b1 with
-    | false => simp only [Bool.false_eq_true, ↓reduceIte] at htr; cases Result.ok_injective htr
+    | false => rw [if_neg Bool.false_ne_true] at htr; cases Result.ok_injective htr
     | true =>
+      rw [if_pos rfl] at htr
       obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
       obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
       obtain ⟨b2, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
       cases b2 with
-      | false => simp only [Bool.false_eq_true, ↓reduceIte] at htr; cases Result.ok_injective htr
+      | false => rw [if_neg Bool.false_ne_true] at htr; cases Result.ok_injective htr
       | true =>
+        rw [if_pos rfl] at htr
         obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
         obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
         obtain ⟨b3, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
         cases b3 with
-        | false => simp only [Bool.false_eq_true, ↓reduceIte] at htr; cases Result.ok_injective htr
+        | false => rw [if_neg Bool.false_ne_true] at htr; cases Result.ok_injective htr
         | true =>
+          rw [if_pos rfl] at htr
           obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
           obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
           obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
@@ -240,18 +246,20 @@ theorem handler_tramp_at_label {ops : Slice beamc_core.mach.MachOp} {labels : Sl
           obtain ⟨l_chk, hl_chk, htr⟩ := (bind_eq_ok _ _ _).mp htr
           obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
           obtain ⟨_, -, htr⟩ := (bind_eq_ok _ _ _).mp htr
-          split at htr; · cases Result.ok_injective htr
-          split at htr; · cases Result.ok_injective htr
-          rename_i hne_none
+          by_cases h1 : _ = opt_verify.seg.NONE
+          · rw [if_pos h1] at htr; cases Result.ok_injective htr
+          rw [if_neg h1] at htr
+          by_cases h2 : l_chk = opt_verify.seg.NONE
+          · rw [if_pos h2] at htr; cases Result.ok_injective htr
           have hi6v : i6.val = pos.val + 4 := by
             have := UScalar.add_equiv pos 4#usize; simp [hi6] at this; omega
-          have hget := BeamcProofs.RouteB.Checker.CheckFollows.sget hmo5
+          have hget := BeamcProofs.CertCheck.RegRoles.sget hmo5
           rw [hi6v] at hget
           cases mo5 with
           | Label l' => exact ⟨l', hget⟩
           | _ =>
             unfold mach_verify.segprod.label_of at hl_chk
-            exact absurd (Result.ok_injective hl_chk).symm hne_none
+            exact absurd (Result.ok_injective hl_chk).symm h2
 
 /-- If `handler_checked` accepts an `ApplyMfa` at `q`, then `ops[q + 4]` is a `Label`. -/
 theorem handler_checked_applyMfa_label {ops : Slice beamc_core.mach.MachOp} {labels : Slice Usize}
@@ -264,16 +272,18 @@ theorem handler_checked_applyMfa_label {ops : Slice beamc_core.mach.MachOp} {lab
   cases b with
   | true => exact handler_tramp_at_label hb
   | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte] at hh
-    split at hh; swap; · cases Result.ok_injective hh
-    obtain ⟨mo, hmo, hh⟩ := (bind_eq_ok _ _ _).mp hh
-    obtain ⟨b1, hb1, hh⟩ := (bind_eq_ok _ _ _).mp hh
-    have := BeamcProofs.RouteB.Checker.CheckFollows.sget hmo
-    rw [hop] at this; cases Option.some.inj this
-    unfold mach_verify.segprod.is_call_ind_of at hb1
-    cases Result.ok_injective hb1
-    simp only [Bool.false_eq_true, ↓reduceIte] at hh
-    cases Result.ok_injective hh
+    rw [if_neg Bool.false_ne_true] at hh
+    by_cases h3 : q ≥ 3#usize
+    · rw [if_pos h3] at hh
+      obtain ⟨mo, hmo, hh⟩ := (bind_eq_ok _ _ _).mp hh
+      obtain ⟨b1, hb1, hh⟩ := (bind_eq_ok _ _ _).mp hh
+      have := BeamcProofs.CertCheck.RegRoles.sget hmo
+      rw [hop] at this; cases Option.some.inj this
+      unfold mach_verify.segprod.is_call_ind_of at hb1
+      cases Result.ok_injective hb1
+      rw [if_neg Bool.false_ne_true] at hh
+      cases Result.ok_injective hh
+    · rw [if_neg h3] at hh; cases Result.ok_injective hh
 
 /-- If `handler_checked` accepts a `CallInd` at `q`, then `ops[q + 1]` is a `Label`. -/
 theorem handler_checked_next_label {ops : Slice beamc_core.mach.MachOp} {labels : Slice Usize}
@@ -290,29 +300,34 @@ theorem handler_checked_next_label {ops : Slice beamc_core.mach.MachOp} {labels 
       unfold mach_verify.segprod.handler_tramp_at at hb
       dsimp only at hb
       obtain ⟨i, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-      split at hb; · cases Result.ok_injective hb
+      by_cases hge : i ≥ Slice.len ops
+      · rw [if_pos hge] at hb; cases Result.ok_injective hb
+      rw [if_neg hge] at hb
       obtain ⟨mo, hmo, hb⟩ := (bind_eq_ok _ _ _).mp hb
       obtain ⟨b0, hb0, hb⟩ := (bind_eq_ok _ _ _).mp hb
       cases b0 with
-      | false => simp only [Bool.false_eq_true, ↓reduceIte] at hb; cases Result.ok_injective hb
+      | false => rw [if_neg Bool.false_ne_true] at hb; cases Result.ok_injective hb
       | true =>
-        have := BeamcProofs.RouteB.Checker.CheckFollows.sget hmo
+        have := BeamcProofs.CertCheck.RegRoles.sget hmo
         rw [hop] at this; cases Option.some.inj this
         unfold mach_verify.segprod.is_apply_mfa at hb0
         cases Result.ok_injective hb0
   subst hbf
-  simp only [Bool.false_eq_true, ↓reduceIte] at hh
-  split at hh; swap; · cases Result.ok_injective hh
-  obtain ⟨_, -, hh⟩ := (bind_eq_ok _ _ _).mp hh
-  obtain ⟨b1, -, hh⟩ := (bind_eq_ok _ _ _).mp hh
-  cases b1 with
-  | false => simp only [Bool.false_eq_true, ↓reduceIte] at hh; cases Result.ok_injective hh
-  | true =>
-    obtain ⟨pos, hpos, htr⟩ := (bind_eq_ok _ _ _).mp hh
-    have hposv : pos.val + 3 = q.val := by
-      have := UScalar.sub_equiv q 3#usize; simp [hpos] at this; omega
-    obtain ⟨l_chk, hlbl⟩ := handler_tramp_at_label htr
-    exact ⟨l_chk, by rwa [show q.val + 1 = pos.val + 4 by omega]⟩
+  rw [if_neg Bool.false_ne_true] at hh
+  by_cases h3 : q ≥ 3#usize
+  · rw [if_pos h3] at hh
+    obtain ⟨_, -, hh⟩ := (bind_eq_ok _ _ _).mp hh
+    obtain ⟨b1, -, hh⟩ := (bind_eq_ok _ _ _).mp hh
+    cases b1 with
+    | false => rw [if_neg Bool.false_ne_true] at hh; cases Result.ok_injective hh
+    | true =>
+      rw [if_pos rfl] at hh
+      obtain ⟨pos, hpos, htr⟩ := (bind_eq_ok _ _ _).mp hh
+      have hposv : pos.val + 3 = q.val := by
+        have := UScalar.sub_equiv q 3#usize; simp [hpos] at this; omega
+      obtain ⟨l_chk, hlbl⟩ := handler_tramp_at_label htr
+      exact ⟨l_chk, by rwa [show q.val + 1 = pos.val + 4 by omega]⟩
+  · rw [if_neg h3] at hh; cases Result.ok_injective hh
 
 /-- **`CallChecks.stackOk_run`'s premises `nt` and `site`, and `OfResolver` at every non-handler `CallInd`**, of the whole program
 of an accepted `check_program_cut`. -/
@@ -372,13 +387,43 @@ theorem callNt_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX86
           · exfalso
             obtain ⟨l_chk, hlbl⟩ := handler_checked_applyMfa_label (by rw [deref_val, hq']; exact o0) hh'
             obtain ⟨imm, _, hcmp, -⟩ := K_ind.cmp
-            rw [hch.1, hqK, show pc + 1 = q'.val + 4 by omega] at hcmp
+            rw [hch.1, hqK, show j + 3 + 1 = q'.val + 4 by omega] at hcmp
             rw [deref_val] at hlbl
             rw [hlbl] at hcmp; cases hcmp
         · rcases (applyMfa_checked h A C hmf o0 (.inr ⟨n, rfl⟩) ⟨_, _, ho, .inr ⟨r, sf, rfl⟩⟩) with ⟨em', K' | ⟨lf', labels', q', hlf', hlab', hq', hh'⟩⟩
           · exact ⟨_, o0, .inr (.inr ⟨n, rfl⟩), em', K'⟩
           · exfalso
-            exact (not_handlerChecked_of (by rw [deref_val]; exact o0) (by intro _ e; cases e) (by intro _ _ e; cases e)) hh'
+            unfold mach_verify.segprod.handler_checked at hh'
+            obtain ⟨b, hb, hh'⟩ := (bind_eq_ok _ _ _).mp hh'
+            have hbf : b = false := by
+              cases b with
+              | false => rfl
+              | true =>
+                unfold mach_verify.segprod.handler_tramp_at at hb
+                dsimp only at hb
+                obtain ⟨i, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+                by_cases hge : i ≥ Slice.len (alloc.vec.Vec.deref mf.ops)
+                · rw [if_pos hge] at hb; cases Result.ok_injective hb
+                rw [if_neg hge] at hb
+                obtain ⟨mo, hmo, hb⟩ := (bind_eq_ok _ _ _).mp hb
+                obtain ⟨b0, hb0, hb⟩ := (bind_eq_ok _ _ _).mp hb
+                have := BeamcProofs.CertCheck.RegRoles.sget hmo
+                rw [deref_val, hq', o0] at this; cases Option.some.inj this
+                unfold mach_verify.segprod.is_apply_mfa at hb0
+                cases Result.ok_injective hb0
+                rw [if_neg Bool.false_ne_true] at hb; cases Result.ok_injective hb
+            subst hbf
+            rw [if_neg Bool.false_ne_true] at hh'
+            by_cases h3 : q' ≥ 3#usize
+            · rw [if_pos h3] at hh'
+              obtain ⟨mo, hmo, hh'⟩ := (bind_eq_ok _ _ _).mp hh'
+              obtain ⟨b1, hb1, hh'⟩ := (bind_eq_ok _ _ _).mp hh'
+              have := BeamcProofs.CertCheck.RegRoles.sget hmo
+              rw [deref_val, hq', o0] at this; cases Option.some.inj this
+              unfold mach_verify.segprod.is_call_ind_of at hb1
+              cases Result.ok_injective hb1
+              rw [if_neg Bool.false_ne_true] at hh'; cases Result.ok_injective hh'
+            · rw [if_neg h3] at hh'; cases Result.ok_injective hh'
       have hc : (W g).p0.ri.cret = 0#u8 := UScalar.eq_of_val_eq ((A.cret g).trans rfl)
       refine .inr ⟨q, op, rfl, hres, ?_, ?_⟩
       · show E.prog.opAt g q.val = _
