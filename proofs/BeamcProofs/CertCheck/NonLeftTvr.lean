@@ -4978,9 +4978,11 @@ theorem barResAt_blkRun {f : BeamcCore.Opt.ssa.SsaFunction}
     have ih' := ih hlm (fun k hk1' hk2' => hfr k hk1' (by rw [hk_eq]; exact Nat.lt_succ_of_lt hk2')) hnone_M
     dsimp only at ih' ⊢
     rw [hk_eq]
-    exact barResAt_src_row_next hrow hbi hnd_fb uniq hpre_step
+    have hstep_res := barResAt_src_row_next hrow hbi hnd_fb uniq hpre_step
       (hres_lt_all arM psM) (hne_res psM) hdefs_sub hdefs_nd hdefs_lt hdefs1_cb hcall_kind
       hnone_all (hpb_bar arM arF psM ps1 kM wM wF hrow) hbo_res0 hbo_leaf ih'
+    intro j bar hj hbar x v hxm hval
+    exact hstep_res j bar hj hbar x v hxm hval
 
 /-- `BarResAt` is preserved across `src_term` returning `Edge` and `bind_params` returning `true`. -/
 theorem barResAt_edge_bind {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -4998,7 +5000,7 @@ theorem barResAt_edge_bind {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hdefs_sub : ∀ ar1 s3 ar2 ins args,
       certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
       ∀ d ∈ s3.defs.val, d.1 ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins)
-    (hjoin_no_re : ∀ (t0 : Nat) (sb0 : BeamcCore.Opt.ssa.SsaBlock) (ins0 : BeamcCore.Opt.ssa.SsaInstr),
+    (hjoin_no_re : ∀ (t0 : Nat) (_sb0 : BeamcCore.Opt.ssa.SsaBlock) (ins0 : BeamcCore.Opt.ssa.SsaInstr),
       (∃ ar1 s3 ar2 args,
         certcheck_mach.path_check.instr_sym ar1 f ins0 args = ok (s3, ar2) ∧
         (s3.kind = .Raising ∨ s3.kind = .Effect)) →
