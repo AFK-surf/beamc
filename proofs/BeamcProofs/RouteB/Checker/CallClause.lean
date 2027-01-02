@@ -398,6 +398,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     have crest : BeamcProofs.CertCheck.SegprodTrace.Rest (P.W g).p0 cl.pB := ((T.inv ci H.hs).ok _ cl H.call).pb.2
     have hnlc : ¬ LocalCheck P (R.T.st k.1).func cl.pos.val := by
       rw [hfn]; exact OwnCheck.not_localCheck_of_own crest hownF
+        (fun _ _ he => by rw [((T.inv ci H.hs).ok _ cl H.call).op, hop] at he; cases he)
     obtain ⟨cf, pc, vs, hcal, -, hread, hex⟩ := BeamcProofs.CertCheck.CallVals.call_run (runtime := (P.X g).runtime)
         (code := (P.X g).code) low (md.trans L.self)
       (fun m n a id cf pc h1 h2 => by rw [e4, e5]; exact L.export_ m n a id cf pc h1 h2)

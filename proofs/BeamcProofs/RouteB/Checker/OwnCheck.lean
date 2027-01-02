@@ -93,27 +93,32 @@ theorem localCheck_of_own (r : Rest (P.W g).p0 p) (h : mach_verify.segprod.own_c
   · cases h
   · rw [r.ri] at h1
     rw [prop_block_congr r] at h3
-    exact ⟨q, l, rfl, h1, h2, fun e => by rw [h3] at e; cases Result.ok_injective e⟩
+    exact .inl ⟨q, l, rfl, h1, h2, fun e => by rw [h3] at e; cases Result.ok_injective e⟩
 
-/-- **The flag is not set: it does not.** -/
-theorem not_localCheck_of_own (r : Rest (P.W g).p0 p) (h : mach_verify.segprod.own_check p (P.W g).mf q = ok false) :
+/-- **The flag is not set: it does not** (at a non-`CallInd` op). -/
+theorem not_localCheck_of_own (r : Rest (P.W g).p0 p) (h : mach_verify.segprod.own_check p (P.W g).mf q = ok false)
+    (hni : ∀ rn n, (P.W g).mf.ops.val[q.val]? ≠ some (.CallInd rn n)) :
     ¬ LocalCheck P g q.val := by
-  rintro ⟨q', l', hq, h1, h2, h3⟩
-  obtain rfl : q' = q := UScalar.eq_of_val_eq hq
-  rcases ownCheck_inv h with ⟨h, -⟩ | ⟨-, l, h4, h5⟩
-  · rw [r.ri, h1] at h
-    cases Result.ok_injective h
-  · rw [h4] at h2
-    cases h2
-    rw [prop_block_congr r] at h5
-    exact h3 h5
+  rintro (⟨q', l', hq, h1, h2, h3⟩ | ⟨rn, n, -, -, -, hopi, -⟩)
+  · obtain rfl : q' = q := UScalar.eq_of_val_eq hq
+    rcases ownCheck_inv h with ⟨h, -⟩ | ⟨-, l, h4, h5⟩
+    · rw [r.ri, h1] at h
+      cases Result.ok_injective h
+    · rw [h4] at h2
+      cases h2
+      rw [prop_block_congr r] at h5
+      exact h3 h5
+  · exact hni rn n hopi
 
 /-- **A check the producer folds is not the code's own.** -/
 theorem not_localCheck_of_checkAt {l : U32} (K : CheckAt (P.W g).p0 (P.W g).mf q l) : ¬ LocalCheck P g q.val := by
-  rintro ⟨q', l', -, -, h2, h3⟩
-  rw [K.jcc] at h2
-  cases h2
-  exact h3 K.prop
+  rintro (⟨q', l', -, -, h2, h3⟩ | ⟨-, -, -, -, -, -, hlbl, -⟩)
+  · rw [K.jcc] at h2
+    cases h2
+    exact h3 K.prop
+  · obtain ⟨_, _, hcmp, -⟩ := K.cmp
+    rw [hcmp] at hlbl
+    cases hlbl
 
 end
 
