@@ -281,9 +281,9 @@ theorem bsStart_factsKept (R0 : BeamcProofs.SsaSym.W.Reads)
 
 /-- Source `execPrim .bsStartMatch` succeeds silently when the operand is a bitstring. -/
 theorem bsStart_exec_bitstring (rt : BeamcProofs.Spec.Runtime World)
-    (s : BeamcProofs.Spec.State World) (op : BeamcProofs.Spec.Operand)
-    (dst : BeamcProofs.Spec.Reg) (failBlk : Option BeamcProofs.Spec.Point)
-    (slice : BeamcProofs.Spec.FullBitstring)
+    (s : BeamcProofs.Spec.FullSsa.State World) (op : BeamcProofs.Spec.FullSsa.Operand)
+    (dst : Nat) (failBlk : Option Nat)
+    (slice : BeamcProofs.Spec.BitSlice)
     (hread : op.read s.frame.regs = some (.bitstring slice)) :
     BeamcProofs.Spec.FullSsa.execPrim rt s ⟨.bsStartMatch, [op], [dst], failBlk⟩ =
       .next [] ({ s with process := { s.process with heap := s.process.heap.push ⟨slice, 0⟩ } }.advance.withRegs
@@ -293,30 +293,34 @@ theorem bsStart_exec_bitstring (rt : BeamcProofs.Spec.Runtime World)
 
 /-- Source `execPrim .bsStartMatch` succeeds silently when the operand is a live match context. -/
 theorem bsStart_exec_matchCtx (rt : BeamcProofs.Spec.Runtime World)
-    (s : BeamcProofs.Spec.State World) (op : BeamcProofs.Spec.Operand)
-    (dst : BeamcProofs.Spec.Reg) (failBlk : Option BeamcProofs.Spec.Point)
+    (s : BeamcProofs.Spec.FullSsa.State World) (op : BeamcProofs.Spec.FullSsa.Operand)
+    (dst : Nat) (failBlk : Option Nat)
     (addr : Nat) (ctx : BeamcProofs.Spec.MatchCtx)
     (hread : op.read s.frame.regs = some (.matchCtx addr))
     (hctx : s.process.heap[addr]? = some ctx) :
     BeamcProofs.Spec.FullSsa.execPrim rt s ⟨.bsStartMatch, [op], [dst], failBlk⟩ =
       .next [] (s.advance.withRegs (s.frame.regs.write dst (.matchCtx addr))) := by
   simp [BeamcProofs.Spec.FullSsa.execPrim, hread, BeamcProofs.Spec.Prim.eval,
-    BeamcProofs.Spec.getCtx, hctx, BeamcProofs.Spec.FullSsa.bindResults]
+    hctx, BeamcProofs.Spec.FullSsa.bindResults]
 
-/-- Source `execPrim .bsStartMatch` jumps silently to `failBlk` when the operand is rejected. -/
+/-- Source `execPrim .bsStartMatch` jumps silently to `failBlk` when the operand is neither a
+bitstring nor a live match context. -/
 theorem bsStart_exec_fail (rt : BeamcProofs.Spec.Runtime World)
-    (s : BeamcProofs.Spec.State World) (op : BeamcProofs.Spec.Operand)
-    (dst : BeamcProofs.Spec.Reg) (target : BeamcProofs.Spec.Point)
-    (v : BeamcProofs.Spec.FullVal)
+    (s : BeamcProofs.Spec.FullSsa.State World) (op : BeamcProofs.Spec.FullSsa.Operand)
+    (dst target : Nat) (v : BeamcProofs.Spec.FullVal)
     (hread : op.read s.frame.regs = some v)
     (hnbs : ∀ slice, v ≠ .bitstring slice)
-    (hnctx : BeamcProofs.Spec.getCtx s.process v = none) :
+    (hnctx : ∀ addr, v = .matchCtx addr → s.process.heap[addr]? = none) :
     BeamcProofs.Spec.FullSsa.execPrim rt s ⟨.bsStartMatch, [op], [dst], some target⟩ =
       BeamcProofs.Spec.FullSsa.jump rt s target := by
   cases v with
   | bitstring slice => exact absurd rfl (hnbs slice)
+  | matchCtx addr =>
+    have hc := hnctx addr rfl
+    simp [BeamcProofs.Spec.FullSsa.execPrim, hread, BeamcProofs.Spec.Prim.eval, hc,
+      BeamcProofs.Spec.TracedStep.prepend]
   | _ =>
-    simp [BeamcProofs.Spec.FullSsa.execPrim, hread, BeamcProofs.Spec.Prim.eval, hnctx,
+    simp [BeamcProofs.Spec.FullSsa.execPrim, hread, BeamcProofs.Spec.Prim.eval,
       BeamcProofs.Spec.TracedStep.prepend]
 
 end BeamcProofs.RouteB.Checker.RtOutBs
