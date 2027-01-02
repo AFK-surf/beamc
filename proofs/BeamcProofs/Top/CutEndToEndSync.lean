@@ -4270,7 +4270,7 @@ theorem liftSsaExt_exec_drain_of_bif
       | callImport m f args mode =>
         cases mode with
         | keep _ | keepMany _ =>
-          change FullSsa.execTerm runtime p.tables s _ = .next ev s' at hnext
+          dsimp only [LiftSsaExt.exec, FullSsa.exec] at hnext ⊢
           exact fullSsa_execTerm_drain_of_bif trivial hbif hnext
         | tail =>
           change p.finishTailCall s (p.tailBuiltinReturns runtime s (.callImport m f args .tail))
@@ -4306,7 +4306,7 @@ theorem liftSsaExt_exec_drain_of_bif
       | callApply m f args mode =>
         cases mode with
         | keep _ | keepMany _ =>
-          change FullSsa.execTerm runtime p.tables s _ = .next ev s' at hnext
+          dsimp only [LiftSsaExt.exec, FullSsa.exec] at hnext ⊢
           exact fullSsa_execTerm_drain_of_bif trivial hbif hnext
         | tail =>
           change p.finishTailCall s (p.tailBuiltinReturns runtime s (.callApply m f args .tail))
@@ -4342,7 +4342,7 @@ theorem liftSsaExt_exec_drain_of_bif
       | callClosure fn args mode =>
         cases mode with
         | keep _ | keepMany _ =>
-          change FullSsa.execTerm runtime p.tables s _ = .next ev s' at hnext
+          dsimp only [LiftSsaExt.exec, FullSsa.exec] at hnext ⊢
           exact fullSsa_execTerm_drain_of_bif trivial hbif hnext
         | tail =>
           change p.finishTailCall s (p.tailBuiltinReturns runtime s (.callClosure fn args .tail))
@@ -4379,7 +4379,7 @@ theorem liftSsaExt_exec_drain_of_bif
       | callWorker _ _ _ _ | checkReductions _ | installHandler _ _
       | removeTry _ | landingPad _ | raiseTryClause _ | finishCatch _
       | throwException _ _ _ =>
-        change FullSsa.execTerm runtime p.tables s _ = .next ev s' at hnext
+        dsimp only [LiftSsaExt.exec, FullSsa.exec] at hnext ⊢
         exact fullSsa_execTerm_drain_of_bif trivial hbif hnext
   | primitive _ _ _ _ => exact hextra hnext
   | caughtPrimitive _ _ _ _ => exact hextra hnext
@@ -4398,7 +4398,15 @@ theorem liftSsaExt_exec_drain_of_bif
         rw [hargs] at hnext; dsimp only at hnext ⊢
         unfold FullMachine.jump at hnext ⊢
         simp only [FullMachine.State.charge, FullMachine.State.withRegs] at hnext ⊢
-        split at hnext <;> simp_all
+        by_cases hle : (LiftSsaExt.selectDestination kind v cases fallback).target ≤ s.frame.point.pc
+        · simp only [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl,
+            hle, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
+          obtain ⟨rfl, rfl⟩ := hnext
+          exact ⟨rfl, rfl, rfl⟩
+        · simp only [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl,
+            hle, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
+          obtain ⟨rfl, rfl⟩ := hnext
+          exact ⟨rfl, rfl, rfl⟩
   | landing kind writes =>
     dsimp only [LiftSsaExt.exec] at hnext ⊢
     cases hc : s.frame.caught with
@@ -4407,13 +4415,17 @@ theorem liftSsaExt_exec_drain_of_bif
       rcases p with ⟨h, exc⟩
       rw [hc] at hnext; dsimp only at hnext ⊢
       by_cases hkind : h.kind = kind
-      · simp only [hkind, ↓reduceIte] at hnext ⊢
+      · simp only [hkind, ↓reduceIte] at hnext
         cases hbind : FullSsa.bindResults s.frame.regs writes (LiftSsaExt.landingValues runtime kind exc) with
         | none => rw [hbind] at hnext; cases hnext
         | some regs =>
           rw [hbind] at hnext; simp only [TracedStep.next.injEq] at hnext
           obtain ⟨rfl, rfl⟩ := hnext
-          exact ⟨rfl, rfl, rfl⟩
+          refine ⟨?_, rfl, rfl⟩
+          simp only [show (drainState s pending w').frame.caught = some (h, exc) from hc,
+            hkind, ↓reduceIte, show (drainState s pending w').frame.regs = s.frame.regs from rfl,
+            hbind]
+          rfl
       · simp only [hkind, ↓reduceIte] at hnext
         cases hnext
   | recvPeek _ _ | recvWait _ _ | recvWaitForever => exact hnr.elim
