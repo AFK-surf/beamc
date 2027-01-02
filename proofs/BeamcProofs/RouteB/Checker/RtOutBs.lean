@@ -158,24 +158,27 @@ theorem bs_call_nc_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
     opt_verify.seg.StepKind.Barrier.injEq] at e
   obtain ⟨⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩, rfl⟩ := e
   have hval1 : args1.val = [nBin] := by
-    unfold alloc.vec.Vec.push at hargs1
-    split at hargs1
-    · have := Result.ok_injective hargs1
-      rw [← this]; simp [alloc.vec.Vec.new]
-    · cases hargs1
+    have := BeamcProofs.CertCheck.ArenaOk.vec_push_val hargs1
+    simpa [alloc.vec.Vec.new] using this
   have hval2 : args2.val = [nBin, nMs] := by
-    unfold alloc.vec.Vec.push at hargs2
-    split at hargs2
-    · have := Result.ok_injective hargs2
-      rw [← this]; simp [hval1]
-    · cases hargs2
+    rw [BeamcProofs.CertCheck.ArenaOk.vec_push_val hargs2, hval1]
+    rfl
   have hcr : c0 = UScalar.cast .U32 p.ri.cret := by
-    unfold lift at hc0; exact Result.ok_injective hc0
+    unfold lift at hc0; exact (Result.ok_injective hc0).symm
   subst hcr
   have hs1' : s1 = (Array.make 1#usize [UScalar.cast .U32 p.ri.cret] (by simp)).to_slice := by
     unfold lift at hs1; exact (Result.ok_injective hs1).symm
   subst hs1'
-  exact ⟨rfl, rfl, rfl, r1, r2, nMs, nBin, ar1, ar2, hr1, hr2, hreg1, hreg2, hval2, hcc⟩
+  have hv_idx : ∀ {v : alloc.vec.Vec U8} {i : Usize} {x : U8},
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) v i = ok x →
+      v.val[i.val]? = some x := by
+    intro v i x hi
+    rw [alloc.vec.Vec.index_slice_index] at hi
+    unfold alloc.vec.Vec.index_usize at hi
+    split at hi
+    · rw [List.getElem?_eq_getElem ‹_›, Result.ok_injective hi]
+    · simp at hi
+  exact ⟨rfl, rfl, rfl, r1, r2, nMs, nBin, ar1, ar2, hv_idx hr1, hv_idx hr2, hreg1, hreg2, hval2, hcc⟩
 
 /-! ## `atomTrue` / `atomFalse` facts -/
 
