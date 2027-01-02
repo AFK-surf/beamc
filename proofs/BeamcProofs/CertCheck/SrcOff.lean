@@ -80,9 +80,7 @@ theorem stop_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Beam
     obtain ⟨e1, -, ev1, rk1, -⟩ := event_rec (ar2 := ar2) (cur2 := cur2) hrec evz rk
     have he1 := ev1.of_run rfl
     simp only at he1
-    have hnb : ∀ a b c, ev ≠ certcheck_mach.Ev.Branch a b c := by
-      rcases hev with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;> intro a b c h <;> cases h
-    obtain ⟨rfl, -⟩ := hsmf.nonbranch hnb
+    have hfr := hsmf.frame
     have key : psT.lit_at = ps1.lit_at ∧ y.2.1.epoch.val < e1 := by
       rcases hev with ⟨_, _, rfl⟩ | ⟨k, rfl⟩ | ⟨_, _, _, _, rfl⟩
       · exact (end_stuck (choices := alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) _ (.event hte hsmf)).elim
@@ -103,7 +101,9 @@ theorem stop_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Beam
         | same _ nb _ _ => exact absurd rfl (nb _ _ _ _)
         | lit _ _ _ _ nb _ _ _ _ _ _ => exact absurd rfl (nb _ _ _ _)
         | barrier _ _ _ _ h1 _ _ h4 _ _ _ _ => exact ⟨h4.symm, by rw [← he1, h1, hst]; omega⟩
-    obtain ⟨_, -, -, -, ⟨A, hA, lA⟩, -⟩ := run_rec R r' (.inr (fun k hk => by cases hk)) ev1 rk1
+    have hep3 : st3.epoch = st2.epoch := by
+      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hfr; rw [hfr]
+    obtain ⟨_, -, -, -, ⟨A, hA, lA⟩, -⟩ := run_rec R r' (.inr (fun k hk => by cases hk)) (by simpa [hep3] using ev1) rk1
     simp only at hA
     have hlA : l = A := by
       rw [hA, ← key.1] at el
