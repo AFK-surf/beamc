@@ -11467,4 +11467,55 @@ theorem nativeRefinesCut_of_followed_prog_quietClose
     valid runtimeLinked hs ht harch hprogP htbl hruntime hcode hf0Adm srcStart outer howedNil rel0
     hguard F mf rf hprog safeLow (fun _ _ => trivial) hcsProj mid safe
 
+/-- `FullMachine.State.charge` commutes identically with `drainState` (it only touches `reds`). -/
+theorem state_charge_drainState
+    {runtime : Runtime World} {s : FullMachine.State World} {cost : Nat}
+    {pending : List (Bool × FullVal)} {w' : World} :
+    (drainState s pending w').charge runtime cost =
+      ((s.charge runtime cost).1, drainState (s.charge runtime cost).2 pending w') := by
+  rfl
+
+/-- **Non-quiet `FullMachine.invokeResolved` `.builtin` step stays non-quiet `.next` under
+`drainState`** whenever the drained outcome still continues in-frame (`.returned` on `.keep`/`.keepMany [_]`,
+or `.raised` with a live handler on `s.frame.handlers`). -/
+theorem invokeResolved_nonquiet_drain
+    {runtime : Runtime World} {exports : FullMachine.Exports}
+    {s s' : FullMachine.State World} {modAtom funAtom : Nat}
+    {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hbuiltin : exports modAtom funAtom args.length = .builtin)
+    (hne : ∃ out proc tr,
+      runtime.callBif s.process s.currentModule modAtom funAtom args = (out, proc, tr) ∧
+      eraseInternalEvents tr ≠ [])
+    (hcont : ∀ outD procD trD,
+      runtime.callBif (drainProc s.process pending w') s.currentModule modAtom funAtom args =
+        (outD, procD, trD) →
+      match outD with
+      | .returned _ => ∃ dst, mode = .keep dst ∨ mode = .keepMany [dst]
+      | .raised _ => s.frame.handlers ≠ [])
+    (hnext : FullMachine.invokeResolved runtime exports s modAtom funAtom args mode = .next ev s') :
+    ∃ evD s'D,
+      FullMachine.invokeResolved runtime exports (drainState s pending w')
+        modAtom funAtom args mode = .next evD s'D ∧
+      eraseInternalEvents evD ≠ [] := by
+  obtain ⟨out, proc, tr, hc, htrNe⟩ := hne
+  obtain ⟨outD, procD, trD, hcD, htrDNe⟩ := callBif_nonquiet_drain (pending := pending) (w' := w') htrNe hc
+  have hcm : (drainState s pending w').currentModule = s.currentModule := rfl
+  have hproc : (drainState s pending w').process = drainProc s.process pending w' := rfl
+  unfold FullMachine.invokeResolved
+  rw [hbuiltin, hcm, hproc, hcD]
+  dsimp only
+  have hc' := hcont outD procD trD hcD
+  cases outD with
+  | returned val =>
+    obtain ⟨dst, rfl | rfl⟩ := hc'
+    · exact ⟨trD ++ [], _, rfl, by rwa [List.append_nil]⟩
+    · exact ⟨trD ++ [], _, rfl, by rwa [List.append_nil]⟩
+  | raised exc =>
+    cases hh : s.frame.handlers with
+    | nil => exact absurd hh hc'
+    | cons h hs =>
+      simp only [FullMachine.State.raise, FullMachine.unwind, drainState, hh, TracedStep.prepend]
+      exact ⟨trD ++ [], _, rfl, by rwa [List.append_nil]⟩
+
 end BeamcProofs.Top.CutEndToEndSync
