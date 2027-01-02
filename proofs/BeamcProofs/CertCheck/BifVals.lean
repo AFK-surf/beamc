@@ -2158,6 +2158,27 @@ private theorem bsStart_barrier_key_op_bv {ds pa : alloc.vec.Vec BeamcCore.Opt.s
       have := ho_none ho1; subst this; simp at hkey
     · simp at hkey
 
+private theorem bs_start_bo_absurd {a2 a3 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps1 : certcheck_mach.path_check.P} {w w1 : Std.U64}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {rr res : alloc.vec.Vec Std.U32} {step op : Std.U32} {imm : alloc.vec.Vec Std.U64}
+    {args : alloc.vec.Vec Std.U32} {epoch handler : Std.U32}
+    (hbz : ps.bars.val[ps.next_bar.val]? = some { step := step, op := op, imm := imm, args := args, results := res, epoch := epoch })
+    (hpb : certcheck_mach.path_check.pair_barrier a2 f px ps key w = ok (some rr, a3, ps1, w1))
+    (his : certcheck_mach.path_check.is_bs_start_branch_only key.1 handler = ok true)
+    (nbs : op ≠ mach_verify.segprod.B_BS_START) : False := by
+  obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
+  have hbar_eq := Option.some.inj (hb1.symm.trans hbz)
+  have hop_eq : op = key.1 := (congrArg (·.op) hbar_eq).symm.trans hbop
+  have hk_bs : key.1 = certcheck_mach.path_check.B_BS_START := by
+    unfold certcheck_mach.path_check.is_bs_start_branch_only at his
+    by_cases hp : key.1 = certcheck_mach.path_check.B_BS_START
+    · exact hp
+    · rw [ite_eq_right hp] at his; cases Result.ok_injective his
+  exact nbs ((hop_eq.trans hk_bs).trans
+    (by unfold certcheck_mach.path_check.B_BS_START mach_verify.segprod.B_BS_START; rfl))
+
 private theorem callBif_barrier_key_op_bv {d : BeamcCore.Opt.ssa.ValId}
     {m fn : Std.U32} {xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : Option BeamcCore.Opt.ssa.BlockId}
     {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
@@ -2747,16 +2768,7 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
     swap
     · rcases hor with ⟨his, hpd⟩ | ⟨his_bs, _⟩
       swap
-      · obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
-        rw [hbz] at hb1; cases hb1
-        have hk_bs : key.1 = certcheck_mach.path_check.B_BS_START := by
-          unfold certcheck_mach.path_check.is_bs_start_branch_only at his_bs
-          by_cases hp : key.1 = certcheck_mach.path_check.B_BS_START
-          · exact hp
-          · rw [if_neg hp] at his_bs; cases Result.ok_injective his_bs
-        exact absurd (by
-          simpa [certcheck_mach.path_check.B_BS_START, mach_verify.segprod.B_BS_START] using
-            hbop.trans hk_bs) nbs
+      · exact (bs_start_bo_absurd hbz hpb his_bs nbs).elim
       rw [hbu, hsb] at hbk
       cases hbk
       have hk_prim : key.1 = 7#u32 ∧ handler ≠ ssa_sym.sym.NONE := by
@@ -3382,16 +3394,7 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
     rcases tk with ⟨hkind, hexit, key, rr, a3, ps3, w3, ps4, hkey, hpb, nov3, hlen_tk, hnm, hex, -⟩ |
         ⟨hkind, hexit, key, rr, a3, ps3, w3, hkey, hpb, nov3, hor⟩
     swap
-    · obtain ⟨his, hpd⟩ := hor.resolve_right fun ⟨his13, _⟩ => by
-        obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
-        rw [hbz] at hb1; cases hb1
-        have hk13 : key.1 = certcheck_mach.path_check.B_BS_START := by
-          unfold certcheck_mach.path_check.is_bs_start_branch_only at his13
-          split at his13
-          · assumption
-          · exact absurd (Result.ok_injective his13) (by decide)
-        exact absurd (by
-          simpa [certcheck_mach.path_check.B_BS_START, mach_verify.segprod.B_BS_START] using hbop.trans hk13) nbs
+    · obtain ⟨his, hpd⟩ := hor.resolve_right fun ⟨his13, _⟩ => bs_start_bo_absurd hbz hpb his13 nbs
       obtain ⟨ds0, pa0, t0, hins0⟩ : ∃ ds0 pa0 t0, ins = .Prim ds0 .MapGetElements pa0 (some t0) := by
         rcases raised_call_exc hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais with
           ⟨d0, m0, fn0, xs0, t0, hcb⟩ | ⟨ds0, fn0, xs0, t0, hcd, -⟩ | ⟨ds0, pa0, t0, hpr⟩ | ⟨ds0, pa0, t0, hbs⟩
