@@ -264,7 +264,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
         rw [hfn6.trans hfn0, hpc6, hq0]
         simp [MachEv.Prog.opAt, hops0, hmf0, hlbl_chk0]
       rcases hB with ⟨⟨hlt, e, he, hpc⟩, -⟩ | ⟨i, sb, -, -, hbk, -⟩ | ⟨i, ri, hi⟩ | h |
-          ⟨i, rfl, ⟨hp', -, -, hnh⟩ | ⟨op', ho', he⟩ | ⟨_, _, l', -, -, -, -, hop', hcond⟩⟩ | hchk
+          ⟨i, rfl, ⟨hp', -, -, hnh⟩ | ⟨op', ho', he⟩ | ⟨_, _, l', -, -, -, -, hop', hcond⟩ | hchk⟩
       · obtain ⟨l, hl⟩ := (CL _ hlt e he).1 (by
           rcases Nat.lt_or_ge k (j + 2) with hk1 | hk2
           · have hk1' : k = j + 1 := by omega
@@ -362,7 +362,8 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
       obtain rfl : k = j + 3 := by omega
       obtain ⟨n, h⟩ := tail_exit hP hin rs ht
       exact nx n (Option.some.inj (hop.symm.trans h))
-    rcases hB with ⟨⟨hlt, e, he, hpc⟩, -⟩ | ⟨i, sb, -, -, hbk, -⟩ | ⟨i, ri, hi⟩ | h | ⟨i, rfl, ⟨-, -, nw⟩ | ⟨op', ho', he⟩ | ⟨_, _, l', -, -, -, -, hop', hcond⟩⟩ | hchk
+    rcases hB with ⟨⟨hlt, e, he, hpc⟩, -⟩ | ⟨i, sb, -, -, hbk, -⟩ | ⟨i, ri, hi⟩ | h |
+        ⟨i, rfl, ⟨-, -, nw⟩ | ⟨op', ho', he⟩ | ⟨_, _, l', -, -, -, -, hop', hcond⟩ | hchk⟩
     · -- a cut point is at a label
       obtain ⟨l, hl⟩ := (CL _ hlt e he).1 (by omega)
       obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st k).func]? = some ops := by
