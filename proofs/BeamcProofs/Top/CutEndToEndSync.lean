@@ -15371,11 +15371,11 @@ theorem isSyncCallSite_project_hblock
         | reference old =>
           cases old <;>
             simp_all [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt,
-              isNonMailboxLiftPrim]
+              isNonMailboxLiftPrim, isNonMailboxPrim]
         | raise kind =>
           simp only [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt,
             Option.getD_some] at hcall
-          split at hcall <;> simp_all
+          split at hcall <;> simp_all [isNonMailboxLiftPrim]
         | _ =>
           simp_all [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt]
       | caughtPrimitive op args writes handler =>
@@ -15389,11 +15389,11 @@ theorem isSyncCallSite_project_hblock
       | recvPeek _ _ =>
         simp_all [LiftVertical.lowerBlock, LiftVertical.extRow]
       | recvWait _ _ =>
-        cases hres : LiftVertical.resumeOf (blocks s.currentModule)[s.frame.point.pc + 1]? <;>
-          simp_all [LiftVertical.lowerBlock, LiftVertical.extRow, hres]
+        simp only [LiftVertical.lowerBlock, LiftVertical.extRow, Option.getD_none] at hcall
+        split at hcall <;> simp_all
       | recvWaitForever =>
-        cases hres : LiftVertical.resumeOf (blocks s.currentModule)[s.frame.point.pc + 1]? <;>
-          simp_all [LiftVertical.lowerBlock, LiftVertical.extRow, hres]
+        simp only [LiftVertical.lowerBlock, LiftVertical.extRow, Option.getD_none] at hcall
+        split at hcall <;> simp_all
 
 /-- **Every quiet `LiftSsaExt.step` at `isSyncCallSite (LiftVertical.project p)` commutes
 unconditionally with `drainState` and preserves `process.pid` and `process.world`.** -/
