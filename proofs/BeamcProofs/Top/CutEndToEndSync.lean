@@ -2472,6 +2472,114 @@ theorem pair_resumableSyncOf_drain
     ⟨[], .refl _⟩, ⟨[], .refl _⟩,
     (resumableSyncOf prefixSteps quiet covered).cover entry' |>.initial⟩
 
+/-- `WaitPair` implies `process.pid` agreement. -/
+theorem waitPair_pid_eq
+    {runtime : Runtime World} {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {s r : FullMachine.State World}
+    (hw : LiftReceiveWait.WaitPair runtime source program core s r) :
+    s.process.pid = r.process.pid := by
+  cases hw with
+  | intro _ _ _ _ _ _ _ _ _ hproc _ =>
+    simpa using congrArg Process.pid hproc
+
+/-- `WaitPair` implies `process.world` agreement. -/
+theorem waitPair_world_eq
+    {runtime : Runtime World} {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {s r : FullMachine.State World}
+    (hw : LiftReceiveWait.WaitPair runtime source program core s r) :
+    s.process.world = r.process.world := by
+  cases hw with
+  | intro _ _ _ _ _ _ _ _ _ hproc _ =>
+    simpa using congrArg Process.world hproc
+
+/-- **`WaitPair` is preserved identically under `drainState`.** Every field depends only on
+`frame`/`stack`/`currentModule` or quantifies universally over `process`, and `drainProc` preserves
+`{ s.process with reds := 0 } = { r.process with reds := 0 }`. -/
+theorem waitPair_drainState
+    {runtime : Runtime World} {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {s r : FullMachine.State World} {pending : List (Bool × FullVal)} {w' : World}
+    (hw : LiftReceiveWait.WaitPair runtime source program core s r) :
+    LiftReceiveWait.WaitPair runtime source program core
+      (drainState s pending w') (drainState r pending w') := by
+  cases hw with
+  | intro hsrc htgt hval hjump hargs hpath harr hexp hsaved hproc hatWait =>
+    refine .intro hsrc htgt hval hjump hargs hpath harr hexp hsaved ?_ hatWait
+    exact congrArg (fun p : Process World =>
+      { p with world := w', mailbox := CertCheck.WorldAhead.enqueueAll p.mailbox pending }) hproc
+
+/-- **`pair_resumableSyncOf_drain` with ZERO `hnotWait` hypothesis!** Covers both `StatesAgree`
+and `WaitPair` uniformly under `drainState`. -/
+theorem pair_resumableSyncOf_drain_any_wait
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {start booted landed s t : FullMachine.State World}
+    {prefixEvents : Trace}
+    (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
+      booted prefixEvents landed)
+    (quiet : eraseInternalEvents prefixEvents = [])
+    (covered : JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed
+      (fun a b => LiftMixed.StatesAgree core lifted a b ∨
+        LiftReceiveWait.WaitPair runtime folded lifted core a b))
+    (hp : LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) s t)
+    (hnotBoot : ¬ (s = start ∧ t = booted)) :
+    t.process.pid = s.process.pid ∧
+    t.process.world = s.process.world ∧
+    ∀ pending w',
+      SyncStep runtime s.process.pid commutes drainPrefix s.process.world pending w' →
+      LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered)
+        (drainState s pending w') (drainState t pending w') := by
+  obtain ⟨e, l, entry, srcR, tgtR, hrel⟩ := hp
+  have hpairs : PairsSync runtime commutes drainPrefix lifted start booted landed
+      (fun a b => LiftMixed.StatesAgree core lifted a b ∨
+        LiftReceiveWait.WaitPair runtime folded lifted core a b) s t := hrel
+  have srcSyncR : ReachableSync runtime commutes drainPrefix
+      (resumeStep (LiftGuard.sourceStep runtime folded)) start s := by
+    obtain ⟨tr, hsteps⟩ := srcR
+    have go : ∀ {a b : FullMachine.State World} {tr : Trace},
+        ReachableSync runtime commutes drainPrefix
+          (resumeStep (LiftGuard.sourceStep runtime folded)) start a →
+        Opt.Extracted.ProgramSimulation.Steps (LiftGuard.sourceStep runtime folded) a tr b →
+        ReachableSync runtime commutes drainPrefix
+          (resumeStep (LiftGuard.sourceStep runtime folded)) start b := by
+      intro a b tr ha hs
+      induction hs with
+      | refl => exact ha
+      | @next x y z head _ hd _ ih => exact ih (.step ha (tr := head) (by simp [resumeStep, hd]))
+    exact go entry.1 hsteps
+  rcases hpairs with ⟨hboth, tgtSyncR⟩ | hb
+  · rcases hboth with hagree | hwait
+    · refine ⟨(statesAgree_pid_eq hagree).symm, (statesAgree_world_eq hagree).symm, ?_⟩
+      intro pending w' hsync
+      have hsyncT : SyncStep runtime t.process.pid commutes drainPrefix t.process.world pending w' := by
+        rw [← statesAgree_pid_eq hagree, ← statesAgree_world_eq hagree]; exact hsync
+      let entry' : (resumableSyncOf prefixSteps quiet covered).Entry
+          (drainState s pending w') (drainState t pending w') :=
+        ⟨.drain srcSyncR hsync, pairsSync_drain_agree hagree tgtSyncR hsyncT⟩
+      exact ⟨drainState s pending w', drainState t pending w', entry',
+        ⟨[], .refl _⟩, ⟨[], .refl _⟩,
+        (resumableSyncOf prefixSteps quiet covered).cover entry' |>.initial⟩
+    · refine ⟨(waitPair_pid_eq hwait).symm, (waitPair_world_eq hwait).symm, ?_⟩
+      intro pending w' hsync
+      have hsyncT : SyncStep runtime t.process.pid commutes drainPrefix t.process.world pending w' := by
+        rw [← waitPair_pid_eq hwait, ← waitPair_world_eq hwait]; exact hsync
+      have hpairs' : PairsSync runtime commutes drainPrefix lifted start booted landed
+          (fun a b => LiftMixed.StatesAgree core lifted a b ∨
+            LiftReceiveWait.WaitPair runtime folded lifted core a b)
+          (drainState s pending w') (drainState t pending w') :=
+        Or.inl ⟨Or.inr (waitPair_drainState hwait), .drain tgtSyncR hsyncT⟩
+      let entry' : (resumableSyncOf prefixSteps quiet covered).Entry
+          (drainState s pending w') (drainState t pending w') :=
+        ⟨.drain srcSyncR hsync, hpairs'⟩
+      exact ⟨drainState s pending w', drainState t pending w', entry',
+        ⟨[], .refl _⟩, ⟨[], .refl _⟩,
+        (resumableSyncOf prefixSteps quiet covered).cover entry' |>.initial⟩
+  · exact absurd hb hnotBoot
+
 /-- Clean 4-case `RelR` dispatcher proving `canSyncOfSyncWeak` for `resumableSyncOf` at any state
 `t` whose `RelR` witness admits `drainState` commutation across its active span/prelude. -/
 theorem canSyncOfSyncWeak_of_relR
@@ -10913,8 +11021,6 @@ theorem quietClose_relR_drain
         LiftReceiveWait.WaitPair runtime folded lifted core a b))
     (hrel : LiftResumable.RelR (resumableSyncOf prefixSteps quiet covered) r t s)
     (hsync : SyncStep runtime s.process.pid commutes drainPrefix s.process.world pending w')
-    (hpairNoWait : ∀ {a b}, LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) a b →
-      ¬ LiftReceiveWait.WaitPair runtime folded lifted core a b)
     (hpairNoBoot : ∀ {a b}, LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) a b →
       ¬ (a = start ∧ b = booted))
     (htgtQ : ∀ x y ev, LiftSsaExt.step runtime lifted x = .next ev y →
@@ -10963,19 +11069,21 @@ theorem quietClose_relR_drain
     rcases Nat.eq_zero_or_pos k with hk0 | hpos
     · subst hk0
       cases pref
-      obtain ⟨hpt, hwt, hR⟩ := relR_pre_zero_drain prefixSteps quiet covered pair0 (.nil t0)
-        (hpairNoWait pair0) (hpairNoBoot pair0)
-      exact ⟨hpt, hwt, quietCloseRel_of_rel (hR pending w' hsync)⟩
+      obtain ⟨hpt, hwt, hpd⟩ := pair_resumableSyncOf_drain_any_wait prefixSteps quiet covered pair0
+        (hpairNoBoot pair0)
+      exact ⟨hpt, hwt, quietCloseRel_of_rel ⟨0, by
+        have pair0D := hpd pending w' hsync
+        exact .pre pair0D (Nat.zero_le _) (.nil _)⟩⟩
     · by_cases hqEv : eraseInternalEvents events = []
       · have hrawQ : eraseInternalEvents raw = [] := span.same.symm.trans hqEv
         have hpreQ : eraseInternalEvents pre = [] := span.before hk pref
         obtain ⟨hsegD, _, _⟩ := segment_drain_of_quiet span.segment hrawQ htgtQ
         obtain ⟨hprefD, hpt, hwt⟩ := segment_drain_of_quiet pref hpreQ htgtQ
         obtain ⟨hsrcD, hs'p, hs'w⟩ := hsrcQ s0 s' events span.sourceStep hqEv
-        obtain ⟨ht0p, ht0w, hp0D⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered pair0
-          (hpairNoWait pair0) (hpairNoBoot pair0)
-        obtain ⟨_, _, hp'D⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered pair'
-          (hpairNoWait pair') (hpairNoBoot pair')
+        obtain ⟨ht0p, ht0w, hp0D⟩ := pair_resumableSyncOf_drain_any_wait prefixSteps quiet covered pair0
+          (hpairNoBoot pair0)
+        obtain ⟨_, _, hp'D⟩ := pair_resumableSyncOf_drain_any_wait prefixSteps quiet covered pair'
+          (hpairNoBoot pair')
         have hspanD : LiftResumable.Span (runtime := runtime) (source := folded) (target := lifted)
             (drainState s0 pending w') (drainState t0 pending w')
             (drainState s' pending w') (drainState t' pending w') events raw n j :=
@@ -10997,12 +11105,19 @@ theorem quietClose_relR_drain
       · have hpreQ : eraseInternalEvents pre = [] := span.before hk pref
         obtain ⟨hprefD, hpt, hwt⟩ := segment_drain_of_quiet pref hpreQ htgtQ
         obtain ⟨eventsD, s'D, hsrcD, hneD⟩ := hsrcNQ span.sourceStep hqEv
-        obtain ⟨ht0p, ht0w, _⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered pair0
-          (hpairNoWait pair0) (hpairNoBoot pair0)
-        obtain ⟨_, _, r', hR⟩ := relR_pre_resumableSyncOf_of_nonquiet_next prefixSteps quiet covered pair0
-          (hpairNoWait pair0) (hpairNoBoot pair0) hsync hsrcD hneD ⟨hpt, hwt⟩ hprefD hpreQ
-          (fun {_ _ _} hsegD heqRaw => le_of_quiet_prefix_nonquiet_segment hprefD hpreQ hsegD (by rwa [heqRaw]))
-        exact ⟨hpt.trans ht0p, hwt.trans ht0w, quietCloseRel_of_rel ⟨r', hR⟩⟩
+        obtain ⟨ht0p, ht0w, hpd⟩ := pair_resumableSyncOf_drain_any_wait prefixSteps quiet covered pair0
+          (hpairNoBoot pair0)
+        have pair0D := hpd pending w' hsync
+        obtain ⟨rawD, t'D, nD, pair'D, segD, sameD, hzeroD, hposD⟩ := span_of_pair_next pair0D hsrcD
+        have hpos : 0 < nD := by
+          by_contra hz
+          have h0 : nD = 0 := by omega
+          exact hneD (hzeroD h0).1
+        obtain ⟨jD, spanD⟩ := hposD hpos
+        have hneRaw : eraseInternalEvents rawD ≠ [] := by rwa [← sameD]
+        have hrelD := relR_pre_drain_of_quiet_prefix pair0D pair'D spanD hprefD
+          (le_of_quiet_prefix_nonquiet_segment hprefD hpreQ segD (by rwa [← sameD])) hpreQ (.inl hneRaw)
+        exact ⟨hpt.trans ht0p, hwt.trans ht0w, quietCloseRel_of_rel ⟨jD - k, hrelD⟩⟩
   | @post s0 t0 s' t' t events raw pre n j k r0 span hjk hk pref tail ih =>
     obtain ⟨pre', m, post', hbef, haft, heq⟩ := segment_split' span.segment (Nat.le_of_lt hk)
     obtain ⟨hpeq, hm⟩ := segment_unique' pref hbef
@@ -11038,10 +11153,10 @@ theorem quietClose_relR_drain
       quietCloseRel_of_rel ⟨r, .stop noNextD preludeD quietP hmatchD⟩⟩
   | @erased s s' t events pair hsrc hq pair' hrank =>
     obtain ⟨hsrcD, hs'p, hs'w⟩ := hsrcQ s s' events hsrc hq
-    obtain ⟨hpt, hwt, hpD⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered pair
-      (hpairNoWait pair) (hpairNoBoot pair)
-    obtain ⟨_, _, hp'D⟩ := pair_resumableSyncOf_drain prefixSteps quiet covered pair'
-      (hpairNoWait pair') (hpairNoBoot pair')
+    obtain ⟨hpt, hwt, hpD⟩ := pair_resumableSyncOf_drain_any_wait prefixSteps quiet covered pair
+      (hpairNoBoot pair)
+    obtain ⟨_, _, hp'D⟩ := pair_resumableSyncOf_drain_any_wait prefixSteps quiet covered pair'
+      (hpairNoBoot pair')
     have hR := LiftResumable.RelR.erased
       (hpD pending w' hsync) hsrcD hq
       (hp'D pending w' (by rwa [hs'p, hs'w]))
@@ -11094,9 +11209,6 @@ noncomputable def midHopSyncAt_of_quietClose_relR
       resumeStep (LiftSsaExt.step runtime lifted) x = .next ev y →
       eraseInternalEvents ev = [] →
       y.process.pid = x.process.pid ∧ y.process.world = x.process.world)
-    (hpairNoWait : ∀ {a b},
-      LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) a b →
-      ¬ LiftReceiveWait.WaitPair runtime folded lifted core a b)
     (hpairNoBoot : ∀ {a b},
       LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) a b →
       ¬ (a = start ∧ b = booted))
@@ -11159,7 +11271,7 @@ noncomputable def midHopSyncAt_of_quietClose_relR
       obtain ⟨_, t', raw, hseg, hrawQ, _, hR⟩ := hrel
       obtain ⟨hsegD, _, _⟩ := segment_drain_of_quiet hseg hrawQ htgtResQ
       obtain ⟨_, _, hcl⟩ := quietClose_relR_drain prefixSteps quiet covered hR hsync
-        hpairNoWait hpairNoBoot htgtQ hsrcQ hsrcNQ hstop
+        hpairNoBoot htgtQ hsrcQ hsrcNQ hstop
       exact quietCloseRel_append hsegD hrawQ hcl)
 
 /-- **Any non-quiet `Runtime.callBif` remains non-quiet under `drainProc`** (unconditional:
@@ -12589,9 +12701,6 @@ noncomputable def midHopSyncAt_of_quietClose_closed
       QuietCloseRel (resumeStep (LiftSsaExt.step runtime lifted))
         (resumableSyncOf prefixSteps quiet covered).simulation.related t s →
       canSyncTgt t → canSyncSrc s)
-    (hpairNoWait : ∀ {a b},
-      LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) a b →
-      ¬ LiftReceiveWait.WaitPair runtime folded lifted core a b)
     (hpairNoBoot : ∀ {a b},
       LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) a b →
       ¬ (a = start ∧ b = booted))
@@ -12681,7 +12790,7 @@ noncomputable def midHopSyncAt_of_quietClose_closed
       | blocked ev' y' => exact absurd hs (hnb ev' y')
       | done _ _ => rw [hs] at hnext; cases hnext
       | stuck => rw [hs] at hnext; cases hnext)
-    hpairNoWait hpairNoBoot
+    hpairNoBoot
     (fun x y ev hnext hq => by
       have hnb := htgtNotBlk x y ev hnext hq
       unfold resumeStep at hnext ⊢
@@ -12769,9 +12878,6 @@ noncomputable def midHopSyncAt_of_quietClose_quiet_pw
       QuietCloseRel (resumeStep (LiftSsaExt.step runtime lifted))
         (resumableSyncOf prefixSteps quiet covered).simulation.related t s →
       canSyncTgt t → canSyncSrc s)
-    (hpairNoWait : ∀ {a b},
-      LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) a b →
-      ¬ LiftReceiveWait.WaitPair runtime folded lifted core a b)
     (hpairNoBoot : ∀ {a b},
       LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) a b →
       ¬ (a = start ∧ b = booted))
@@ -12855,7 +12961,7 @@ noncomputable def midHopSyncAt_of_quietClose_quiet_pw
           have ⟨_, _, _, _, _, hps⟩ := hp
           rcases hps with ⟨hagree | hwait, _⟩ | ⟨rfl, rfl⟩
           · exact ⟨(statesAgree_pid_eq hagree).symm, (statesAgree_world_eq hagree).symm⟩
-          · exact absurd hwait (hpairNoWait hp)
+          · exact ⟨(waitPair_pid_eq hwait).symm, (waitPair_world_eq hwait).symm⟩
           · have hstepsPW : ∀ {a b : FullMachine.State World} {tr : Trace},
                 Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted) a tr b →
                 eraseInternalEvents tr = [] →
@@ -12887,7 +12993,7 @@ noncomputable def midHopSyncAt_of_quietClose_quiet_pw
       | blocked ev' y' => exact absurd hs (hnb ev' y')
       | done _ _ => rw [hs] at hnext; cases hnext
       | stuck => rw [hs] at hnext; cases hnext)
-    hpairNoWait hpairNoBoot
+    hpairNoBoot
     (fun x y ev hnext hq => by
       have hnb := htgtNotBlk x y ev hnext hq
       unfold resumeStep at hnext ⊢
@@ -13112,8 +13218,6 @@ theorem nativeRefinesCut_of_followed_prog_quiet_pw_bif
       letI : LiftMixed.ProgOf st.core := real.progOf
       let rc := resumableSyncOf prefixSteps quiet covered
       (∀ {a b}, LiftResumable.Pair rc a b →
-        ¬ LiftReceiveWait.WaitPair model.runtime real.folded lifted st.core a b) ∧
-      (∀ {a b}, LiftResumable.Pair rc a b →
         ¬ (a = srcStart ∧ b = FullMachine.State.initial s process call.args)) ∧
       (∀ x y ev, LiftSsaExt.step model.runtime lifted x = .next ev y →
         eraseInternalEvents ev = [] →
@@ -13220,10 +13324,10 @@ theorem nativeRefinesCut_of_followed_prog_quiet_pw_bif
     safeCutFold hcsProj
     (fun prefixEvents landed prefixSteps quiet covered agreement => by
       letI : LiftMixed.ProgOf st.core := real.progOf
-      obtain ⟨hnoWait, hnoBoot, htgtBlock, htgtNotBlk, hsrcBlock, hnqArgs, hstop⟩ :=
+      obtain ⟨hnoBoot, htgtBlock, htgtNotBlk, hsrcBlock, hnqArgs, hstop⟩ :=
         hmidArgs prefixEvents landed prefixSteps quiet covered
       exact ⟨midHopSyncAt_of_quietClose_quiet_pw prefixSteps quiet covered
-        agreement (fun _ _ => trivial) hnoWait hnoBoot
+        agreement (fun _ _ => trivial) hnoBoot
         htgtBlock htgtNotBlk hsrcBlock
         (fun hnext hneEv => by
           obtain ⟨hs, hc, hb⟩ := hnqArgs hnext hneEv
@@ -14902,114 +15006,6 @@ theorem hstop_of_drain_steps
     fun ev f hs => liftGuard_sourceStep_done_drain (by cases folded <;> exact hsrcStep) hs,
     fun ev f ht => liftSsaExt_step_done_drain (by cases lifted <;> exact htgtStep) ht,
     hpidEnd, hworldEnd⟩
-
-/-- `WaitPair` implies `process.pid` agreement. -/
-theorem waitPair_pid_eq
-    {runtime : Runtime World} {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program}
-    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
-    {s r : FullMachine.State World}
-    (hw : LiftReceiveWait.WaitPair runtime source program core s r) :
-    s.process.pid = r.process.pid := by
-  cases hw with
-  | intro _ _ _ _ _ _ _ _ _ hproc _ =>
-    simpa using congrArg Process.pid hproc
-
-/-- `WaitPair` implies `process.world` agreement. -/
-theorem waitPair_world_eq
-    {runtime : Runtime World} {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program}
-    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
-    {s r : FullMachine.State World}
-    (hw : LiftReceiveWait.WaitPair runtime source program core s r) :
-    s.process.world = r.process.world := by
-  cases hw with
-  | intro _ _ _ _ _ _ _ _ _ hproc _ =>
-    simpa using congrArg Process.world hproc
-
-/-- **`WaitPair` is preserved identically under `drainState`.** Every field depends only on
-`frame`/`stack`/`currentModule` or quantifies universally over `process`, and `drainProc` preserves
-`{ s.process with reds := 0 } = { r.process with reds := 0 }`. -/
-theorem waitPair_drainState
-    {runtime : Runtime World} {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program}
-    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
-    {s r : FullMachine.State World} {pending : List (Bool × FullVal)} {w' : World}
-    (hw : LiftReceiveWait.WaitPair runtime source program core s r) :
-    LiftReceiveWait.WaitPair runtime source program core
-      (drainState s pending w') (drainState r pending w') := by
-  cases hw with
-  | intro hsrc htgt hval hjump hargs hpath harr hexp hsaved hproc hatWait =>
-    refine .intro hsrc htgt hval hjump hargs hpath harr hexp hsaved ?_ hatWait
-    exact congrArg (fun p : Process World =>
-      { p with world := w', mailbox := CertCheck.WorldAhead.enqueueAll p.mailbox pending }) hproc
-
-/-- **`pair_resumableSyncOf_drain` with ZERO `hnotWait` hypothesis!** Covers both `StatesAgree`
-and `WaitPair` uniformly under `drainState`. -/
-theorem pair_resumableSyncOf_drain_any_wait
-    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
-    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
-    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
-    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
-    {start booted landed s t : FullMachine.State World}
-    {prefixEvents : Trace}
-    (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
-      booted prefixEvents landed)
-    (quiet : eraseInternalEvents prefixEvents = [])
-    (covered : JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed
-      (fun a b => LiftMixed.StatesAgree core lifted a b ∨
-        LiftReceiveWait.WaitPair runtime folded lifted core a b))
-    (hp : LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered) s t)
-    (hnotBoot : ¬ (s = start ∧ t = booted)) :
-    t.process.pid = s.process.pid ∧
-    t.process.world = s.process.world ∧
-    ∀ pending w',
-      SyncStep runtime s.process.pid commutes drainPrefix s.process.world pending w' →
-      LiftResumable.Pair (resumableSyncOf prefixSteps quiet covered)
-        (drainState s pending w') (drainState t pending w') := by
-  obtain ⟨e, l, entry, srcR, tgtR, hrel⟩ := hp
-  have hpairs : PairsSync runtime commutes drainPrefix lifted start booted landed
-      (fun a b => LiftMixed.StatesAgree core lifted a b ∨
-        LiftReceiveWait.WaitPair runtime folded lifted core a b) s t := hrel
-  have srcSyncR : ReachableSync runtime commutes drainPrefix
-      (resumeStep (LiftGuard.sourceStep runtime folded)) start s := by
-    obtain ⟨tr, hsteps⟩ := srcR
-    have go : ∀ {a b : FullMachine.State World} {tr : Trace},
-        ReachableSync runtime commutes drainPrefix
-          (resumeStep (LiftGuard.sourceStep runtime folded)) start a →
-        Opt.Extracted.ProgramSimulation.Steps (LiftGuard.sourceStep runtime folded) a tr b →
-        ReachableSync runtime commutes drainPrefix
-          (resumeStep (LiftGuard.sourceStep runtime folded)) start b := by
-      intro a b tr ha hs
-      induction hs with
-      | refl => exact ha
-      | @next x y z head _ hd _ ih => exact ih (.step ha (tr := head) (by simp [resumeStep, hd]))
-    exact go entry.1 hsteps
-  rcases hpairs with ⟨hboth, tgtSyncR⟩ | hb
-  · rcases hboth with hagree | hwait
-    · refine ⟨(statesAgree_pid_eq hagree).symm, (statesAgree_world_eq hagree).symm, ?_⟩
-      intro pending w' hsync
-      have hsyncT : SyncStep runtime t.process.pid commutes drainPrefix t.process.world pending w' := by
-        rw [← statesAgree_pid_eq hagree, ← statesAgree_world_eq hagree]; exact hsync
-      let entry' : (resumableSyncOf prefixSteps quiet covered).Entry
-          (drainState s pending w') (drainState t pending w') :=
-        ⟨.drain srcSyncR hsync, pairsSync_drain_agree hagree tgtSyncR hsyncT⟩
-      exact ⟨drainState s pending w', drainState t pending w', entry',
-        ⟨[], .refl _⟩, ⟨[], .refl _⟩,
-        (resumableSyncOf prefixSteps quiet covered).cover entry' |>.initial⟩
-    · refine ⟨(waitPair_pid_eq hwait).symm, (waitPair_world_eq hwait).symm, ?_⟩
-      intro pending w' hsync
-      have hsyncT : SyncStep runtime t.process.pid commutes drainPrefix t.process.world pending w' := by
-        rw [← waitPair_pid_eq hwait, ← waitPair_world_eq hwait]; exact hsync
-      have hpairs' : PairsSync runtime commutes drainPrefix lifted start booted landed
-          (fun a b => LiftMixed.StatesAgree core lifted a b ∨
-            LiftReceiveWait.WaitPair runtime folded lifted core a b)
-          (drainState s pending w') (drainState t pending w') :=
-        Or.inl ⟨Or.inr (waitPair_drainState hwait), .drain tgtSyncR hsyncT⟩
-      let entry' : (resumableSyncOf prefixSteps quiet covered).Entry
-          (drainState s pending w') (drainState t pending w') :=
-        ⟨.drain srcSyncR hsync, hpairs'⟩
-      exact ⟨drainState s pending w', drainState t pending w', entry',
-        ⟨[], .refl _⟩, ⟨[], .refl _⟩,
-        (resumableSyncOf prefixSteps quiet covered).cover entry' |>.initial⟩
-  · exact absurd hb hnotBoot
 
 theorem enqueueAll_advance : ∀ (msgs : List (Bool × FullVal)) (mb : Mailbox),
     (CertCheck.WorldAhead.enqueueAll mb msgs).advance =
