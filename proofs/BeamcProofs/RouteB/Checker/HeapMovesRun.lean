@@ -677,7 +677,9 @@ theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Pro
     rcases Nat.lt_or_ge n (i + 2) with hlt | hge
     · obtain rfl : n = i + 1 := by omega
       simp [MachEv.Prog.opAt, hops] at ho1
-      exact .inl (by cases step <;> simp_all [MState.adv, MState.setFlags])
+      exact .inl (by
+        cases step <;> (try simp_all only [Option.some.injEq, reduceCtorEq]) <;>
+          simp [MState.adv, MState.setFlags])
     obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho1 (τ.step (i + 1) (hin.le (by omega)))
     have f2 : (τ.st (i + 2)).func = (τ.st i).func := by rw [e2]; exact hfn1
     have p2 : (τ.st (i + 2)).m.pc = (τ.st i).m.pc + 2 := by
@@ -709,7 +711,9 @@ theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Pro
     rcases Nat.lt_or_ge n (i + 4) with hlt | hge
     · obtain rfl : n = i + 3 := by omega
       simp [MachEv.Prog.opAt, hops] at ho3
-      exact .inl (by cases step <;> simp_all [MState.adv])
+      exact .inl (by
+        cases step <;> (try simp_all only [Option.some.injEq, reduceCtorEq]) <;>
+          simp [MState.adv])
     have e4 := MacroWindow.local_step_label (by rw [f3]; exact hops0) ho3 (τ.step (i + 3) (hin.le (by omega)))
     have f4 : (τ.st (i + 4)).func = (τ.st i).func := by rw [e4]; exact f3
     have p4 : (τ.st (i + 4)).m.pc = lp_rerr.val + 1 := by rw [e4]; simp [MState.adv, p3]
@@ -723,7 +727,7 @@ theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Pro
         have hrh : P.arch.retReg ≠ P.arch.heapReg := S.arch.retHeap
         omega
       exact .inl (by
-        cases step <;> (try simp_all only [Option.some.injEq, reduceCtorEq]) <;>
+        cases step <;> (try simp_all only [Option.some.injEq, reduceCtorEq, beamc_core.mach.MachOp.MovRI.injEq]) <;>
           simp [MState.adv, MState.set, Function.update_of_ne hne.symm])
     have e5 := MacroWindow.local_step_movRI (by rw [f4]; exact hops0) ho4 (τ.step (i + 4) (hin.le (by omega)))
     have f5 : (τ.st (i + 5)).func = (τ.st i).func := by rw [e5]; exact f4
@@ -746,7 +750,9 @@ theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Pro
     rcases Nat.lt_or_ge n (i + 7) with hlt | hge
     · obtain rfl : n = i + 6 := by omega
       simp [MachEv.Prog.opAt, hops] at ho6
-      exact .inl (by cases step <;> simp_all [MState.adv])
+      exact .inl (by
+        cases step <;> (try simp_all only [Option.some.injEq, reduceCtorEq]) <;>
+          simp [MState.adv])
     have e7 := MacroWindow.local_step_label (by rw [f6]; exact hops0) ho6 (τ.step (i + 6) (hin.le (by omega)))
     have f7 : (τ.st (i + 7)).func = (τ.st i).func := by rw [e7]; exact f6
     have p7 : (τ.st (i + 7)).m.pc = q.val + 5 := by rw [e7]; simp [MState.adv, p6]
@@ -756,7 +762,9 @@ theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : Pro
     rcases Nat.lt_or_ge n (i + 8) with hlt | hge
     · obtain rfl : n = i + 7 := by omega
       simp [MachEv.Prog.opAt, hops] at ho7
-      exact .inl (by cases step <;> simp_all [MState.adv, MState.setFlags])
+      exact .inl (by
+        cases step <;> (try simp_all only [Option.some.injEq, reduceCtorEq]) <;>
+          simp [MState.adv, MState.setFlags])
     · obtain rfl : n = i + 8 := by omega
       obtain ⟨-, e8⟩ := BeamcProofs.RouteB.E2.step_cmpRI ho7 (τ.step (i + 7) (hin.le (by omega)))
       have ho8 : P.prog.opAt (τ.st (i + 8)).func (τ.st (i + 8)).m.pc = some (.Jcc .Eq h1l) := by
