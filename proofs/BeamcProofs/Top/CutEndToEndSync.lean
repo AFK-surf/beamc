@@ -2374,7 +2374,9 @@ theorem hdiv_of_followedCut_run
     rw [hs0] at machRun
     let τ : Traj (RouteB.Checker.CutWholeRuns.edgeW P i.abi) s0 :=
       relInfiniteRun_to_traj machRun
-    obtain ⟨D, ⟨M⟩⟩ := mkBound_of_macroFactsCut F mf τ
+    let D := (F τ).boundaries
+    have M : RouteB.Checker.FollowCutRuns.MacroStepsCut D :=
+      RouteB.Checker.MacroFactsCut.macroStepsCut_of (mf τ)
     obtain ⟨k, K, trAcc, σ, o, w, m, y, hσ0, htr0, hk, hm, hsegY, htrSucc, hat⟩ :=
       CutSelHopSync.chain_of_boundariesCut M rfl
     have htrEq : ∀ j, trAcc j = Opt.FullPassSound.accumulated y j := by
@@ -3357,7 +3359,9 @@ theorem hdiv_of_followedCut_run_direct
     rw [hs0] at machRun
     let τ : Traj (RouteB.Checker.CutWholeRuns.edgeW P i.abi) s0 :=
       relInfiniteRun_to_traj machRun
-    obtain ⟨D, ⟨M⟩⟩ := mkBound_of_macroFactsCut F mf τ
+    let D := (F τ).boundaries
+    have M : RouteB.Checker.FollowCutRuns.MacroStepsCut D :=
+      RouteB.Checker.MacroFactsCut.macroStepsCut_of (mf τ)
     obtain ⟨k, K, trAcc, σ, o, w, m, y, hσ0, htr0, hk, hm, hsegY, htrSucc, hat⟩ :=
       CutSelHopSync.chain_of_boundariesCut M rfl
     have htrEq : ∀ j, trAcc j = Opt.FullPassSound.accumulated y j := by
@@ -4057,7 +4061,9 @@ theorem hdiv_of_followedCut_run_closed
     rw [hs0] at machRun
     let τ : Traj (RouteB.Checker.CutWholeRuns.edgeW P i.abi) s0 :=
       relInfiniteRun_to_traj machRun
-    obtain ⟨D, ⟨M⟩⟩ := mkBound_of_macroFactsCut F mf τ
+    let D := (F τ).boundaries
+    have M : RouteB.Checker.FollowCutRuns.MacroStepsCut D :=
+      RouteB.Checker.MacroFactsCut.macroStepsCut_of (mf τ)
     obtain ⟨k, K, trAcc, σ, o, w, m, y, hσ0, htr0, hk, hm, hsegY, htrSucc, hat⟩ :=
       CutSelHopSync.chain_of_boundariesCut M rfl
     have htrEq : ∀ j, trAcc j = Opt.FullPassSound.accumulated y j := by
