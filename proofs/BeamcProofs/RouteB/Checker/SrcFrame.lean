@@ -379,11 +379,20 @@ theorem gt_src_switch {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : Bea
   unfold certcheck_mach.path_check.src_switch
   kcrawl
 
+/-- `const_mfa` only grows the arena. -/
+theorem gt_const_mfa {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {ps : certcheck_mach.path_check.P} {u0 u1 : Std.U32} :
+    GT ar (certcheck_mach.path_check.const_mfa ar f ps u0 u1) (fun x => x.2) := by
+  have j0 := @gt_src_val
+  unfold certcheck_mach.path_check.const_mfa
+  kcrawl
+
 /-- A dynamic tail apply or fun call only grows the arena. -/
 theorem gt_src_tail_apply {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps : certcheck_mach.path_check.P} {op : Std.U32} {operands : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     {arm : Std.U32} {work : Std.U64} :
     GT ar (certcheck_mach.path_check.src_tail_apply ar f px ps op operands arm work) (fun x => x.2.1) := by
+  have j0 := @gt_const_mfa
   have j4 := @gt_pair_barrier
   unfold certcheck_mach.path_check.src_tail_apply
   kcrawl

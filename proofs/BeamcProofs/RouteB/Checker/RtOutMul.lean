@@ -392,7 +392,7 @@ theorem mul_vals (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       rcases hkind with ⟨rfl, -⟩ | ⟨rfl, -⟩
       · exact key_notAnyArith.2.1 ia
       · exact key_notAnyArith.2.2.2.2.2.2.2 ia
-    · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
+    · obtain ⟨-, _, _, _, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
         BeamcProofs.SsaSym.Ext.src_term_apply hst (fun _ h => by cases h) hsb hterm
       have e := hopOf hpb; rw [e] at ia; exact key_notAnyArith.2.2.2.2.2.2.2 ia
     · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
