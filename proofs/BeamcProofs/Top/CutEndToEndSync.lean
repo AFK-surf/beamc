@@ -9156,7 +9156,7 @@ private theorem invokeResolved_mailbox_eq_of_quiet
               | none => simp at hb
               | some regs =>
                 cases hb
-                rfl
+                all_goals rfl
 
 private theorem invokeExport_mailbox_eq_of_quiet
     {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
@@ -9338,7 +9338,7 @@ theorem fullSsa_step_drain_of_quiet
             | (cases hnext; rfl)
             | (simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext)
             | (split at hnext <;> (try simp at hnext) <;> (try rfl)))
-          all_goals first | rfl | exact unwind_mailbox_eq hnext | (cases hnext; rfl)
+          all_goals first | rfl | exact unwind_mailbox_eq hnext | (simp_all [FullMachine.State.charge, FullMachine.jump, FullMachine.State.atPc, FullMachine.enterCall, FullMachine.returnCall, FullMachine.returnValue, FullMachine.returnValues, FullMachine.State.advance, FullMachine.State.withRegs, FullMachine.State.raise])
       have hst : drainState s' pending w' =
           { s' with process := { pid := s'.process.pid, reds := s'.process.reds, heap := s'.process.heap, mailbox := CertCheck.WorldAhead.enqueueAll s.process.mailbox pending, world := w' } } := by
         simp [drainState, drainProc, hmb]
