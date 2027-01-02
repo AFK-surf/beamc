@@ -5071,36 +5071,29 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         ok (.Left t1 (alloc.vec.Vec.new Std.U32), ar4, ps2, w2) →
       ∀ x ∈ r.val, ∀ v, ar4.nodes.val[x.val]? ≠ some (.Val v))
     (hcleared_frame : ∀ ar3 ps1 px1 defs r t1 w1 ar4 ps2 w2 (v : Nat),
-      (∀ d ∈ defs.val, d.1.val ≠ v) →
-      (certcheck_mach.path_check.prim_bo_row ar3 ps1 px1 defs r t1 true w1 =
+      certcheck_mach.path_check.prim_bo_row ar3 ps1 px1 defs r t1 true w1 =
           ok (.Left t1 (alloc.vec.Vec.new Std.U32), ar4, ps2, w2) →
-        (BeamcProofs.SsaSym.Ext.envOf ps2)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]? ∧
-        ps2.bars = ps1.bars ∧ ps2.next_bar = ps1.next_bar))
-    (hexc_frame : ∀ ar3 ps1 px1 r t1 w1 ar4 ps2 ps3 w2 defs (v : Nat),
+        ((∀ d ∈ defs.val, d.1.val ≠ v) → (BeamcProofs.SsaSym.Ext.envOf ps2)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]?) ∧
+        ps2.bars = ps1.bars ∧ ps2.next_bar = ps1.next_bar)
+    (hexc_frame : ∀ ar3 ps1 px1 r t1 w1 ar4 ps2 ps3 w2 (defs : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)) (v : Nat),
       certcheck_mach.path_check.exc_decide ar3 ps1 px1 r t1 true w1 =
         ok (certcheck_mach.path_check.EXC_RAISED, ar4, ps2, w2) →
       BeamcProofs.SsaSym.Ext.Cleared ps2 ps3 →
-      (∀ d ∈ defs.val, d.1.val ≠ v) →
-      (BeamcProofs.SsaSym.Ext.envOf ps3)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]? ∧
+      ((∀ d ∈ defs.val, d.1.val ≠ v) → (BeamcProofs.SsaSym.Ext.envOf ps3)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]?) ∧
       ps3.bars = ps1.bars ∧ ps3.next_bar = ps1.next_bar)
     (hbra : BarResAt f pc bi k.val ar ps) :
     BarResAt f pc bi (k.val + 1) ar' ps' := by
   obtain ⟨blk, ins, uses, args, ar1, hblk, hins, -, -, -, -, -, s3, ar2, hsym, -, hcases, -⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_taken h
-  have hcur := (BeamcProofs.SsaSym.Ext.src_row_pair h hblk hins).1
-  have hbars_eq : ps'.bars = ps.bars := congrArg (fun x => x.1.1.1) hcur.1
   rcases hcases with hto | hte | htp
   · rcases hto with ⟨-, _, _, _, ps1, -, hndec, -, -, -, dv, hpush, rfl⟩
-    have hnb_eq : ps'.next_bar = ps.next_bar := by
-      have hnd := BeamcProofs.SsaSym.Ext.next_dec_kept hndec
-      have : ps1.next_bar = ps.next_bar := congrArg (fun x => x.2.1) hnd
-      simpa using this
+    have hbars_eq : ({ ps1 with decided := dv } : certcheck_mach.path_check.P).bars = ps.bars := by
+      obtain ⟨_, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_spec hndec; rfl
+    have hnb_eq : ({ ps1 with decided := dv } : certcheck_mach.path_check.P).next_bar = ps.next_bar := by
+      obtain ⟨_, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_spec hndec; rfl
     have henv_eq : BeamcProofs.SsaSym.Ext.envOf { ps1 with decided := dv } =
         BeamcProofs.SsaSym.Ext.envOf ps := by
-      have hnd := BeamcProofs.SsaSym.Ext.next_dec_kept hndec
-      exact congrArg (fun x => x.2.2.2.2.1) hnd |> fun _ => by
-        obtain ⟨_, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_spec hndec
-        rfl
+      obtain ⟨_, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_spec hndec; rfl
     intro j bar hj hbar x v hxm hval1
     rw [hbars_eq] at hbar; rw [hnb_eq] at hj
     have hlt := hres_lt j bar hj hbar x hxm
@@ -5121,11 +5114,11 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     have hnb1 := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb
     have hpb_kept := (BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb).1
     have hbars1 : ps1.bars = ps.bars := congrArg (fun x => x.1.1.1) hpb_kept
+    have hbars_eq : ps'.bars = ps.bars := by
+      rw [(hexc_frame ar3 ps1 px r.deref t w1 ar' ps2 ps' w' s3.defs.deref 0 hexc hclr).2.1, hbars1]
     have hcur_eq : ps'.next_bar.val = ps.next_bar.val + 1 := by
-      have ⟨_, hclr_eq⟩ := hclr.1
-      rcases hclr_eq with ⟨env, rd, hps'⟩
-      have hnb_exc := congrArg (·.next_bar) (show ps' = { ps2 with env := env, readable := rd } from hps')
-      omega
+      rw [(hexc_frame ar3 ps1 px r.deref t w1 ar' ps2 ps' w' s3.defs.deref 0 hexc hclr).2.2]
+      exact hnb1.1
     intro j bar hj hbar x v hxm hval1
     rw [hbars_eq] at hbar
     by_cases hjm : j < ps.next_bar.val
@@ -5157,12 +5150,13 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         · right; omega
       have hdisj : ∀ d ∈ s3.defs.val, d.1.val ≠ v.val := fun d hd =>
         uniqueDefs_instr_ne uniq hb0 hk0 hv0 hblk hins hne_blk_k d.1 (hdefs_sub _ _ _ _ _ hsym d hd)
-      obtain ⟨henv_step, -, -⟩ := hexc_frame ar3 ps1 px r.deref t w1 ar' ps2 ps' w' s3.defs.deref v.val hexc hclr hdisj
+      obtain ⟨henv_step, -, -⟩ := hexc_frame ar3 ps1 px r.deref t w1 ar' ps2 ps' w' s3.defs.deref v.val hexc hclr
+      have henv_eq_v := henv_step hdisj
       have henv_pb : (BeamcProofs.SsaSym.Ext.envOf ps1)[v.val]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v.val]? := by
         have := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
         exact congrArg (fun x => (BeamcProofs.SsaSym.Ext.envOf x)[v.val]?) this.2.1
       refine ⟨?_, hne, bi0, b0, k0, sb0, ins0, ?_, hbi0, hb0, hk0, hv0, hkind0⟩
-      · rw [henv_step, henv_pb]; exact henv
+      · rw [henv_eq_v, henv_pb]; exact henv
       · rcases hord with h1 | ⟨rfl, h2⟩
         · exact .inl h1
         · exact .inr ⟨rfl, by omega⟩
@@ -5180,7 +5174,13 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       exact (hrn_taken_no_val ar3 s3.defs.deref r.deref hrn x (by simpa [BeamcProofs.Ssa.deref_val] using hxm) v hval3).elim
   · rcases htp with ⟨-, -, key, r, ar3, ps1, w1, -, hpb, -, -, hbo⟩
     have hnb1 := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb
+    have hpb_kept := (BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb).1
+    have hbars1 : ps1.bars = ps.bars := congrArg (fun x => x.1.1.1) hpb_kept
     have hbo_kept := hcleared_frame ar3 ps1 px s3.defs.deref r.deref t w1 ar' ps' w'
+    have hbars_eq : ps'.bars = ps.bars := by
+      rw [(hbo_kept 0 hbo).2.1, hbars1]
+    have hnb_eq : ps'.next_bar.val = ps.next_bar.val + 1 := by
+      rw [(hbo_kept 0 hbo).2.2]; exact hnb1.1
     intro j bar hj hbar x v hxm hval1
     rw [hbars_eq] at hbar
     by_cases hjm : j < ps.next_bar.val
@@ -5212,19 +5212,17 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         · right; omega
       have hdisj : ∀ d ∈ s3.defs.val, d.1.val ≠ v.val := fun d hd =>
         uniqueDefs_instr_ne uniq hb0 hk0 hv0 hblk hins hne_blk_k d.1 (hdefs_sub _ _ _ _ _ hsym d hd)
-      obtain ⟨henv_step, -, -⟩ := hbo_kept v.val hdisj hbo
+      obtain ⟨henv_step, -, -⟩ := hbo_kept v.val hbo
+      have henv_eq_v := henv_step hdisj
       have henv_pb : (BeamcProofs.SsaSym.Ext.envOf ps1)[v.val]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v.val]? := by
         have := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
         exact congrArg (fun x => (BeamcProofs.SsaSym.Ext.envOf x)[v.val]?) this.2.1
       refine ⟨?_, hne, bi0, b0, k0, sb0, ins0, ?_, hbi0, hb0, hk0, hv0, hkind0⟩
-      · rw [henv_step, henv_pb]; exact henv
+      · rw [henv_eq_v, henv_pb]; exact henv
       · rcases hord with h1 | ⟨rfl, h2⟩
         · exact .inl h1
         · exact .inr ⟨rfl, by omega⟩
-    · have hj_eq : j = ps.next_bar.val := by
-        have hnb_eq := (hbo_kept 0 (fun _ _ => by decide)).2.2
-        -- Fallback: pair_barrier increments next_bar by 1, prim_bo_row preserves it
-        omega
+    · have hj_eq : j = ps.next_bar.val := by omega
       subst hj_eq
       obtain ⟨hbr_eq, -, -⟩ := hpb_bar ar2 px ps key w r ar3 ps1 w1 bar hpb hbar
       rw [hbr_eq] at hxm
@@ -5289,17 +5287,15 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         ok (.Left t1 (alloc.vec.Vec.new Std.U32), ar4, ps2, w2) →
       ∀ x ∈ r.val, ∀ v, ar4.nodes.val[x.val]? ≠ some (.Val v))
     (hcleared_frame : ∀ ar3 ps1 px1 defs r t1 w1 ar4 ps2 w2 (v : Nat),
-      (∀ d ∈ defs.val, d.1.val ≠ v) →
-      (certcheck_mach.path_check.prim_bo_row ar3 ps1 px1 defs r t1 true w1 =
+      certcheck_mach.path_check.prim_bo_row ar3 ps1 px1 defs r t1 true w1 =
           ok (.Left t1 (alloc.vec.Vec.new Std.U32), ar4, ps2, w2) →
-        (BeamcProofs.SsaSym.Ext.envOf ps2)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]? ∧
-        ps2.bars = ps1.bars ∧ ps2.next_bar = ps1.next_bar))
-    (hexc_frame : ∀ ar3 ps1 px1 r t1 w1 ar4 ps2 ps3 w2 defs (v : Nat),
+        ((∀ d ∈ defs.val, d.1.val ≠ v) → (BeamcProofs.SsaSym.Ext.envOf ps2)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]?) ∧
+        ps2.bars = ps1.bars ∧ ps2.next_bar = ps1.next_bar)
+    (hexc_frame : ∀ ar3 ps1 px1 r t1 w1 ar4 ps2 ps3 w2 (defs : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)) (v : Nat),
       certcheck_mach.path_check.exc_decide ar3 ps1 px1 r t1 true w1 =
         ok (certcheck_mach.path_check.EXC_RAISED, ar4, ps2, w2) →
       BeamcProofs.SsaSym.Ext.Cleared ps2 ps3 →
-      (∀ d ∈ defs.val, d.1.val ≠ v) →
-      (BeamcProofs.SsaSym.Ext.envOf ps3)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]? ∧
+      ((∀ d ∈ defs.val, d.1.val ≠ v) → (BeamcProofs.SsaSym.Ext.envOf ps3)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]?) ∧
       ps3.bars = ps1.bars ∧ ps3.next_bar = ps1.next_bar)
     (hjoin_no_re : ∀ (t0 : Nat) (_sb0 : BeamcCore.Opt.ssa.SsaBlock) (ins0 : BeamcCore.Opt.ssa.SsaInstr),
       (∃ ar1 s3 ar2 args,
@@ -5311,10 +5307,11 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hbra : BarResAt f pc bi.val 0 ar ps) :
     BarResAt f pc (bi.val + 1) 0 ar' ps' := by
   obtain ⟨b, ps2, body, tail⟩ := src_block_spec h nb
-  obtain ⟨t, a, ho_eq, ⟨-, -, -, hbind⟩ | ⟨hfalse, -⟩⟩ := by
-    rcases tail with ht | ⟨-, hfalse, -⟩
-    · exact ht
-    · cases hfalse
+  rcases tail with ⟨t, a, ho_eq, ⟨-, -, -, hbind⟩ | ⟨hfalse, -⟩⟩ | ⟨-, hfalse, -⟩
+  swap
+  · cases hfalse
+  swap
+  · cases hfalse
   obtain ⟨hbi_lt, arm, sb, fr, nfail, ar1, ps1, w1, left, k1, hbv, -, hsb, hfr_eq, -, chain, -, hmid⟩ := body
   have hbi_map : pc.f_blocks.val[bi.val]?.map (·.val) = some b.val := by
     rw [List.getElem?_eq_getElem hbi_lt]; simp [hbv]
@@ -5490,17 +5487,15 @@ theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
         ok (.Left t1 (alloc.vec.Vec.new Std.U32), ar4, ps2, w2) →
       ∀ x ∈ r.val, ∀ v, ar4.nodes.val[x.val]? ≠ some (.Val v))
     (hcleared_frame : ∀ ar3 ps1 px1 defs r t1 w1 ar4 ps2 w2 (v : Nat),
-      (∀ d ∈ defs.val, d.1.val ≠ v) →
-      (certcheck_mach.path_check.prim_bo_row ar3 ps1 px1 defs r t1 true w1 =
+      certcheck_mach.path_check.prim_bo_row ar3 ps1 px1 defs r t1 true w1 =
           ok (.Left t1 (alloc.vec.Vec.new Std.U32), ar4, ps2, w2) →
-        (BeamcProofs.SsaSym.Ext.envOf ps2)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]? ∧
-        ps2.bars = ps1.bars ∧ ps2.next_bar = ps1.next_bar))
-    (hexc_frame : ∀ ar3 ps1 px1 r t1 w1 ar4 ps2 ps3 w2 defs (v : Nat),
+        ((∀ d ∈ defs.val, d.1.val ≠ v) → (BeamcProofs.SsaSym.Ext.envOf ps2)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]?) ∧
+        ps2.bars = ps1.bars ∧ ps2.next_bar = ps1.next_bar)
+    (hexc_frame : ∀ ar3 ps1 px1 r t1 w1 ar4 ps2 ps3 w2 (defs : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)) (v : Nat),
       certcheck_mach.path_check.exc_decide ar3 ps1 px1 r t1 true w1 =
         ok (certcheck_mach.path_check.EXC_RAISED, ar4, ps2, w2) →
       BeamcProofs.SsaSym.Ext.Cleared ps2 ps3 →
-      (∀ d ∈ defs.val, d.1.val ≠ v) →
-      (BeamcProofs.SsaSym.Ext.envOf ps3)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]? ∧
+      ((∀ d ∈ defs.val, d.1.val ≠ v) → (BeamcProofs.SsaSym.Ext.envOf ps3)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]?) ∧
       ps3.bars = ps1.bars ∧ ps3.next_bar = ps1.next_bar)
     (hjoin_no_re : ∀ (t0 : Nat) (_sb0 : BeamcCore.Opt.ssa.SsaBlock) (ins0 : BeamcCore.Opt.ssa.SsaInstr),
       (∃ ar1 s3 ar2 args,
