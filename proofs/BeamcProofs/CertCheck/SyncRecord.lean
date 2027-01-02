@@ -923,7 +923,7 @@ private theorem val_ty_is_bool_spec {f : BeamcCore.Opt.ssa.SsaFunction}
   rw [show f.val_types.val[v.val]? = some f.val_types.val[i.val] by
     rw [← hi']; exact List.getElem?_eq_getElem hlt', ← hget, hvt']
 
-private theorem barrier_key_prim_eq {dsts : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+theorem barrier_key_prim_eq {dsts : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     {op : BeamcCore.Opt.ssa.PrimOp} {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     {exc : Option BeamcCore.Opt.ssa.BlockId} {imm : alloc.vec.Vec Std.U64}
     {kargs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}

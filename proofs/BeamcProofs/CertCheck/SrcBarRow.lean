@@ -731,15 +731,17 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     swap
     · exfalso
       rw [h2.hbu, h2.hsb] at hb; cases hb
-      obtain ⟨bar0, hb0, hcode0, -, -, -⟩ := pair_barrier_shape hpb
+      obtain ⟨bar0, hb0, -, -, -, -⟩ := pair_barrier_shape hpb
+      obtain ⟨bar1, hb1, hop1, -, -, -, -⟩ := pair_barrier_bar_spec hpb
       have hbz : ps.bars.val[ps.next_bar.val]? =
           some { step, op, imm, args, results := res, epoch := st.epoch } := by
         rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
       rw [hb0] at hbz; injection hbz with hbz; subst hbz
+      rw [hb1] at hb0; injection hb0 with hb0; subst hb0
       rcases hpbo with ⟨hpbo, hbo_row⟩ | ⟨hbso, _⟩
       swap
       · unfold certcheck_mach.path_check.is_bs_start_branch_only at hbso
-        rw [← hcode0] at hbso
+        rw [← hop1] at hbso
         split at hbso
         · exact hnoBs (by assumption)
         · exact absurd (Result.ok_injective hbso) (by simp)
@@ -762,16 +764,24 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
         cases ins with
         | Prim ds op' pa fl =>
           dsimp only at hkey
-          obtain ⟨b1, hb1, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-          cases b1
-          · simp at hkey
-          · simp only [↓reduceIte] at hkey
-            obtain ⟨o, ho, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-            cases o with
-            | none => simp at hkey
-            | some _ =>
-              cases fl with
-              | none =>
+          have hkey_p : key.1 = certcheck_mach.path_check.B_PRIM := by
+            unfold certcheck_mach.path_check.is_prim_branch_only at hpbo
+            split at hpbo
+            · assumption
+            · exact absurd (Result.ok_injective hpbo) (by simp)
+          have hpd : certcheck_mach.path_check.prim_defs_ok (alloc.vec.Vec.deref ds) op' (alloc.vec.Vec.deref pa)
+              (core.option.Option.is_some fl) = ok true ∧
+              ∃ imm', certcheck_mach.path_check.prim_query_key op' = ok (some imm') := by
+            have hk1 : certcheck_mach.path_check.barrier_key (.Prim ds op' pa fl) =
+                ok (some (certcheck_mach.path_check.B_PRIM, key.2.1, key.2.2)) := by
+              have : key = (certcheck_mach.path_check.B_PRIM, key.2.1, key.2.2) := by
+                rcases key with ⟨k1, k2, k3⟩; dsimp only at hkey_p ⊢; rw [hkey_p]
+              rw [← this]; exact hkey
+            obtain ⟨hb1, ho1⟩ := barrier_key_prim_eq hk1
+            exact ⟨hb1, _, ho1⟩
+          obtain ⟨hb1, imm', ho⟩ := hpd
+          cases fl with
+          | none =>
                 exfalso
                 have hfx : s3.exit = none := by
                   rcases BeamcProofs.SsaSym.Ext.wrap_ext_prim hsym with ⟨-, -, -, _, -, hmk⟩ | hext
