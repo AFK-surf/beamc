@@ -15160,4 +15160,104 @@ theorem prim_eval_mailbox_quiet_drain
       simp [enqueueAll_reset]
     | cons _ _ => simp [Prim.eval] at h
 
+/-- If `LiftVertical.project p` has an `ErasableCheck` block at `(m, pc)`, then `p` itself holds
+`some (.reference blk)` (for `.extended`) or `some blk` (for `.reference`). -/
+theorem erasableCheck_of_project
+    {p : LiftSsaExt.Program} {m pc : Nat} {blk : FullSsa.Block}
+    (her : Sim.SsaToMach.LowerRtReductionTrace.ErasableCheck blk)
+    (hblk : ((LiftVertical.project p).blocks m)[pc]? = some blk) :
+    match p with
+    | .reference code => (code.blocks m)[pc]? = some blk
+    | .extended _ blocks => (blocks m)[pc]? = some (.reference blk) := by
+  cases p with
+  | reference code => exact hblk
+  | extended tables blocks =>
+    simp only [LiftVertical.project, Array.getElem?_mapIdx] at hblk
+    cases hb : (blocks m)[pc]? with
+    | none => simp [hb] at hblk
+    | some raw =>
+      simp only [hb, Option.map_some, Option.some.injEq] at hblk
+      dsimp only [LiftVertical.projectRow, LiftVertical.rowOf] at hblk
+      cases raw with
+      | reference r =>
+        simp [LiftVertical.lowerBlock] at hblk
+        exact congrArg (fun x => some (.reference x)) hblk
+      | primitive op args writes fail =>
+        cases her <;>
+          simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
+      | caughtPrimitive op args writes handler =>
+        cases her <;>
+          simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
+      | caughtCall call handler =>
+        cases her <;>
+          simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
+      | select .. =>
+        cases her <;>
+          simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
+      | landing .. =>
+        cases her <;>
+          simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
+      | recvPeek .. =>
+        cases her <;>
+          simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
+      | recvWait .. =>
+        cases her <;>
+          cases hres : LiftVertical.resumeOf (blocks m)[pc + 1]? <;>
+          simp [LiftVertical.lowerBlock, LiftVertical.extRow, hres] at hblk
+      | recvWaitForever =>
+        cases her <;>
+          cases hres : LiftVertical.resumeOf (blocks m)[pc + 1]? <;>
+          simp [LiftVertical.lowerBlock, LiftVertical.extRow, hres] at hblk
+
+/-- **Along any `AtSyncChain` of `LiftVertical.project p`, `LiftSsaExt.step` takes a finite quiet
+`Segment` directly to `isSyncCallSite (LiftVertical.project p)`, commuting identically with
+`drainState` and preserving `process.pid` and `process.world`.** -/
+theorem atSyncChain_liftSsaExt_to_call_drain
+    {runtime : Runtime World} {p : LiftSsaExt.Program}
+    {m pc : Nat} (hc : AtSyncChain (LiftVertical.project p) m pc) :
+    ∀ (s : FullMachine.State World),
+      s.currentModule = m → s.frame.point.pc = pc →
+      ∃ n tr s',
+        Opt.FullPassSound.Segment (LiftSsaExt.step runtime p) s n tr s' ∧
+        (∀ pending w',
+          Opt.FullPassSound.Segment (LiftSsaExt.step runtime p)
+            (drainState s pending w') n tr (drainState s' pending w')) ∧
+        eraseInternalEvents tr = [] ∧
+        isSyncCallSite (LiftVertical.project p) s' ∧
+        s'.process.pid = s.process.pid ∧
+        s'.process.world = s.process.world := by
+  induction hc with
+  | @call pc hcall =>
+    intro s hm hpc
+    refine ⟨0, [], s, .nil s, fun _ _ => .nil _, rfl, ?_, rfl, rfl⟩
+    unfold RouteB.Checker.CutWhole.isSyncCallSite
+    rw [hm, hpc]
+    cases hblk : ((LiftVertical.project p).blocks m)[pc]? with
+    | none => rw [hblk] at hcall; exact absurd hcall id
+    | some blk =>
+      rw [hblk] at hcall
+      cases blk with
+      | prim pb => cases pb with | mk op _ _ _ => cases op <;> exact hcall
+      | control c => cases c <;> exact hcall
+      | ext e => cases e <;> exact hcall
+  | @check pc blk hblk her _ ih =>
+    intro s hm hpc
+    have hstepS : match p with
+        | .reference code => (code.blocks s.currentModule)[s.frame.point.pc]? = some blk
+        | .extended _ blocks => (blocks s.currentModule)[s.frame.point.pc]? = some (.reference blk) := by
+      rw [hm, hpc]; exact erasableCheck_of_project her hblk
+    obtain ⟨tr0, s1, hs1, _, hq0, hpid0, hworld0, hmod1, hpc1⟩ :=
+      erasableCheck_liftSsaExt_drain her hstepS [] s.process.world
+    have hmod1' : s1.currentModule = m := hmod1.trans hm
+    have hpc1' : s1.frame.point.pc = pc + 1 := hpc1.trans (congrArg (· + 1) hpc)
+    obtain ⟨n, tr, s', seg, segD, hq, hcall', hpid', hworld'⟩ := ih s1 hmod1' hpc1'
+    refine ⟨n + 1, tr0 ++ tr, s', .cons hs1 seg, fun pending w' => ?_, ?_, hcall',
+      hpid'.trans hpid0, hworld'.trans hworld0⟩
+    · obtain ⟨tr0', s1', hs1', hs1D', _, _, _, _, _⟩ :=
+        erasableCheck_liftSsaExt_drain her hstepS pending w'
+      rw [hs1] at hs1'
+      cases hs1'
+      exact .cons hs1D' (segD pending w')
+    · rw [eraseInternalEvents_append, hq0, hq]; rfl
+
 end BeamcProofs.Top.CutEndToEndSync
