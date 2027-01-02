@@ -106,12 +106,19 @@ def primResultTypes : ssa.PrimOp → Option (List ssa.ValType)
   | _ => none
 
 /-- Operand types of a `Prim` row the row rule fixes: `IntBitOp` operands are `I64`
-(`wf.rs:424`), bitwise-BIF operands are `Term` (`wf.rs:383`). -/
+(`wf.rs:424`), bitwise-BIF operands are `Term` (`wf.rs:383`), float conversions take one `Term`,
+and float arithmetic takes one (`Neg`/`Sqrt`) or two (`Add`/`Sub`/`Mul`/`Div`) `F64` operands. -/
 def PrimArgsTyped (f : ssa.SsaFunction) (op : ssa.PrimOp) (args : List ssa.ValId) : Prop :=
   match op with
   | .IntBitOp _ => AllTy f args .I64
   | .Bif .Band .. | .Bif .Bor .. | .Bif .Bxor .. | .Bif .Bnot .. | .Bif .Bsl .. | .Bif .Bsr .. =>
     AllTy f args .Term
+  | .FloatFromTerm | .FloatUnbox => args.length = 1 ∧ AllTy f args .Term
+  | .FloatArith .Neg | .FloatArith .Sqrt
+  | .FloatArithUnchecked .Neg | .FloatArithUnchecked .Sqrt =>
+    args.length = 1 ∧ AllTy f args .F64
+  | .FloatArith _ | .FloatArithUnchecked _ =>
+    args.length = 2 ∧ AllTy f args .F64
   | _ => True
 
 /-- The result rule `wf`'s `prim_results` gives an operation (`wf.rs`, M1b): no result or one

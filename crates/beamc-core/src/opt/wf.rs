@@ -589,6 +589,27 @@ impl<'a> Ctx<'a> {
                         }
                         self.want_all(args, ValType::I64)?;
                     }
+                    PrimOp::FloatFromTerm | PrimOp::FloatUnbox => {
+                        if args.len() != 1 {
+                            return Err(err("float conversion arity mismatch", self.fid));
+                        }
+                        self.want_all(args, ValType::Term)?;
+                        self.prim_results(op, dsts, args)?;
+                    }
+                    PrimOp::FloatArith(fop) | PrimOp::FloatArithUnchecked(fop) => {
+                        let expected_args = match fop {
+                            crate::ssa::FloatOp::Neg | crate::ssa::FloatOp::Sqrt => 1,
+                            crate::ssa::FloatOp::Add
+                            | crate::ssa::FloatOp::Sub
+                            | crate::ssa::FloatOp::Mul
+                            | crate::ssa::FloatOp::Div => 2,
+                        };
+                        if args.len() != expected_args {
+                            return Err(err("float arithmetic arity mismatch", self.fid));
+                        }
+                        self.want_all(args, ValType::F64)?;
+                        self.prim_results(op, dsts, args)?;
+                    }
                     _ => self.prim_results(op, dsts, args)?,
                 }
             }

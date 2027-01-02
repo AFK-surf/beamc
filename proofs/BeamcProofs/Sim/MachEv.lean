@@ -1766,7 +1766,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
           | _ =>
             s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨.error, .atom atomBadarith, .nil⟩) ∨
       (prog.primOf (arch.arg s.m 1).toNat = some primFloatArith ∧ arch.arg s.m 2 = 2 ∧
-        ∃ opCode, prog.primFloatArithOf (arch.arg s.m 1).toNat = some opCode ∧
+        ∃ opCode, prog.primFloatArithOf (arch.arg s.m 1).toNat = some opCode ∧ opCode < 4 ∧
           let x := ctxWord abi s (.xReg 0)
           let y := ctxWord abi s (.xReg 1)
           let r :=
@@ -1774,8 +1774,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
             | 0 => Sim.F64.binWord .Add x y
             | 1 => Sim.F64.binWord .Sub x y
             | 2 => Sim.F64.binWord .Mul x y
-            | 3 => Sim.F64.binWord .Div x y
-            | _ => x ^^^ BitVec.ofNat 64 (2 ^ 63)
+            | _ => Sim.F64.binWord .Div x y
           if Sim.F64.exponent r < 2047 then
             s'.m.regs arch.retReg = 1 ∧ ctxWord abi s' (.xReg 0) = r
           else

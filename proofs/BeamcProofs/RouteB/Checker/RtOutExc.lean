@@ -3541,7 +3541,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     · exact .inr (.inl h)
     · exact .inr (.inr h)
   rcases split_or with split |
-    ⟨aF, codeF, nrF, nF, immBF, xsF, roF, bF, kbF, sbF, dsF, popF, usF, BF, QF, hlenF, hfltF⟩ |
+    ⟨aF, codeF, nrF, nF, immBF, xsF, roF, bF, kbF, sbF, dsF, popF, usF, BF_step, QF, hlenF, hfltF⟩ |
     ⟨aM, codeM, nM, immBM, xsM, roM, bM, kbM, sbM, dsM, popM, usM, flM, BM, QM, hlenM, hmapM, hflM, hallTyM, hboolM⟩
   swap
   · -- float primitive (24 / 25 / 27, `.F64` destination lane)
@@ -3587,7 +3587,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       · exact .inl h
       · exact .inr (.inl h)
       · exact .inr (.inr h)
-    obtain ⟨r1, hr1, hdesc⟩ := BF.desc
+    obtain ⟨r1, hr1, hdesc⟩ := BF_step.desc
     have C := PO g hg ci0 _ cl H0.call n0 hcop codeF immBF r1 hr1 hdesc
     have isCode : P.prog.primOf (P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m 1).toNat = some codeF.val := by
       obtain ⟨j0, hj0, str, main⟩ := C.desc
@@ -3619,7 +3619,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         rcases hfltF with ⟨-, hpF, -⟩ | ⟨-, hpF, -⟩ | ⟨-, ⟨_, _, hpF, -⟩, -⟩ <;>
           rcases hmap' with ⟨_, hpM, -⟩ | ⟨_, hpM, -⟩ | ⟨_, hpM, -⟩ | ⟨_, hpM, -⟩ <;>
           (rw [hpF] at epop; rw [hpM] at epop; cases epop)
-    obtain rfl := code_same BF BF0
+    obtain rfl := code_same BF_step BF0
     have hsafe1 : BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1 := by
       obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', safe', -, -, -, -, -⟩ :=
         prim_float_pair R0 S hg H0 hcop nfa al8 hnc ha0 BF0 hF_code
@@ -3695,7 +3695,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
           (movePc (R.T.st k.1) cl.pos.val) := by
       intro _ hsat_bad hrf
-      obtain ⟨l, im, K, o1, i1, e1, e2⟩ := BF.check
+      obtain ⟨l, im, K, o1, i1, e1, e2⟩ := BF_step.check
       have hz : im.bv.signExtend 64 = 0 := (BeamcProofs.CertCheck.SegprodSound.imm_cast_bv e1 e2).symm.trans rfl
       have up : dep (R.T.st k'.1).func (R.T.st k'.1).m.pc = true ∨ P.prog.frameSize (R.T.st k'.1).func = 0 := by
         have fE : (R.T.st k'.1).func = g := cb.func.trans fk
@@ -3744,21 +3744,37 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           .next [] (σ1.withRegs (BeamcProofs.SsaSym.Ext.writesOf (P.X g).entry dsF.val [.f64 bits] σ1.frame.regs)
             |>.advance))
         (htr : tr = [])
+        (hret1 : (R.T.st k'.1).m.regs P.arch.retReg = 1)
         (hx0 : (MachEv.ctxWord abiReal (R.T.st k'.1) (.xReg 0)) = BitVec.ofNat 64 bits.toNat),
         RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
           (movePc (R.T.st k.1) cl.pos.val) := by
-      intro bits d0 hd0 hkeyF hstepF htr hx0
+      intro bits d0 hd0 hkeyF hstepF htr hret1 hx0
       set σ' := (σ1.withRegs (BeamcProofs.SsaSym.Ext.writesOf (P.X g).entry dsF.val [.f64 bits] σ1.frame.regs)).advance
       have safe' : BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ' :=
         safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hstepF)
       have freeE : σ'.frame.caught = none := free1
+      have nf : ¬ AtFail P (R.T.st k'.1) := by
+        obtain ⟨l, im, K, o1, i1, e1, e2⟩ := BF_step.check
+        have hz : im.bv.signExtend 64 = 0 := (BeamcProofs.CertCheck.SegprodSound.imm_cast_bv e1 e2).symm.trans rfl
+        rintro ⟨-, q, l', im', -, -, ho, hr⟩
+        have hn : P.prog.opAt g (cl.pos.val + 1) = some (.CmpRI (P.W g).p0.ri.cret im) := by
+          simp only [MachEv.Prog.opAt, F.table.code, Option.bind_eq_bind, Option.bind_some]; exact o1
+        have ho : P.prog.opAt (R.T.st k'.1).func (R.T.st k'.1).m.pc =
+            some (.CmpRI (P.W (R.T.st k'.1).func).p0.ri.cret im') := ho
+        rw [cb.func.trans fk, cb.pc, hn] at ho
+        have e' : im = im' := (beamc_core.mach.MachOp.CmpRI.inj (Option.some.inj ho)).2
+        rw [← e', hz, hret1] at hr
+        exact absurd hr (by decide)
       have land : Landed R g k k' := landed_next r.B r.frames r.pc S.thunk F.table S.shared
         (cutLabels_of (S.facts g hg) F.entry) hg hop he br A hcal (by rintro (h | h | h) <;> cases h) next
         (fun j' _ h => by
           rintro ⟨cal, h1, -, h2, -⟩; rw [h] at h1 h2
           cases Option.some.inj (hcal'.symm.trans h1); rw [sem] at h2
-          exact absurd h2 (by decide))
-        hin' (by rw [cb.func.trans fk]; exact cb.pc) (by rw [cb.func.trans fk]; exact cb.frames)
+          rcases h2 with h2 | ⟨_, _, ho, hy⟩
+          · cases h2
+          · have ho : P.prog.opAt (R.T.st k.1).func cl.pos.val = _ := ho
+            rw [fk, hopP] at ho; cases ho; rcases hy with e | e | e | e <;> cases e)
+        (fun sp h => by rw [hcop] at h; cases h) nf
       have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
         rw [← hk0]
         exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
@@ -3796,7 +3812,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             rcases hfltF with ⟨-, hpF, -⟩ | ⟨-, hpF, -⟩ | ⟨-, ⟨_, _, hpF, -⟩, -⟩ <;>
               rcases hmap' with ⟨_, hpM, _⟩ | ⟨_, hpM, _⟩ | ⟨_, hpM, _⟩ | ⟨_, hpM, _⟩ <;>
               (rw [hpF] at epop; rw [hpM] at epop; cases epop)
-        obtain rfl := code_same BF B2
+        obtain rfl := code_same BF_step B2
         have one2 : nr2.val = 1 := by
           rcases B2.row with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩
           · rcases hF_code with h' | h' | h' <;> cases h.symm.trans h'
@@ -3834,7 +3850,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             fun h => absurd h (QF.raw.dst sbF (List.mem_of_getElem? QF.hb) _ (List.mem_of_getElem? QF.hk)
               (by intro _ _ _ he; cases he) d (List.mem_of_getElem? hd))⟩
           rw [wordAt_x S hg hctx (j := 0) (by omega), eA, eP]
-          simpa [BeamcProofs.Sim.LaneRepr] using hx0
+          simp only [BeamcProofs.Sim.LaneRepr, hx0]
+          exact UInt64.eq_of_toNat_eq (by simp [BeamcProofs.Sim.wordU])
       exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
         (runs_prim R0 S hg hI H0 (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩)
           nfa run stop QF.hb QF.hk QF.pc hstepF rfl (hev.trans htr)
@@ -3856,8 +3873,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         MachEv.primNifStart, MachEv.primFloatUnbox, MachEv.primFloatArith])
       have hstep := step_floatFromTerm QF.rows QF.hb QF.md QF.pc QF.hk
       have hwf := (F.edge.wf.2 bF sbF QF.hb).1 _ (List.mem_of_getElem? QF.hk)
-      obtain ⟨tv, htv⟩ := List.length_eq_one_iff.mp hwf.1
-      have tyT : BeamcProofs.SsaSym.AllTy (P.X g).f usF.val .Term := hwf.2.1
+      obtain ⟨tv, htv⟩ := List.length_eq_one_iff.mp hwf.1.1
+      have tyT : BeamcProofs.SsaSym.AllTy (P.X g).f usF.val .Term := hwf.1.2
       obtain ⟨vs, reads⟩ : ∃ vs, (usF.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)).mapM (FullSsa.Operand.read σ1.frame.regs) = some vs := by
         cases h : (usF.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)).mapM (FullSsa.Operand.read σ1.frame.regs) with
         | some vs => exact ⟨vs, rfl⟩
@@ -3938,8 +3955,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         MachEv.primNifStart, MachEv.primFloatFromTerm, MachEv.primFloatArith])
       have hstep := step_floatUnbox QF.rows QF.hb QF.md QF.pc QF.hk
       have hwf := (F.edge.wf.2 bF sbF QF.hb).1 _ (List.mem_of_getElem? QF.hk)
-      obtain ⟨tv, htv⟩ := List.length_eq_one_iff.mp hwf.1
-      have tyT : BeamcProofs.SsaSym.AllTy (P.X g).f usF.val .Term := hwf.2.1
+      obtain ⟨tv, htv⟩ := List.length_eq_one_iff.mp hwf.1.1
+      have tyT : BeamcProofs.SsaSym.AllTy (P.X g).f usF.val .Term := hwf.1.2
       obtain ⟨vs, reads⟩ : ∃ vs, (usF.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)).mapM (FullSsa.Operand.read σ1.frame.regs) = some vs := by
         cases h : (usF.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)).mapM (FullSsa.Operand.read σ1.frame.regs) with
         | some vs => exact ⟨vs, rfl⟩
@@ -3988,7 +4005,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     · -- `FloatArith` (27)
       obtain ⟨d0, hd0⟩ := List.length_eq_one_iff.mp hd1
       obtain ⟨htr, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ |
-          ⟨-, -, opCodeM, hopCodeM, hmatch⟩⟩ := hh
+          ⟨-, -, opCodeM, hopCodeM, hlt4, hmatch⟩⟩ := hh
       any_goals exact absurd (isCode.symm.trans h) (by simp [MachEv.primGetException, MachEv.primReRaise,
         MachEv.primIsFunctionArity, MachEv.primHasMapFields, MachEv.primMapGetElements,
         MachEv.primMapPutAssoc, MachEv.primMapPutExact, MachEv.primUpdateRecord,
@@ -4029,39 +4046,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       | Neg =>
         simp [BeamcCore.CertCheck.ssa.float_op_code] at hfoc
         subst hfoc
-        have hwf := (F.edge.wf.2 bF sbF QF.hb).1 _ (List.mem_of_getElem? QF.hk)
-        have htyU : BeamcProofs.SsaSym.AllTy (P.X g).f usF.val .F64 := hwf.1.2
-        have hlen1 : vs.length = 1 := by rw [(BeamcProofs.CertCheck.SameArgs.reads_at reads).1]; exact hwf.1.1
-        obtain ⟨v0, rfl⟩ := List.length_eq_one_iff.mp hlen1
-        obtain ⟨u0, hu0⟩ : ∃ u0, usF.val[0]? = some u0 := by
-          cases hu : usF.val with
-          | nil => simp [hu] at hlen1
-          | cons u0 _ => exact ⟨u0, rfl⟩
-        obtain ⟨bits0, rfl, hw0⟩ := QF.wordsF64 _ htyU reads 0 u0 v0 hu0 rfl
-        rw [eA, eP, MachEv.xWord_lt (i := 0) (by have := S.call.xr; omega)] at hw0
-        dsimp only at hmatch
-        split at hmatch
-        · obtain ⟨hret, hx0⟩ := hmatch
-          refine ret_f64_done (bits0 ^^^ 0x8000000000000000) d0 hd0 hkeyF ?_ htr ?_
-          · rw [hstep]; simp [FullSsa.execPrim, reads, Prim.eval, hd0, State.withRegs, State.advance]
-          · simpa [hw0] using hx0
-        · exact badarith_done hmatch.1 (fun tr' σt' sat' => by
-            unfold MachEv.RowSat at sat'
-            obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w', hh', -⟩ := sat'
-            rw [sem] at hh'; unfold MachEv.RowSem.holds at hh'
-            obtain ⟨htr', -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ |
-                ⟨-, -, oc', hoc', hm'⟩⟩ := hh'
-            any_goals exact absurd (isCode.symm.trans h) (by simp [MachEv.primGetException, MachEv.primReRaise,
-              MachEv.primIsFunctionArity, MachEv.primHasMapFields, MachEv.primMapGetElements,
-              MachEv.primMapPutAssoc, MachEv.primMapPutExact, MachEv.primUpdateRecord,
-              MachEv.primNifStart, MachEv.primFloatFromTerm, MachEv.primFloatUnbox])
-            obtain rfl := Option.some.inj (hpay.symm.trans hoc')
-            dsimp only at hm'
-            exact ⟨htr', by split at hm' <;> simp_all⟩)
-            (by
-              exfalso
-              have := ‹¬ Sim.F64.exponent _ < 2047›
-              exact sorry)
+        exact absurd hlt4 (by decide)
       | Add | Sub | Mul | Div =>
         have hwf := (F.edge.wf.2 bF sbF QF.hb).1 _ (List.mem_of_getElem? QF.hk)
         have htyU : BeamcProofs.SsaSym.AllTy (P.X g).f usF.val .F64 := hwf.1.2
@@ -4086,7 +4071,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           obtain ⟨hret, hx0⟩ := hmatch
           refine ret_f64_done (UInt64.ofNat (Sim.F64.binWord (match fop with
               | .Add => .Add | .Sub => .Sub | .Mul => .Mul | .Div => .Div | .Neg => .Add | .Sqrt => .Add)
-              (BitVec.ofNat 64 bits0.toNat) (BitVec.ofNat 64 bits1.toNat)).toNat) d0 hd0 hkeyF ?_ htr ?_
+              (BitVec.ofNat 64 bits0.toNat) (BitVec.ofNat 64 bits1.toNat)).toNat) d0 hd0 hkeyF ?_ htr hret ?_
           · rw [hstep]; simp [FullSsa.execPrim, reads, Prim.eval, hfin, hres, hd0, State.withRegs, State.advance]
           · simpa [BitVec.ofNat_toNat] using hx0
         · simp only [hw0, hw1, hres, ↓reduceIte] at hmatch
@@ -4095,7 +4080,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w', hh', -⟩ := sat'
             rw [sem] at hh'; unfold MachEv.RowSem.holds at hh'
             obtain ⟨htr', -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ |
-                ⟨-, -, oc', hoc', hm'⟩⟩ := hh'
+                ⟨-, -, oc', hoc', -, hm'⟩⟩ := hh'
             any_goals exact absurd (isCode.symm.trans h) (by simp [MachEv.primGetException, MachEv.primReRaise,
               MachEv.primIsFunctionArity, MachEv.primHasMapFields, MachEv.primMapGetElements,
               MachEv.primMapPutAssoc, MachEv.primMapPutExact, MachEv.primUpdateRecord,
@@ -7499,7 +7484,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hh, -⟩ := hsat
     rw [sem] at hh
     unfold MachEv.RowSem.holds at hh
-    obtain ⟨htr, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, size, idxsM, hpayM, -, harg2M, tM, valsM, hvalsLenM, htM, hvalsM, hmatch⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := hh
+    obtain ⟨htr, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ |
+        ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, size, idxsM, hpayM, -, harg2M, tM, valsM, hvalsLenM, htM, hvalsM, hmatch⟩⟩ := hh
     · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primGetException])
     · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primReRaise])
     · exact absurd (isUpd.symm.trans h) (by simp [MachEv.primIsFunctionArity])
