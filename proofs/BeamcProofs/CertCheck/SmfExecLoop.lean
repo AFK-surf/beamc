@@ -742,7 +742,7 @@ theorem SmfExecAt.step_pure_def
     refine ⟨blk, b, σ', hb1, hb2, hm', ?_, hsafe', ?_⟩
     · rw [hidx]; rwa [hblk_bang] at hpc'
     · rw [hregs']
-      exact RegsAgreeSmf.write_single_def hdefs hloop hagree'
+      exact RegsAgreeSmf.write_single_def (smf := sm) hdefs hloop hagree'
         (write_single_def_hit hdefs hlt hloop) hval hslot
 
 /-- Unconditional `Jump` step preserving `SmfExecAt`.
@@ -1388,37 +1388,25 @@ theorem advance_smf_after_branch_loop0_denote
     (htm0 : st.terms = st0.terms) (hraw0 : st.raw = st0.raw)
     (ht0 : TagsSound ar st0 ev st.tags.val)
     (hz0 : SizesSound ar st0 ev st.sizes.val)
-    (hpure : ∀ a a' sm (blk : Std.U32) b ins uses args isym env' (idx' : Std.Usize),
+    (hstep : ∀ a s sm (blk : Std.U32) b ins r a' s' sm',
       ar.nodes.val <+: a'.nodes.val →
       a.nodes.val.length ≤ 2 ^ 20 →
       (BeamcProofs.SsaSym.Ext.absArena a).WF →
+      s.terms = st0.terms → s.raw = st0.raw →
+      TagsSound a st0 ev s.tags.val → SizesSound a st0 ev s.sizes.val →
       SmfDenoteAt runtime p m f base entry pc E a sm →
+      IdxInBlock f pc sm →
       sm.done = false →
       pc.f_blocks.val[sm.bi.val]? = some blk →
       f.blocks.val[blk.val]? = some b →
       b.instrs.val[sm.idx.val]? = some ins →
-      ssa.verify.instr_uses ins (alloc.vec.Vec.new ValId) = ok uses →
-      certcheck_mach.path_check.smf_step_pure_loop0
-        sm uses (alloc.vec.Vec.new Std.U32) false 0#usize = ok (sm, args, false) →
-      certcheck_mach.path_check.instr_sym a f ins (alloc.vec.Vec.deref args) = ok (isym, a') →
-      a'.overflow = false →
-      isym.kind = .Pure →
-      isym.fails = ssa_sym.sym.NONE →
-      isym.exit = none →
-      certcheck_mach.path_check.smf_step_pure_loop1
-        sm isym.defs 0#usize = ok { sm with env := env' } →
-      idx'.val = sm.idx.val + 1 →
-      SmfDenoteAt runtime p m f base entry pc E a' { sm with idx := idx', env := env' } ∧
-        a'.nodes.val.length ≤ 2 ^ 20 ∧ (BeamcProofs.SsaSym.Ext.absArena a').WF)
-    (hmarker : ∀ a sm (blk : Std.U32) b ins (idx' : Std.Usize),
-      SmfDenoteAt runtime p m f base entry pc E a sm →
-      sm.done = false →
-      pc.f_blocks.val[sm.bi.val]? = some blk →
-      f.blocks.val[blk.val]? = some b →
-      b.instrs.val[sm.idx.val]? = some ins →
-      idx'.val = sm.idx.val + 1 →
-      (match ins with | .Line _ | .HeapCheck _ | .RedsCheck _ => True | _ => False) →
-      SmfDenoteAt runtime p m f base entry pc E a { sm with idx := idx' })
+      certcheck_mach.path_check.smf_step_instr a f ps s sm ins = ok (r, a', s', sm') →
+      a.nodes.val <+: a'.nodes.val ∧ s'.terms = st0.terms ∧ s'.raw = st0.raw ∧
+        TagsSound a' st0 ev s'.tags.val ∧ SizesSound a' st0 ev s'.sizes.val ∧
+        SmfDenoteAt runtime p m f base entry pc E a' sm' ∧
+        IdxInBlock f pc sm' ∧
+        (sm'.done = false → a'.nodes.val.length ≤ 2 ^ 20 ∧ (BeamcProofs.SsaSym.Ext.absArena a').WF) ∧
+        sm'.env.val.length = sm.env.val.length)
     (hjump : ∀ a sm (blk next_blk : Std.U32) b sb target args vals env' (bi' : Std.Usize),
       SmfDenoteAt runtime p m f base entry pc E a sm →
       sm.done = false →
@@ -1486,8 +1474,8 @@ theorem advance_smf_after_branch_loop0_denote
     (fun r => ar.nodes.val <+: r.1.nodes.val ∧ r.2.1.terms = st0.terms ∧ r.2.1.raw = st0.raw ∧
       TagsSound r.1 st0 ev r.2.1.tags.val ∧ SizesSound r.1 st0 ev r.2.1.sizes.val ∧
       SmfDenoteAt runtime p m f base entry pc E r.1
-        { bi := r.2.2.1, idx := r.2.2.2.1, dec := r.2.2.2.2.1, done := r.2.2.2.2.2.1, env := r.2.2.2.2.2.2.1 })
-    ?_ ?_ (ar, st, smf, work, hops, steps, pause) (ar1, st1, bi, idx, dec, done1, env, work1)
+        { bi := r.2.2.1, idx := r.2.2.2.1, dec := r.2.2.2.2.1, bar := r.2.2.2.2.2.1, done := r.2.2.2.2.2.2.1, env := r.2.2.2.2.2.2.2.1 })
+    ?_ ?_ (ar, st, smf, work, hops, steps, pause) (ar1, st1, bi, idx, dec, bar, done1, env, work1)
     ⟨List.prefix_refl _, htm0, hraw0, ht0, hz0, hinv0, hidx0, fun _ _ => hsw0, rfl⟩ h
   · rintro ⟨a1, s1, sm1, w1, h1, sp1, p1⟩ ⟨a2, s2, sm2, w2, h2, sp2, p2⟩ ⟨hpre, htm, hraw, ht, hz, hinv, hidx, hsw, henl⟩ step
     unfold certcheck_mach.path_check.advance_smf_after_branch_loop0.body at step
@@ -1523,75 +1511,22 @@ theorem advance_smf_after_branch_loop0_denote
                   have hins_get : b.instrs.val[sm1.idx.val]? = some ins := by
                     have ⟨hlt, heq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
                     rw [List.getElem?_eq_getElem hlt, heq]
-                  cases ins <;>
-                    first
-                    | (have hr := ControlFlow.cont.inj (Result.ok_injective step);
-                       obtain ⟨rfl, rfl, rfl, -⟩ := Prod.mk.inj hr;
-                       exact ⟨hpre, htm, hraw, ht, hz, hinv.done_true, (fun hd => by cases hd), (fun hd _ => by cases hd), henl⟩)
-                    | (rw [bind_eq_ok] at step; obtain ⟨idx', hidx', step⟩ := step;
-                       have hr := ControlFlow.cont.inj (Result.ok_injective step);
-                       obtain ⟨rfl, rfl, rfl, -⟩ := Prod.mk.inj hr;
-                       exact ⟨hpre, htm, hraw, ht, hz, by
-                         simpa [hdn] using
-                           hmarker a1 sm1 i1 b _ idx' hinv hdn hi1_get hb_get hins_get
-                             (uadd1_val hidx') (by trivial),
-                         fun _ blk' b' hbi' hb' => by
-                           simp only [hi1_get, Option.some.injEq] at hbi'; subst blk'
-                           simp only [hb_get, Option.some.injEq] at hb'; subst b'
-                           have hlt := (List.getElem?_eq_some_iff.mp hins_get).1
-                           have heq := uadd1_val hidx'
-                           dsimp only at *; omega,
-                         fun _ _ => hsw hdn hp, henl⟩)
-                    | (rw [bind_eq_ok] at step; obtain ⟨uses, huses, step⟩ := step;
-                       obtain ⟨args, missing, hread, step⟩ := bind_ok_2 step;
-                       rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨hmiss, step⟩;
-                       · have hr := ControlFlow.cont.inj (Result.ok_injective step);
-                         obtain ⟨rfl, rfl, rfl, -⟩ := Prod.mk.inj hr;
-                         exact ⟨hpre, htm, hraw, ht, hz, hinv.done_true, (fun hd => by cases hd), (fun hd _ => by cases hd), henl⟩
-                       · have hmf : missing = false := by simpa using hmiss;
-                         subst hmf;
-                         try dsimp only at step
-                         obtain ⟨isym, a', his, step⟩ := bind_ok_2 step;
-                         have hp' := (BeamcProofs.CertCheck.StartGrows.instrSym_grows his).1;
-                         have hpre := hpre.trans hp';
-                         have ht := BeamcProofs.CertCheck.SmfSound.TagsSound.mono_prefix hp' ht;
-                         have hz := BeamcProofs.CertCheck.SmfSound.SizesSound.mono_prefix hp' hz;
-                         rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨hnov, step⟩;
-                         · have hr := ControlFlow.cont.inj (Result.ok_injective step);
-                           obtain ⟨rfl, rfl, rfl, -⟩ := Prod.mk.inj hr;
-                           exact ⟨hpre, htm, hraw, ht, hz, (hinv.mono_prefix hp').done_true, (fun hd => by cases hd), (fun hd _ => by cases hd), henl⟩
-                         · rw [bind_eq_ok] at step; obtain ⟨b1, hb1, step⟩ := step;
-                           rw [ite_eq_iff] at step; rcases step with ⟨hpk, step⟩ | ⟨_, step⟩;
-                           · rw [ite_eq_iff] at step; rcases step with ⟨hfl, step⟩ | ⟨_, step⟩;
-                             · rw [ite_eq_iff] at step; rcases step with ⟨hex, step⟩ | ⟨_, step⟩;
-                               · rw [bind_eq_ok] at step; obtain ⟨env', henv', step⟩ := step;
-                                 rw [bind_eq_ok] at step; obtain ⟨idx', hidx', step⟩ := step;
-                                 have hr := ControlFlow.cont.inj (Result.ok_injective step);
-                                 obtain ⟨rfl, rfl, rfl, -⟩ := Prod.mk.inj hr;
-                                 have hnov' : a'.overflow = false := Bool.eq_false_iff.mpr hnov;
-                                 have hkind' : isym.kind = .Pure := kind_eq_pure hb1 hpk;
-                                 have hex' : isym.exit = none := is_none_eq_none hex;
-                                 obtain ⟨hden_p, hsm_p, hwf_p⟩ := hpure a1 a' sm1 i1 b _ uses args isym env' idx'
-                                   hpre (hsw hdn hp).1 (hsw hdn hp).2 hinv hdn hi1_get hb_get hins_get huses hread his
-                                   hnov' hkind' hfl hex' henv' (uadd1_val hidx');
-                                 exact ⟨hpre, htm, hraw, ht, hz, by simpa [hdn] using hden_p,
-                                   fun _ blk' b' hbi' hb' => by
-                                     simp only [hi1_get, Option.some.injEq] at hbi'; subst blk'
-                                     simp only [hb_get, Option.some.injEq] at hb'; subst b'
-                                     have hlt := (List.getElem?_eq_some_iff.mp hins_get).1
-                                     have heq := uadd1_val hidx'
-                                     dsimp only at *; omega,
-                                   fun _ _ => ⟨hsm_p, hwf_p⟩,
-                                   (loop1_env_len henv').trans henl⟩
-                               · have hr := ControlFlow.cont.inj (Result.ok_injective step);
-                                 obtain ⟨rfl, rfl, rfl, -⟩ := Prod.mk.inj hr;
-                                 exact ⟨hpre, htm, hraw, ht, hz, (hinv.mono_prefix hp').done_true, (fun hd => by cases hd), (fun hd _ => by cases hd), henl⟩
-                             · have hr := ControlFlow.cont.inj (Result.ok_injective step);
-                               obtain ⟨rfl, rfl, rfl, -⟩ := Prod.mk.inj hr;
-                               exact ⟨hpre, htm, hraw, ht, hz, (hinv.mono_prefix hp').done_true, (fun hd => by cases hd), (fun hd _ => by cases hd), henl⟩
-                           · have hr := ControlFlow.cont.inj (Result.ok_injective step);
-                             obtain ⟨rfl, rfl, rfl, -⟩ := Prod.mk.inj hr;
-                             exact ⟨hpre, htm, hraw, ht, hz, (hinv.mono_prefix hp').done_true, (fun hd => by cases hd), (fun hd _ => by cases hd), henl⟩)
+                  obtain ⟨r, a1', s1', sm1', hsi, step⟩ := bind_ok_4 step
+                  obtain ⟨hp', htm', hraw', ht', hz', hden', hidx', hsw', hen'⟩ :=
+                    hstep a1 s1 sm1 i1 b ins r a1' s1' sm1' hpre (hsw hdn hp).1 (hsw hdn hp).2
+                      htm hraw ht hz hinv hidx hdn hi1_get hb_get hins_get hsi
+                  rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩
+                  · have hr := ControlFlow.cont.inj (Result.ok_injective step)
+                    obtain ⟨rfl, rfl, rfl, -⟩ := Prod.mk.inj hr
+                    exact ⟨hpre.trans hp', htm', hraw', ht', hz', hden', hidx', fun hd _ => hsw' hd, hen'.trans henl⟩
+                  · rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩
+                    · have hr := ControlFlow.cont.inj (Result.ok_injective step)
+                      obtain ⟨rfl, rfl, rfl, -⟩ := Prod.mk.inj hr
+                      exact ⟨hpre.trans hp', htm', hraw', ht', hz', hden'.done_true,
+                        fun hd => by cases hd, fun hd _ => by cases hd, hen'.trans henl⟩
+                    · have hr := ControlFlow.cont.inj (Result.ok_injective step)
+                      obtain ⟨rfl, rfl, rfl, -⟩ := Prod.mk.inj hr
+                      exact ⟨hpre.trans hp', htm', hraw', ht', hz', hden', hidx', fun hd _ => hsw' hd, hen'.trans henl⟩
                 · generalize htm_eq : b.term = tm at step
                   cases tm
                   case Jump target args =>
