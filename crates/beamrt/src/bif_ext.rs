@@ -1552,24 +1552,14 @@ pub fn binary_at(_: &mut Process, x: &[Eterm]) -> BifResult {
 /// Opaque payload of a `binary:compile_pattern/1` magic reference (`{bm, Ref}` or `{ac, Ref}`).
 /// Stores owned immutable bytes so it stays valid across GC moves and cross-process sends.
 pub(crate) struct CompiledPattern {
-    patterns: Vec<Box<[u8]>>,
+    single: bool,
+    needle: Option<Box<[u8]>>,
+    table: Option<Box<binary_search::Automaton>>,
 }
 
 impl CompiledPattern {
-    pub(crate) fn is_single(&self) -> bool {
-        self.patterns.len() == 1
-    }
-
-    pub(crate) fn single(&self) -> Option<&[u8]> {
-        (self.patterns.len() == 1).then(|| &*self.patterns[0])
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.patterns.len()
-    }
-
-    pub(crate) fn get(&self, idx: usize) -> Option<&[u8]> {
-        self.patterns.get(idx).map(|b| &**b)
+    fn single(&self) -> Option<&[u8]> {
+        self.needle.as_deref()
     }
 }
 
@@ -1588,7 +1578,7 @@ pub(crate) fn compiled_pattern(t: Eterm) -> Option<Arc<CompiledPattern>> {
         return None;
     }
     let cp = compiled_pattern_type().get(&e[1])?;
-    let expected = if cp.is_single() {
+    let expected = if cp.single {
         crate::atom!("bm")
     } else {
         crate::atom!("ac")
@@ -1596,51 +1586,7 @@ pub(crate) fn compiled_pattern(t: Eterm) -> Option<Arc<CompiledPattern>> {
     (e[0] == expected).then(|| Arc::clone(cp))
 }
 
-fn copy_pattern_bytes(term: Eterm) -> Result<Box<[u8]>, Exc> {
-    let len = binary::exact_byte_len(term).ok_or_else(Exc::badarg)?;
-    // (A list can name the same binary many times.)
-    if len == 0 || !scope::has_room(len) {
-        return Err(Exc::badarg());
-    }
-    if let Some(bytes) = binary::as_bytes(term) {
-        return Ok(bytes.to_vec().into_boxed_slice());
-    }
-    let mut out = vec![0u8; len];
-    binary::read_bytes_range_into(term, 0, &mut out);
-    Ok(out.into_boxed_slice())
-}
-
-/// `binary:compile_pattern/1`: validates the pattern and returns `{bm, Ref}` (one pattern) or
-/// `{ac, Ref}` (several), where `Ref` is an opaque magic reference owning the pattern bytes.
-pub fn binary_compile_pattern(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let src = x[0];
-    let mut patterns = Vec::new();
-    let mut owned_bytes = 0usize;
-    if binary::exact_byte_len(src).is_some() {
-        let bytes = copy_pattern_bytes(src)?;
-        owned_bytes = owned_bytes.saturating_add(bytes.len());
-        scope::push(&mut patterns, bytes)?;
-    } else {
-        let mut cur = src;
-        while cur.is_cons() {
-            let bytes = copy_pattern_bytes(cur.head())?;
-            owned_bytes = owned_bytes.saturating_add(bytes.len());
-            scope::push(&mut patterns, bytes)?;
-            cur = cur.tail();
-        }
-        if patterns.is_empty() || !cur.is_nil() {
-            return Err(Exc::badarg());
-        }
-    }
-    let kind = if patterns.len() == 1 {
-        crate::atom!("bm")
-    } else {
-        crate::atom!("ac")
-    };
-    let cp = Arc::new(CompiledPattern { patterns });
-    let r = compiled_pattern_type().make_owning(p, cp, owned_bytes)?;
-    Ok(heap::make_tuple(p, &[kind, r]))
-}
+pub use binary_search::binary_compile_pattern;
 
 pub fn binary_first(_: &mut Process, x: &[Eterm]) -> BifResult {
     binary::read_byte_at(x[0], 0)

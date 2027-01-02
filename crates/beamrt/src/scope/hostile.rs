@@ -1390,9 +1390,13 @@ fn what_is_made_in_one_go_is_refused_before() {
         ("make_tuple", |h| {
             named(h, "erlang:make_tuple/2", &[Eterm::small(2 << 20), Eterm::NIL]);
         }),
-        ("copies of a pattern", |h| {
-            let pattern = h.binary(&BYTES[..1000]);
-            let patterns = h.list(&[pattern; 20_000]);
+        ("states of a compiled pattern", |h| {
+            // Different last bytes force disjoint paths in the reversed trie.
+            // The inputs fit easily, but 400,000 states exceed 8 MiB.
+            let a = h.binary(&BYTES[..200_000]);
+            let b = h.binary(&[1; 200_000]);
+            let patterns = h.list(&[a, b]);
+            assert!(h.process().scope.account().peak() < 8 * MB as i64);
             named(h, "binary:compile_pattern/1", &[patterns]);
         }),
         ("re:replace", |h| {
@@ -1461,7 +1465,10 @@ fn what_is_made_in_one_go_is_refused_before() {
         }),
         ("patterns to look for", |h| {
             let (text, pattern) = (h.binary(&[b'b'; 100]), h.binary(b"a"));
-            let patterns = h.list(&vec![pattern; 250_000]);
+            // Each pending pattern descriptor (`Bytes`) is 16 bytes instead of 24, so
+            // 300,000 entries fit in the list (~4.8 MB) and exceed 8 MiB when `patterns` grows.
+            let patterns = h.list(&vec![pattern; 300_000]);
+            assert!(h.process().scope.account().peak() < 8 * MB as i64);
             named(h, "binary:matches/2", &[text, patterns]);
         }),
         ("bytes that begin nowhere", |h| {
@@ -1490,6 +1497,15 @@ fn what_is_made_in_one_go_is_refused_before() {
             h.receive_any(None);
         }),
     ];
+    // Repeated references to the same binary used to require 20 MB
+    // of copies. Now they share a single path in the compiled pattern.
+    let (end, most) = ends_after(8 * MB, |h| {
+        let pattern = h.binary(&BYTES[..1000]);
+        let patterns = h.list(&[pattern; 20_000]);
+        named(h, "binary:compile_pattern/1", &[patterns]).expect("shared pattern");
+    });
+    assert_eq!(end, "{returned,normal}");
+    assert!(most < 8 * MB as i64, "{most}");
     let ends: Vec<_> = ways.into_iter().map(|(name, way)| (name, ends_after(8 * MB, way))).collect();
     println!("{ends:?}");
     assert!(ends.iter().all(|(_, (end, most))| end == "memory_exceeded" && *most < 9 * MB as i64), "{ends:?}");
