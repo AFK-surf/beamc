@@ -7421,4 +7421,120 @@ theorem canSyncOfSyncWeak_of_drain_cases_no_hkn
   exact le_of_quiet_prefix_nonquiet_segment hpreD (hspan.before hk hpref) hsegD
     (by rwa [heqRaw])
 
+/-- `FullSsa.execTerm` returning `.done` is preserved identically under `drainState` on all
+non-receive terminators (delegating the 3 external call forms to `hcallDone`). -/
+theorem fullSsa_execTerm_done_drain
+    {runtime : Runtime World} {p : FullSsa.Program}
+    {s : FullMachine.State World} {term : FullSsa.Term} {ev : Trace} {final : Final}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hnw : match term with
+      | .recvWait _ _ | .recvWaitForever _ => False
+      | _ => True)
+    (hcallDone : ∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+      (mode : FullMachine.CallMode),
+      s1.currentModule = s.currentModule →
+      s1.frame = s.frame → s1.stack = s.stack →
+      s1.process.pid = s.process.pid →
+      s1.process.world = s.process.world →
+      s1.process.mailbox = s.process.mailbox →
+      FullMachine.invokeResolved runtime p.exports s1 m f xs mode = .done ev final →
+      FullMachine.invokeResolved runtime p.exports (drainState s1 pending w') m f xs mode =
+        .done ev final)
+    (hdone : FullSsa.execTerm runtime p s term = .done ev final) :
+    FullSsa.execTerm runtime p (drainState s pending w') term = .done ev final := by
+  cases term with
+  | recvWait _ _ | recvWaitForever _ => exact hnw.elim
+  | ret v =>
+    simp only [FullSsa.execTerm] at hdone ⊢
+    cases hv : v.read s.frame.regs with
+    | none => simp [hv] at hdone
+    | some val =>
+      simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hv] at hdone ⊢
+      exact returnValues_done_drain hdone
+  | retMany vs =>
+    simp only [FullSsa.execTerm] at hdone ⊢
+    cases hv : vs.mapM (FullSsa.Operand.read s.frame.regs) with
+    | none => simp [hv] at hdone
+    | some vals =>
+      simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hv] at hdone ⊢
+      exact returnValues_done_drain hdone
+  | raise exc =>
+    simp only [FullSsa.execTerm, FullMachine.State.raise] at hdone ⊢
+    cases hval : exc.read s.frame.regs with
+    | none => simp [hval] at hdone
+    | some v =>
+      simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hval] at hdone ⊢
+      cases v <;> simp at hdone ⊢
+  | branch edge =>
+    simp only [FullSsa.execTerm] at hdone ⊢
+    cases he : FullSsa.execEdge s edge <;> simp [he, drainState] at hdone ⊢
+  | condBr cond tE fE =>
+    simp only [FullSsa.execTerm] at hdone ⊢
+    cases hc : cond.read s.frame.regs with
+    | none => simp [hc] at hdone
+    | some v =>
+      simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hc] at hdone ⊢
+      cases v with
+      | atom a =>
+        split <;> (try cases he : FullSsa.execEdge s tE <;> simp [he, drainState] at hdone ⊢)
+      | _ => simp at hdone
+  | callDirect _ _ _ =>
+    simp only [FullSsa.execTerm] at hdone ⊢
+    cases hargs : _ with
+    | none => simp [hargs] at hdone
+    | some _ => simp [drainState] at hdone ⊢
+  | reenterLocal _ _ _ =>
+    simp only [FullSsa.execTerm] at hdone ⊢
+    cases hargs : _ with
+    | none => simp [hargs] at hdone
+    | some _ => simp [drainState] at hdone ⊢
+  | callWorker _ _ _ =>
+    simp only [FullSsa.execTerm] at hdone ⊢
+    cases hargs : _ with
+    | none => simp [hargs] at hdone
+    | some _ => simp [drainState] at hdone ⊢
+  | checkReductions cost =>
+    simp only [FullSsa.execTerm, FullMachine.State.charge] at hdone ⊢
+    split <;> simp [drainState] at hdone ⊢
+  | pushHandler _ _ => simp [FullSsa.execTerm, FullMachine.pushHandler, drainState] at hdone ⊢
+  | popHandler _ _ => simp [FullSsa.execTerm, FullMachine.popHandler, drainState] at hdone ⊢
+  | tryCase _ _ _ => simp [FullSsa.execTerm, FullMachine.tryCase, drainState] at hdone ⊢
+  | catchEnd _ _ =>
+    simp only [FullSsa.execTerm, FullMachine.catchEnd] at hdone ⊢
+    cases s.frame.caught <;> simp [FullMachine.popHandler, drainState] at hdone ⊢
+  | removeTry _ => simp [FullSsa.execTerm, drainState] at hdone ⊢
+  | landingPad _ => simp [FullSsa.execTerm, drainState] at hdone ⊢
+  | callImport modAtom funAtom args mode =>
+    simp only [FullSsa.execTerm] at hdone ⊢
+    cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+    | none => simp [hargs] at hdone
+    | some vals =>
+      simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hargs] at hdone ⊢
+      exact hcallDone s modAtom funAtom vals mode rfl rfl rfl rfl rfl rfl hdone
+  | callClosure fn args mode =>
+    simp only [FullSsa.execTerm] at hdone ⊢
+    cases hf : fn.read s.frame.regs with
+    | none => simp [hf] at hdone
+    | some fval =>
+      cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+      | none => simp [hf, hargs] at hdone
+      | some vals =>
+        simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl,
+          hf, hargs] at hdone ⊢
+        cases fval <;> simp [FullMachine.callFun] at hdone ⊢
+  | callApply m f args mode =>
+    simp only [FullSsa.execTerm] at hdone ⊢
+    cases hm : m.read s.frame.regs with
+    | none => simp [hm] at hdone
+    | some mval =>
+      cases hf : f.read s.frame.regs with
+      | none => simp [hm, hf] at hdone
+      | some fval =>
+        cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+        | none => simp [hm, hf, hargs] at hdone
+        | some vals =>
+          simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl,
+            hm, hf, hargs] at hdone ⊢
+          cases mval <;> cases fval <;> simp [FullMachine.apply] at hdone ⊢
+
 end BeamcProofs.Top.CutEndToEndSync
