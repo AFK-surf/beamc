@@ -5095,7 +5095,7 @@ theorem barResAt_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         ((∀ d ∈ defs.val, d.1.val ≠ v) → (BeamcProofs.SsaSym.Ext.envOf ps2)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]?) ∧
         ps2.bars = ps1.bars ∧ ps2.next_bar = ps1.next_bar)
     (hexc_frame : ∀ ar0 px1 ps0 b0 k0 w0 t0 a0 ar'0 ps'0 w'0
-        (ins0 : BeamcCore.Opt.ssa.SsaInstr) (s3 : BeamcCore.Opt.ssa_sym.sym.InstrSym) ar2 (v : Nat),
+        (ins0 : BeamcCore.Opt.ssa.SsaInstr) (s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym) ar2 (v : Nat),
       certcheck_mach.path_check.src_row ar0 f px1 ps0 b0 k0 true w0 = ok (.Left t0 a0, ar'0, ps'0, w'0) →
       BeamcProofs.SsaSym.Ext.TakenExc f px1 ps0 w0 ins0 s3 ar2 ar'0 ps'0 w'0 t0 →
       ((∀ d ∈ s3.defs.val, d.1.val ≠ v) →
@@ -5309,7 +5309,7 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         ((∀ d ∈ defs.val, d.1.val ≠ v) → (BeamcProofs.SsaSym.Ext.envOf ps2)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]?) ∧
         ps2.bars = ps1.bars ∧ ps2.next_bar = ps1.next_bar)
     (hexc_frame : ∀ ar0 px1 ps0 b0 k0 w0 t0 a0 ar'0 ps'0 w'0
-        (ins0 : BeamcCore.Opt.ssa.SsaInstr) (s3 : BeamcCore.Opt.ssa_sym.sym.InstrSym) ar2 (v : Nat),
+        (ins0 : BeamcCore.Opt.ssa.SsaInstr) (s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym) ar2 (v : Nat),
       certcheck_mach.path_check.src_row ar0 f px1 ps0 b0 k0 true w0 = ok (.Left t0 a0, ar'0, ps'0, w'0) →
       BeamcProofs.SsaSym.Ext.TakenExc f px1 ps0 w0 ins0 s3 ar2 ar'0 ps'0 w'0 t0 →
       ((∀ d ∈ s3.defs.val, d.1.val ≠ v) →
@@ -5541,7 +5541,7 @@ theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
         ((∀ d ∈ defs.val, d.1.val ≠ v) → (BeamcProofs.SsaSym.Ext.envOf ps2)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]?) ∧
         ps2.bars = ps1.bars ∧ ps2.next_bar = ps1.next_bar)
     (hexc_frame : ∀ ar0 px1 ps0 b0 k0 w0 t0 a0 ar'0 ps'0 w'0
-        (ins0 : BeamcCore.Opt.ssa.SsaInstr) (s3 : BeamcCore.Opt.ssa_sym.sym.InstrSym) ar2 (v : Nat),
+        (ins0 : BeamcCore.Opt.ssa.SsaInstr) (s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym) ar2 (v : Nat),
       certcheck_mach.path_check.src_row ar0 f px1 ps0 b0 k0 true w0 = ok (.Left t0 a0, ar'0, ps'0, w'0) →
       BeamcProofs.SsaSym.Ext.TakenExc f px1 ps0 w0 ins0 s3 ar2 ar'0 ps'0 w'0 t0 →
       ((∀ d ∈ s3.defs.val, d.1.val ≠ v) →
