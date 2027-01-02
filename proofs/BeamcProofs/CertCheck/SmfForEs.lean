@@ -159,6 +159,11 @@ theorem walkRun_smf_same_of_measureP_eq (R : Reads) (gcG : GcGrows)
           subst heq
           have := tgt_event_branch_lt hte
           omega
+        have hbar : ∀ a b c d, ev ≠ .Barrier a b c d := by
+          intro a b c d heq
+          subst heq
+          have := recStep_barrier_lt hrz
+          omega
         obtain ⟨hpre, hq⟩ := ih hw1 hy1 hz (iter_running hi) (by omega) (by omega)
         have hg1 := iter_grow_pre R gcG hi (fun _ k hk => by
           dsimp only at hk
@@ -168,7 +173,7 @@ theorem walkRun_smf_same_of_measureP_eq (R : Reads) (gcG : GcGrows)
           simp only [Prod.mk.injEq] at e
           exact e.1.1)
         have hg2 := (tgt_event_grow (barGrows gcG) hte).1
-        obtain ⟨_, hq1⟩ := hsmf.nonbranch hnb
+        obtain ⟨_, hq1⟩ := hsmf.nonbranch hnb hbar
         exact ⟨hpre.trans (hg1.trans hg2), hq1.trans hq⟩
 
 /-- **Transfer `SmfForEs` across any non-`Branch` event that strictly increases `measureP`**
@@ -186,6 +191,7 @@ theorem smfForEs_of_nonbranch (R : Reads) (gcG : GcGrows)
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (hnb : ∀ a cc t, ev ≠ .Branch a cc t)
+    (hbar : ∀ a b c d, ev ≠ .Barrier a b c d)
     (hpre_ev : y.1.nodes.val <+: ar.nodes.val)
     (hinc : measureP psT < measureP ps')
     {Es : Env} (h : SmfForEs X pi ci ar0 w0 psT Es) :
@@ -258,7 +264,7 @@ theorem smfForEs_of_nonbranch (R : Reads) (gcG : GcGrows)
           rw [hte] at hte_
           simp only [Result.ok.injEq, Prod.mk.injEq] at hte_
           obtain ⟨-, rfl, rfl, rfl, rfl⟩ := hte_
-          obtain ⟨_, hq1⟩ := hsmf_.nonbranch hnb
+          obtain ⟨_, hq1⟩ := hsmf_.nonbranch hnb hbar
           exact ⟨_, _, hwm, rfl, rfl, hq1⟩
         · exact ih hz (iter_running hi') (by omega)
   obtain ⟨z1, q1, hw1, hz1, haz1, hqz1⟩ := extract_succ hw' hy' hge
