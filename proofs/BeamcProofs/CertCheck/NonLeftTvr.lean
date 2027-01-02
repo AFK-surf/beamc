@@ -1213,4 +1213,47 @@ theorem src_row_next_readable_eq {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full hcb
       exact congrArg (·.readable) heq
 
+/-- Folding `List.set` over `ps` preserves every index not appearing in `ps`. -/
+theorem foldl_set_getElem?_not_mem {e : List Nat} {ps : List (BeamcCore.Opt.ssa.ValId × Std.U32)}
+    {v : Nat} (hnot : ∀ p ∈ ps, p.1.val ≠ v) :
+    (ps.foldl (fun acc p => acc.set p.1.val p.2.val) e)[v]? = e[v]? := by
+  induction ps generalizing e with
+  | nil => rfl
+  | cons hd tl ih =>
+    simp only [List.foldl_cons]
+    rw [ih (fun p hp => hnot p (List.mem_cons_of_mem _ hp)),
+      List.getElem?_set_ne (hnot hd (List.mem_cons_self ..))]
+
+/-- On a `BarBinds` step, every value not in `defs` keeps its entry in `envOf`. -/
+theorem barBinds_env_frame {ps1 ps' : certcheck_mach.path_check.P}
+    {defs : List BeamcCore.Opt.ssa.ValId} {r : List Std.U32}
+    {arp ar3 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (hb : BeamcProofs.SsaSym.Ext.BarBinds ps1 ps' defs r arp ar3 ar')
+    {v : Nat} (hnot : ∀ d ∈ defs, d.val ≠ v) :
+    (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps1)[v]? := by
+  rw [hb.binds.1]
+  exact foldl_set_getElem?_not_mem (fun p hp => hnot p.1 (List.of_mem_zip hp).1)
+
+/-- On a `call_bif_apply_row` returning `Next` (with non-empty `b.results`), every value `≠ dst`
+keeps its entry in `envOf`. -/
+theorem callBifApply_env_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : certcheck_mach.path_check.P}
+    {dst : BeamcCore.Opt.ssa.ValId} {mod_atom fun_atom : Std.U32}
+    {bargs : Aeneas.Std.Slice BeamcCore.Opt.ssa.ValId} {args : Aeneas.Std.Slice Std.U32}
+    {ins : BeamcCore.Opt.ssa.SsaInstr} {w w' : Std.U64}
+    (h : certcheck_mach.path_check.call_bif_apply_row
+      ar f px ps dst mod_atom fun_atom bargs args ins false w = ok (.Next, ar', ps', w'))
+    (hne_res : ∀ b, ps.bars.val[ps.next_bar.val]? = some b → b.results.val ≠ [])
+    {v : Nat} (hne : dst.val ≠ v) :
+    (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? := by
+  obtain ⟨_, _, b0, res, _, _, -, hb0, -, -, -, -, -, hres_eq, -, -, -, -, -,
+    -, -, -, -, hset, -⟩ := BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full h
+  have hne' : res.val ≠ [] := by rw [hres_eq]; exact hne_res b0 hb0
+  cases hr : res.val with
+  | nil => exact (hne' hr).elim
+  | cons r0 _ =>
+    rw [hset r0 (by rw [hr]; rfl), List.getElem?_set_ne hne]
+
 end BeamcProofs.CertCheck.CutWalk
