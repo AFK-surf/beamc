@@ -244,7 +244,7 @@ theorem src_projs_nodup_ok {v : alloc.vec.Vec U32}
             · subst j
               rw [List.getElem?_eq_getElem hdlt, List.getElem?_eq_getElem hjlt, ← hg1, ← hg2]
               exact fun he => hne (Option.some.inj he)
-            · exact hinv.2 hb2t j h1 (Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp (hj1v ▸ h2)) hjj)
+            · exact hinv.2 hb2t j h1 (by have h2' : j < j1.val := h2; rw [hj1v] at h2'; exact Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp h2') hjj)
         · simp at st)
       (fun ⟨b0, j0⟩ r hinv st => by
         unfold certcheck_mach.path_check.src_projs_loop1_loop0.body at st; dsimp only at st
@@ -280,7 +280,7 @@ theorem src_projs_nodup_ok {v : alloc.vec.Vec U32}
           obtain ⟨hb0t, hno⟩ := hinner i0 b0 dj b1 hb1 hb1t
           by_cases hii : i = i0.val
           · subst i; exact hno j (by omega) hj2
-          · exact hinv hb0t i j (Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp (hi1v ▸ hi)) hii) hj1 hj2
+          · exact hinv hb0t i j (by have hi' : i < i1.val := hi; rw [hi1v] at hi'; exact Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp hi') hii) hj1 hj2
         · simp at st)
       (fun ⟨b0, i0⟩ r hinv st => by
         unfold certcheck_mach.path_check.src_projs_loop1.body at st; dsimp only at st
@@ -1276,16 +1276,20 @@ theorem src_projs_step_seq {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert} 
               rcases r with ⟨b, k, left⟩
               dsimp only at hsm
               split at hsm
-              · obtain ⟨⟨_, _⟩, _, hsm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsm
-                have e := Result.ok_injective hsm; simp only [Prod.mk.injEq] at e; rw [← e.2.1]; exact hinv
-              · split at hsm
-                · have e := Result.ok_injective hsm; simp only [Prod.mk.injEq] at e; rw [← e.2.1]; exact hinv
-                · obtain ⟨_, _, hsm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsm
-                  obtain ⟨ins, _, hsm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsm
-                  obtain ⟨⟨o4, _⟩, hmatch, hsm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsm
-                  obtain ⟨_, _, hsm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsm
-                  obtain ⟨⟨_, _⟩, _, hsm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsm
-                  have e := Result.ok_injective hsm; simp only [Prod.mk.injEq] at e; rw [← e.2.1]
+              · obtain ⟨⟨sf1, o4, al4, op4⟩, hoh_b, hsm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsm
+                have e := Result.ok_injective hsm; simp only [Prod.mk.injEq] at e; rw [← e.2.1]
+                obtain ⟨⟨sf2, b2⟩, _, hoh_b⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh_b
+                have e2 := Result.ok_injective hoh_b; simp only [Prod.mk.injEq] at e2; rw [← e2.2.1]; exact hinv
+              · obtain ⟨⟨sf1, o4, al4, op4⟩, hoh_b, hsm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsm
+                have e := Result.ok_injective hsm; simp only [Prod.mk.injEq] at e; rw [← e.2.1]
+                split at hoh_b
+                · have e2 := Result.ok_injective hoh_b; simp only [Prod.mk.injEq] at e2; rw [← e2.2.1]; exact hinv
+                · obtain ⟨_, _, hoh_b⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh_b
+                  obtain ⟨ins, _, hoh_b⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh_b
+                  obtain ⟨⟨o5, _⟩, hmatch, hoh_b⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh_b
+                  obtain ⟨_, _, hoh_b⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh_b
+                  obtain ⟨⟨_, _⟩, _, hoh_b⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hoh_b
+                  have e2 := Result.ok_injective hoh_b; simp only [Prod.mk.injEq] at e2; rw [← e2.2.1]
                   split at hmatch
                   · split at hmatch
                     · rename_i hat1_n
