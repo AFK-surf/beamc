@@ -1062,7 +1062,7 @@ theorem envDenote_bsStart_next {ar ar' : BeamcProofs.SsaSym.Arena} {E : BeamcPro
     intro w hne
     have hsne : BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry w ≠
         BeamcProofs.Opt.Extracted.CoreToFullSsa.slot entry d := fun heq => hne (hslot w heq)
-    simp [BeamcProofs.Spec.FullMachine.RegFile.write, hsne]
+    simp only [BeamcProofs.Spec.FullMachine.RegFile.write, if_neg hsne]
   refine ⟨fun w j hw nj => ?_, fun w hw r => ?_, ?_,
     fun w j hw nj => e4 w j (keep ▸ hw) nj,
     fun w j hw nj => ?_⟩
@@ -1094,7 +1094,7 @@ theorem envDenote_bsStart_next {ar ar' : BeamcProofs.SsaSym.Arena} {E : BeamcPro
       have e2' : ins' = .Prim ds .BsStartMatch pa (some fail) := by
         rw [← eki]; rw [List.getElem?_eq_getElem hki] at hk; exact Option.some.inj hk
       subst e2'
-      cases hr
+      simp [BeamcProofs.SsaSym.Ext.baseRecipe, hd] at hr
     · rcases BeamcProofs.SsaSym.Ext.defDominates_back hb hk dom with mem | back
       · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations, hd] at mem
         exact absurd mem hwd
