@@ -1173,21 +1173,14 @@ private theorem atBarrier_of_pairsAt {X : CutCtx World} {pi ci : Std.Usize}
             simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, bind_ok]
             unfold mach_verify.segprod.two
             simp only [alloc.vec.Vec.new, alloc.vec.Vec.push, bind_ok]
-            have h1 : 1 ≤ U32.max ∨ 1 ≤ Usize.max := Or.inl (by decide)
-            have h2 : ([UScalar.cast .U64 m] : List U64).length < U32.max ∨ ([UScalar.cast .U64 m] : List U64).length < Usize.max := Or.inl (by decide)
-            exact ⟨_, by simp [lift, h1, h2]⟩
+            have h1 : 1 ≤ U32.max ∨ 1 ≤ Usize.max := Or.inl (by simp [U32.max])
+            have h2 : ([UScalar.cast .U64 m] : List U64).length < U32.max ∨ ([UScalar.cast .U64 m] : List U64).length < Usize.max := Or.inl (by simp [U32.max])
+            rw [dif_pos h1]; simp only [bind_ok]
+            rw [dif_pos h2]; exact ⟨_, rfl⟩
           obtain ⟨v, hv⟩ := hv
           rw [hv]; simp only [bind_ok]
-          have hcl : alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone bargs = ok bargs := by
-            unfold alloc.vec.CloneVec.clone Slice.clone
-            have hlc : ∀ (l : List ssa.ValId), List.clone ssa.ValId.Insts.CoreCloneClone.clone l = ok l := by
-              intro l; induction l with
-              | nil => rfl
-              | cons a t ih =>
-                simp only [List.clone, bind_ok, ih]
-                change (do let a' ← ssa.ValId.Insts.CoreCloneClone.clone a; ok (a' :: t)) = ok (a :: t)
-                rfl
-            simp [hlc]
+          have hcl : alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone bargs = ok bargs :=
+            BeamcProofs.CertCheck.BootRun.vec_clone_id (fun _ => rfl) bargs
           rw [hcl]; simp only [bind_ok]
           exact ⟨_, rfl⟩
         obtain ⟨key, hkey⟩ := hbk
