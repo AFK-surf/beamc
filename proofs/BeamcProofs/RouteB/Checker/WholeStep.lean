@@ -254,6 +254,8 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           MacroWindow.resolver_at S.prod (τ := EmptyWire.trajOf R) (j := i + 3)
             (fun n hn => by have := (WTrace.hop_in hop).1 n hn; omega) ri (by omega) (by omega)
         change P.prog.opAt (R.T.st (i + 3)).func (R.T.st (i + 3)).m.pc = some op_r at ho_r
+        change (R.T.st (i + 3)).func = g at hf1
+        change (R.T.st (i + 3)).m.pc = q.val + 5 at hp1
         rw [hf1, hp1] at ho_r
         cases Option.some.inj (ho_r.symm.trans oc)
         rcases h4_r with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, ⟨_, _, h⟩ | ⟨_, h⟩⟩
