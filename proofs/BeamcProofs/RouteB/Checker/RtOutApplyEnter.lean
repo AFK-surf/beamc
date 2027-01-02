@@ -2374,14 +2374,16 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
             cs.run.depth.next g _ _ ((opP _).trans hj1_) (by simp [Top.DepthKeeping])
           have h1 : dep g (cl.pos.val + 2) = dep g (cl.pos.val + 1) :=
             cs.run.depth.next g _ _ ((opP _).trans hcmp_) (by simp [Top.DepthKeeping])
-          exact cs.run.callRt g _ _ _ hopP (h1.symm.trans (h2.symm.trans h3))
+          exact cs.run.callRt g _ _ _ hopP (cs.run.up _ _ (h1.symm.trans (h2.symm.trans h3)))
         have siteS : SiteOk P.arch abiReal P.prog (movePc (R.T.st k.1) cl.pos.val) := by
           have h1 := hereS.probe.window cs.probe
           have h2 := RunFrames.entrySlot_up (prog := P.prog) upS
           rw [x86]
           exact ⟨RunSites.chainUp_of_run cs.run hereS.frames upS, RunSites.frameUp_of_run hereS.frames upS,
             hereS.heap.sep, by omega⟩
-        have hke_fn := fun a sa ka => by
+        have hke_fn : ∀ a, SiteOk P.arch abiReal P.prog a →
+            Kept P.arch abiReal P.prog a (movePc (R.T.st k.1) cl.pos.val) →
+            Kept P.arch abiReal P.prog a (R.T.st k'.1) := fun a sa ka => by
           have fc86 := S.ret.fc
           have siteS' := siteS
           have cbV6' := cbV6
