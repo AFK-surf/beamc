@@ -2158,6 +2158,18 @@ private theorem bsStart_barrier_key_op_bv {ds pa : alloc.vec.Vec BeamcCore.Opt.s
       have := ho_none ho1; subst this; simp at hkey
     · simp at hkey
 
+private theorem callBif_barrier_key_op_bv {d : BeamcCore.Opt.ssa.ValId}
+    {m fn : Std.U32} {xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : Option BeamcCore.Opt.ssa.BlockId}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (hkey : certcheck_mach.path_check.barrier_key (.CallBif d m fn xs t) = ok (some key)) :
+    key.1 = certcheck_mach.path_check.B_CALL_BIF := by
+  unfold certcheck_mach.path_check.barrier_key at hkey
+  obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+  obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+  obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+  have e := Option.some.inj (Result.ok_injective hkey)
+  rw [← e]
+
 private theorem callDirect_barrier_key_op_bv {ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     {fn : Std.U32} {xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : Option BeamcCore.Opt.ssa.BlockId}
     {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
@@ -3473,18 +3485,11 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
     obtain rfl := Option.some.inj (hins0.symm.trans hins)
     have entry := raised_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hrais hn notPrim notBs
     obtain rfl : t0 = t' := Option.some.inj ((callBif_sym_exit hsym).symm.trans hexit)
-    obtain ⟨tne, tb, htb, hpar⟩ := hand hins
+    obtain ⟨tne, tb, htb, hpar⟩ := hand (k := z.2.2.2.1.val) (d := d0) (m := m0) (fn := fn0) (us := xs0) (t := t0) hins
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
     rw [hbz] at hb1
     cases hb1
-    have hkop : key.1 = certcheck_mach.path_check.B_CALL_BIF := by
-      have h := hkey
-      unfold certcheck_mach.path_check.barrier_key at h
-      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      have e := Option.some.inj (Result.ok_injective h)
-      rw [← e]
+    have hkop : key.1 = certcheck_mach.path_check.B_CALL_BIF := callBif_barrier_key_op_bv hkey
     have codes : certcheck_mach.path_check.B_CALL_BIF = mach_verify.segprod.B_CALL_BIF := by
       unfold certcheck_mach.path_check.B_CALL_BIF mach_verify.segprod.B_CALL_BIF
       rfl
