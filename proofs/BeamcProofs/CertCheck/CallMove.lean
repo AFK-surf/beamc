@@ -1661,20 +1661,16 @@ private theorem walkBody_exit_after_pair {f : BeamcCore.Opt.ssa.SsaFunction}
             have : k1.val < sb2.instrs.val.length := hklt
             omega
       rcases Relation.ReflTransGen.cases_head hrest with heq_z | ⟨z1, hs1, hrest1⟩
-      · rcases hpair with ⟨z', hs', -, -⟩ | ⟨-, arm', ts', ar'', ps'', w'', -, hterm', -⟩ | ⟨z', -, -, hs'', -, -⟩
+      · rcases hpair with ⟨z', hs', -, -⟩ | ⟨-, arm', ts', ar'', ps'', w'', hlt_t, hterm', -⟩ | ⟨z', -, -, hs'', -, -⟩
         · exfalso
           rw [heq_z] at hs'
           obtain ⟨hklt, -⟩ := BeamcProofs.CertCheck.CutWalk.blk_cont hs'
           have : k1.val < sb2.instrs.val.length := hklt
           omega
         · exfalso
-          rw [heq_z] at hterm'
-          rw [ho_eq] at hterm
-          rw [show arm' = i2 from by
-            have := (BeamcProofs.SsaSym.Ext.src_term_edge hterm hsb2)
-            exact by sorry] at hterm'
-          have := Result.ok_injective (hterm.symm.trans hterm')
-          cases this
+          rcases (BeamcProofs.SsaSym.Ext.src_term_edge hterm hsb2).2 with
+            (⟨_, _, h⟩ | ⟨_, _, _, _, _, h⟩) | ⟨_, _, _, _, _, h⟩ | ⟨_, h⟩
+          all_goals rcases hlt_t with ⟨_, _, _, ht⟩ | ⟨_, _, _, ht⟩ | ⟨_, _, ht⟩ <;> rw [h] at ht <;> cases ht
         · exfalso
           rw [heq_z] at hs''
           obtain ⟨hklt, -⟩ := BeamcProofs.CertCheck.CutWalk.blk_cont hs''
@@ -1832,6 +1828,35 @@ private theorem rowAt_pairsAt_eq {f : BeamcCore.Opt.ssa.SsaFunction}
       have h3 := blkBody_rtg_np_le hrow1.rows hrow1.left
       dsimp only at h3
       omega
+
+private theorem src_projs_at_empty_of_last_instr {X : CutCtx World} {pi : Std.Usize}
+    {out : alloc.vec.Vec certcheck_mach.path_check.SrcProj}
+    {step ss0 : Std.U32} {b0 k0 : Std.Usize} {sb : BeamcCore.Opt.ssa.SsaBlock}
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
+    (hsp_src : certcheck_mach.path_check.src_projs X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] = ok out)
+    (hstep : step ≠ ssa_sym.sym.NONE)
+    (huniq : ∀ pr ∈ X.cert.paths.val[pi.val].pairs.val, pr.1 = step → pr.2 = ss0)
+    (hsr0 : certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] ss0 = ok (some (b0, k0, false)))
+    (hsb0 : X.f.blocks.val[b0.val]? = some sb)
+    (hlast : ¬ k0.val + 1 < sb.instrs.val.length) :
+    ∀ q ∈ out.val, q.at ≠ step := by
+  intro q hq hqa
+  obtain ⟨-, n, m, rows, hm, hopen, -, hr_b, hlen, -, -⟩ :=
+    BeamcProofs.CertCheck.SrcProjSound.src_projs_step_seq hsp_src hstep huniq
+  have hmem_f : q ∈ out.val.filter (fun p => p.at == step) :=
+    List.mem_filter.mpr ⟨hq, by simp [hqa]⟩
+  have hpos : 0 < rows.length := by
+    rw [← hlen]; exact List.length_pos_of_mem hmem_f
+  obtain ⟨hl, hr⟩ := hr_b (rows[0]'hpos) (List.getElem_mem hpos)
+  have hlt_m : ss0.val + 1 < m := by omega
+  have hlt_n : n.val < 2 ^ 32 := n.hBounds
+  obtain ⟨b1, k1, sb1, ins1, hsr1, hsb1, hins1, -⟩ :=
+    hopen (ss0.val + 1) (by omega) hlt_m (by omega)
+  have ⟨eb, ek⟩ := src_row_at_succ_in_block hsr0 hsr1 rfl (by omega)
+  subst eb
+  rw [hsb0] at hsb1; cases hsb1
+  have hklt := (List.getElem?_eq_some_iff.mp hins1).1
+  omega
 
 /-- **One path's `EventPrem` when the paired call has returned** (`back`): `srcPart_barrier_back` gives the source's
 half, whatever the valuation. `pwE`: the run's prophecy is the one read off the target's run. -/
@@ -2076,7 +2101,21 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                   · obtain ⟨eb, ek⟩ := BeamcProofs.CertCheck.CutWalk.pos_uniq hsb0 hbL
                       (Nat.le_of_lt hlt_s) (Nat.le_refl _) (hpc_s'.symm.trans hpcL)
                     subst eb; omega
-                  · sorry
+                  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hsp_src0, hasp0, hw0⟩ := id ht_copy
+                    obtain ⟨-, -, -, ⟨_, hps0⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp0
+                    have hpsT : psT.src_projs = _ :=
+                      (walkRun_src_projs hw0).trans (congrArg (·.src_projs) hps0)
+                    have huniq : ∀ pr ∈ X.cert.paths.val[pi.val].pairs.val, pr.1 = step → pr.2 = ps.step := by
+                      rintro ⟨p1, p2⟩ hprm hpr1
+                      dsimp only at hpr1 ⊢; subst p1
+                      obtain ⟨j1, h1'⟩ := List.mem_iff_getElem?.mp hprm
+                      obtain ⟨j2, h2'⟩ := List.mem_iff_getElem?.mp hmem
+                      exact BeamcProofs.CertCheck.CutWalk.step_pairs_uniq (step := step) hA hs0 hpc hpx hne_fb hpwS
+                        j1 j2 p2 ps.step h1' h2'
+                    obtain ⟨q, hq_mem, hq_at, -⟩ := hq
+                    rw [hpsT] at hq_mem
+                    exact src_projs_at_empty_of_last_instr hpc hpx hsp_src0 (bar_step_ne_none hi) huniq
+                      (by rw [ho_sr, e_sr]) hsb0 hlt_s q hq_mem hq_at
                 obtain ⟨bS, kS, arS, psS, EsS, syS, hpreS, hbarsS, hnbS, hdenS, posS, henvS⟩ :=
                   keyS hnl arS0 psS0 wS0 hs0
                 obtain ⟨hpreB, -, -, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
@@ -2113,7 +2152,22 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                 obtain ⟨eb, ek⟩ := BeamcProofs.CertCheck.CutWalk.pos_uniq hsb0 hbu
                   (Nat.le_of_lt hlt_s) (Nat.le_refl _) (hpc_s'.symm.trans hpcL)
                 subst eb; omega
-              · sorry
+              · exfalso
+                obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hsp_src0, hasp0, hw0⟩ := id ht_copy
+                obtain ⟨-, -, -, ⟨_, hps0⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp0
+                have hpsT : psT.src_projs = _ :=
+                  (walkRun_src_projs hw0).trans (congrArg (·.src_projs) hps0)
+                have huniq : ∀ pr ∈ X.cert.paths.val[pi.val].pairs.val, pr.1 = step → pr.2 = ps.step := by
+                  rintro ⟨p1, p2⟩ hprm hpr1
+                  dsimp only at hpr1 ⊢; subst p1
+                  obtain ⟨j1, h1'⟩ := List.mem_iff_getElem?.mp hprm
+                  obtain ⟨j2, h2'⟩ := List.mem_iff_getElem?.mp hmem
+                  exact BeamcProofs.CertCheck.CutWalk.step_pairs_uniq (step := step) hA hs0 hpc hpx hne_fb hpwS
+                    j1 j2 p2 ps.step h1' h2'
+                obtain ⟨q, hq_mem, hq_at, -⟩ := hq
+                rw [hpsT] at hq_mem
+                exact src_projs_at_empty_of_last_instr hpc hpx hsp_src0 (bar_step_ne_none hi) huniq
+                  (by rw [ho_sr, e_sr]) hsb0 hlt_s q hq_mem hq_at
           · exfalso
             obtain ⟨side, aliveLt⟩ := cutEnv_side S.lk S.lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi ar0 w0)
               (by
