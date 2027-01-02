@@ -17,7 +17,7 @@ const OWN: &[Control] = &[
         |p| p.monitors.retain(|_| false),
     ),
     ("late_downs", |p, _| p.late_downs.push((1, false)), |p| p.late_downs.clear()),
-    ("aliases", |p, _| p.aliases.push((1, false)), |p| p.aliases.clear()),
+    ("aliases", |p, _| p.aliases.push((1, false, None)), |p| p.aliases.clear()),
     ("suspensions", |p, other| p.suspensions.push((other, 1)), |p| p.suspensions.clear()),
     ("system_tasks", |p, _| p.literal_sweep_requested = true, |p| p.literal_sweep_requested = false),
     ("flags", |p, _| p.trap_exit = true, |p| p.trap_exit = false),
@@ -1460,7 +1460,7 @@ fn send_sends_and_does_nothing_else() {
         }
         // To an alias the event is to the alias.
         // SAFETY: the only scheduler runs this process.
-        unsafe { scheduler::lookup(other.pid_id()).unwrap().proc_mut() }.aliases.push((1, false));
+        unsafe { scheduler::lookup(other.pid_id()).unwrap().proc_mut() }.aliases.push((1, false, None));
         let alias = heap::make_ref(p, 1, other.pid_id());
         assert_eq!(quiet(p, "Send", send, [alias.0, message.0, 0], &[sent(alias)], &["processes"]), message.0);
         // What is sent to oneself waits in one's own queue, and so does what a port has to say of a message
@@ -2103,8 +2103,7 @@ fn a_pending_exit_stays() {
         let later = crate::mailbox::ExitKind::Direct { kill_self_on_normal: false };
         // Nor does anything that comes after it become a message: to its senders the process has ended.
         p.trap_exit = true;
-        p.aliases.push((1, true));
-        p.monitor_aliases.push((1, crate::process::AliasMode::Reply));
+        p.aliases.push((1, true, Some(crate::process::AliasMode::Reply)));
         p.monitors.push(MonEntry::Out { ref_id: 3, target: other, registered_name: None, tag: crate::atom!("DOWN"), priority: false });
         let term = || OwnedTerm::immediate(Eterm::OK);
         scheduler::push_signal(&me, Signal::Exit { from: other, reason: term(), kind: later }, false);
@@ -2116,7 +2115,7 @@ fn a_pending_exit_stays() {
         assert_eq!(p.mbox.terms().map(show).collect::<Vec<_>>(), [""; 0]);
         // Nor is anything gone that such a message would have told of: the monitor, an alias.
         assert!(p.monitors.iter().any(|m| matches!(m, MonEntry::Out { ref_id: 3, .. })));
-        assert_eq!(p.aliases, [(1, true)]);
+        assert_eq!(p.aliases[..], [(1, true, Some(crate::process::AliasMode::Reply))]);
         p.trap_exit = false;
         for i in 0..2 {
             p.mbox.push(OwnedTerm::immediate(Eterm::small(i)), false);
@@ -2872,7 +2871,7 @@ fn an_arrival_is_all_that_looking_and_waiting_bring() {
         assert_eq!(seen.after.0["mailbox"], "[\"5\", \"6\", \"7\"]");
         // A priority message is taken by a look that finds nothing, too.
         clear_mailbox(p);
-        p.aliases.push((1, true));
+        p.aliases.push((1, true, None));
         let me = scheduler::lookup(p.id).unwrap();
         let msg = OwnedTerm::immediate(Eterm::small(8));
         scheduler::push_signal(&me, Signal::PrioMsg { alias: 1, msg }, true);
@@ -2902,7 +2901,7 @@ fn an_arrival_is_all_that_looking_and_waiting_bring() {
         clear_signals(p);
         let bytes = heap::make_binary(p, &[9; 100]);
         let sent = heap::make_tuple(p, &[bytes, Eterm::small(1)]);
-        p.aliases.push((1, true));
+        p.aliases.push((1, true, None));
         scheduler::send(None, p.pid(), sent, false).ok().unwrap();
         scheduler::push_signal(&me, Signal::PrioMsg { alias: 1, msg: OwnedTerm::copy_of(bytes) }, true);
         let (found, _) = look(p, peek, [0; 3]);

@@ -2214,7 +2214,7 @@ pub fn port_close(p: &mut Process, port: Eterm) -> Result<(), Exc> {
         drop(st);
         p.remove_link(port);
     }
-    p.ports.retain(|x| *x != pt.id);
+    p.ports.remove_key(pt.id);
     close_with(&pt, Eterm::NORMAL, Closer::PortClose, false);
     Ok(())
 }
