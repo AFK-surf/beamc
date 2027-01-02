@@ -151,7 +151,8 @@ theorem callBack_callDirect {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : ce
       obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
         (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
       obtain rfl := Option.some.inj (hk.symm.trans hins)
-      rcases ho with ⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, h⟩
+      rcases ho with ⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩ | ⟨_, _, _, _, h⟩
+      · cases h
       · cases h
       · cases h
         rcases hdt with h0 | rfl
