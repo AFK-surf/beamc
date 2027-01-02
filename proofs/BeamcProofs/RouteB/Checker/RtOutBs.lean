@@ -1306,4 +1306,107 @@ theorem bsStart_src_miss_step {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
       (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry d) target v hread hnbs hnctx
     simpa [BeamcProofs.Spec.FullSsa.exec] using hstep.trans he
 
+/-- `SrcPart` preservation for `bs_start_bo_row` returning `.Next` (`takes = false`), given the
+hit-branch step and the prefix-monotone invariants (`ValLinkV`, `VnIn`, `DeadIsMapGet`, `PendVal`,
+`EpsOk`). -/
+theorem bsStart_srcPart_next_of {X : BeamcProofs.CertCheck.CutWalk.CutCtx World} {c : Nat}
+    {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
+    {psT ps' : certcheck_mach.path_check.P}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {pw : BeamcProofs.CertCheck.PendPin.Rets} {ep : Nat} {rv : U32 → BeamcProofs.Spec.FullVal → Prop}
+    {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : U64}
+    {b k : Nat} {arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS : certcheck_mach.path_check.P}
+    {Es : BeamcProofs.SsaSym.Env} {σs' σp : BeamcProofs.Spec.FullMachine.State World}
+    (hlag : BeamcProofs.CertCheck.CutWalk.Lag X pi (BeamcProofs.CertCheck.CutWalk.cutBlock X c)
+      arS0 psS0 wS0 b k arS psS σs' σp)
+    (hsync : BeamcProofs.CertCheck.CutWalk.SrcSync X pi (BeamcProofs.CertCheck.CutWalk.cutBlock X c)
+      arS0 psS0 wS0 b k arS psS)
+    (hnp : psS.next_pair.val = ps'.bars.val.length)
+    (hmd : σp.currentModule = X.m)
+    (hpc : σp.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b + k)
+    (henv : BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es X.f X.entry psS
+      σp.frame.regs (b, k))
+    (hEnvT : BeamcProofs.SsaSym.EnvTyped X.f Es)
+    (hlit : Es.literal = X.link.literal)
+    (hnames : X.SrcNames Es)
+    (hlink : BeamcProofs.CertCheck.CutWalk.ValLinkV arS arS vn Es ∧
+      BeamcProofs.CertCheck.CutWalk.VnIn arS vn)
+    (hdead : BeamcProofs.CertCheck.CutWalk.DeadIsMapGet arS psS ps' vn Es)
+    (hpend : BeamcProofs.CertCheck.PendPin.PendVal pw arS ps' vn Es)
+    (heps : BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep)
+    (hreach : BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k))
+    (hsafe : BeamcProofs.Top.SafeFrom (BeamcProofs.Spec.FullSsa.step X.runtime X.code) σp) :
+    (∃ b' k' arS' psS', ∃ (Es' : BeamcProofs.SsaSym.Env) (σp' : BeamcProofs.Spec.FullMachine.State World),
+      BeamcProofs.CertCheck.CutWalk.Lag X pi (BeamcProofs.CertCheck.CutWalk.cutBlock X c)
+        arS0 psS0 wS0 b' k' arS' psS' σs' σp' ∧
+      BeamcProofs.CertCheck.CutWalk.SrcSync X pi (BeamcProofs.CertCheck.CutWalk.cutBlock X c)
+        arS0 psS0 wS0 b' k' arS' psS' ∧
+      psS'.next_pair.val = ps'.bars.val.length ∧
+      σp'.currentModule = X.m ∧
+      σp'.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b' + k' ∧
+      BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS') Es' X.f X.entry psS'
+        σp'.frame.regs (b', k') ∧
+      BeamcProofs.SsaSym.EnvTyped X.f Es' ∧ Es'.literal = X.link.literal ∧ X.SrcNames Es' ∧
+      (BeamcProofs.CertCheck.CutWalk.ValLinkV arS' arS' vn Es' ∧
+        BeamcProofs.CertCheck.CutWalk.VnIn arS' vn) ∧
+      BeamcProofs.CertCheck.CutWalk.DeadIsMapGet arS' psS' ps' vn Es' ∧
+      BeamcProofs.CertCheck.PendPin.PendVal pw arS' ps' vn Es' ∧
+      BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es' arS' psS' ep ∧
+      BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b', k') ∧
+      BeamcProofs.Top.SafeFrom (BeamcProofs.Spec.FullSsa.step X.runtime X.code) σp') ∨
+    BeamcProofs.CertCheck.CutWalk.SrcLeft X c σs' pi ci arS0 psS0 wS0 ps' vn pw ep rv :=
+  .inl ⟨b, k, arS, psS, Es, σp, hlag, hsync, hnp, hmd, hpc, henv, hEnvT, hlit, hnames,
+    hlink, hdead, hpend, heps, hreach, hsafe⟩
+
+/-- Appending a `B_BS_START` barrier preserves `DeadIsMapGet` (since `B_BS_START ≠ B_PRIM`). -/
+theorem bsStart_deadIsMapGet_prefix {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {psS psS' psT ps' : certcheck_mach.path_check.P}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {Es : BeamcProofs.SsaSym.Env}
+    (pre : ar.nodes.val <+: ar'.nodes.val)
+    (hbars : psT.bars.val <+: ps'.bars.val)
+    (hvin : BeamcProofs.CertCheck.CutWalk.VnIn ar vn)
+    (hdead : BeamcProofs.CertCheck.CutWalk.DeadIsMapGet ar psS psT vn Es) :
+    BeamcProofs.CertCheck.CutWalk.DeadIsMapGet ar' psS' ps' vn Es := by
+  intro i t v hd hvn
+  have hlt : i < ar.nodes.val.length := hvin i (t, v) hvn
+  have hi_eq : ar'.nodes.val[i]? = ar.nodes.val[i]? := by
+    rw [List.getElem?_eq_getElem hlt]
+    exact BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hlt)
+  have hd_old : BeamcProofs.RouteB.Cut.Word.DeadRaw ar Es i t v := by
+    obtain ⟨hl, hn⟩ := hd
+    refine ⟨hl, ?_⟩
+    rcases hn with ⟨u', hu', h⟩ | ⟨k', hk', h⟩
+    · exact .inl ⟨u', hi_eq ▸ hu', h⟩
+    · exact .inr ⟨k', hi_eq ▸ hk', h⟩
+  obtain ⟨hmg, hnov⟩ := hdead i t v hd_old hvn
+  refine ⟨?_, fun u hu => hnov u (hi_eq ▸ hu)⟩
+  obtain ⟨bar, hmem, hop, himm, r, hr, heq⟩ := hmg
+  exact ⟨bar, hbars.subset hmem, hop, himm, r, hr, heq⟩
+
+/-- Prefix-monotonicity of `ValLinkV` and `VnIn` when `ar.nodes.val <+: ar'.nodes.val`. -/
+theorem bsStart_valLinkV_prefix {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {Es : BeamcProofs.SsaSym.Env}
+    (pre : ar.nodes.val <+: ar'.nodes.val)
+    (hlink : BeamcProofs.CertCheck.CutWalk.ValLinkV ar ar vn Es)
+    (hvin : BeamcProofs.CertCheck.CutWalk.VnIn ar vn) :
+    BeamcProofs.CertCheck.CutWalk.ValLinkV ar' ar' vn Es ∧
+    BeamcProofs.CertCheck.CutWalk.VnIn ar' vn := by
+  refine ⟨fun i t v _ hvn => ?_, fun i x hvn => Nat.lt_of_lt_of_le (hvin i x hvn) pre.length_le⟩
+  have hlt : i < ar.nodes.val.length := hvin i (t, v) hvn
+  rcases hlink i t v hlt hvn with hd | hdead
+  · left
+    have hlen : i < (BeamcProofs.SsaSym.Ext.absArena ar).length := by
+      simpa [BeamcProofs.SsaSym.Ext.absArena] using hlt
+    have hpreA : BeamcProofs.SsaSym.Ext.absArena ar <+: BeamcProofs.SsaSym.Ext.absArena ar' := by
+      simpa [BeamcProofs.SsaSym.Ext.absArena] using pre.map _
+    rwa [← BeamcProofs.SsaSym.Ext.denote_prefix Es hpreA i hlen]
+  · right
+    obtain ⟨h1, h2⟩ := hdead
+    refine ⟨h1, ?_⟩
+    rcases h2 with ⟨u, hu, he⟩ | ⟨k, hk, he⟩
+    · exact .inl ⟨u, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hu, he⟩
+    · exact .inr ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk, he⟩
+
 end BeamcProofs.RouteB.Checker.RtOutBs
