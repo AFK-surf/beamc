@@ -385,7 +385,7 @@ structure BifSite (P : WProg World) (s : MachEv.State World) (ev : Trace) (σ1 :
   prop : ∃ ops pcs, PropAfter P s ops pcs ∧ (∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l)) ∧
     ∀ a imm, ops[s.m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue
   /-- the exception leaves the frame: the code does not take it itself (U1) -/
-  remote : ¬ LocalCheck P s.func s.m.pc
+  remote : ¬ CutUnwind.LocalCheck P s.func s.m.pc
   raised : ∀ (modAtom funAtom arity : Nat) (vals : List FullVal) (outcome : BifOutcome) (w₁ : World),
     P.prog.bifOfKey (P.arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) →
     MachEv.ArgsRepr (MachEv.heapView P.arch P.prog s) ((List.range arity).map (fun j => P.arch.arg s.m (2 + j))) vals →
@@ -431,7 +431,7 @@ structure ArithSite (P : WProg World) (mabi : MachEv.Abi) (s : MachEv.State Worl
   callers : ∀ fr ∈ s.frames, CutUnwind.LocalCheckOrLabel P fr.func (fr.retOp - 1) ∨
     ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp
   /-- the exception leaves the frame -/
-  remote : ¬ LocalCheck P s.func s.m.pc
+  remote : ¬ CutUnwind.LocalCheck P s.func s.m.pc
 
 /-- **What a call of the runtime's addition or subtraction did**, the machine at the call in `s`: the value of `o` on
 `va` and `vb` came back in the word `ret`, or the operation raised. `stack`: the source's states with the world and the
