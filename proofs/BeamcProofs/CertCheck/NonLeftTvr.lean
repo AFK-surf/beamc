@@ -1256,4 +1256,92 @@ theorem callBifApply_env_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   | cons r0 _ =>
     rw [hset r0 (by rw [hr]; rfl), List.getElem?_set_ne hne]
 
+/-- `prim_bo_row` returning `Next` (with `takes = false`) preserves every `envOf` entry not in
+`defs`. -/
+theorem prim_bo_row_env_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps' : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {defs : Aeneas.Std.Slice (BeamcCore.Opt.ssa.ValId × Std.U32)}
+    {res : Aeneas.Std.Slice Std.U32} {handler : Std.U32}
+    {work w' : Std.U64}
+    (h : certcheck_mach.path_check.prim_bo_row ar ps px defs res handler false work =
+      ok (.Next, ar', ps', w'))
+    {v : Nat} (hnot : ∀ d ∈ defs.val, d.1.val ≠ v) :
+    (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? := by
+  have hloop : ∀ (p0 p1 : certcheck_mach.path_check.P) (d0 : Std.Usize),
+      certcheck_mach.path_check.prim_bo_row_loop p0 defs res d0 = ok p1 →
+      (BeamcProofs.SsaSym.Ext.envOf p1)[v]? = (BeamcProofs.SsaSym.Ext.envOf p0)[v]? := by
+    intro p0 p1 d0 hl
+    unfold certcheck_mach.path_check.prim_bo_row_loop at hl
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun x : certcheck_mach.path_check.P × Std.Usize =>
+        (BeamcProofs.SsaSym.Ext.envOf x.1)[v]? = (BeamcProofs.SsaSym.Ext.envOf p0)[v]?)
+      (fun y : certcheck_mach.path_check.P =>
+        (BeamcProofs.SsaSym.Ext.envOf y)[v]? = (BeamcProofs.SsaSym.Ext.envOf p0)[v]?)
+      ?_ ?_ (p0, d0) p1 rfl hl
+    · rintro ⟨p, d⟩ x' inv step
+      unfold certcheck_mach.path_check.prim_bo_row_loop.body at step
+      dsimp only at step inv
+      split at step
+      · obtain ⟨i1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨i2, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨vi, ci⟩, hvi, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨i3, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, back⟩, hb, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        have e := ControlFlow.cont.inj (Result.ok_injective step)
+        have hmem : (vi, ci) ∈ defs.val := by
+          obtain ⟨hlt, heq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+          rw [← heq]; exact List.getElem_mem hlt
+        have hne : vi.val ≠ v := hnot (vi, ci) hmem
+        rw [← e]; dsimp only
+        have heq_e : BeamcProofs.SsaSym.Ext.envOf { p with env := back i3 } =
+            (BeamcProofs.SsaSym.Ext.envOf p).set vi.val i3.val := by
+          unfold BeamcProofs.SsaSym.Ext.envOf
+          have := (WP.spec_ok (p.env, back)).mp (alloc.vec.Vec.index_mut_spec _ _ hb)
+          simp [this]
+        rw [heq_e, List.getElem?_set_ne hne]; exact inv
+      · cases Result.ok_injective step
+    · rintro ⟨p, d⟩ y inv step
+      unfold certcheck_mach.path_check.prim_bo_row_loop.body at step
+      dsimp only at step inv
+      split at step
+      · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+      · have e := ControlFlow.done.inj (Result.ok_injective step)
+        rw [← e]; exact inv
+  unfold certcheck_mach.path_check.prim_bo_row at h
+  obtain ⟨i2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  split at h
+  · simp at h
+  · obtain ⟨⟨zero, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i4, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨raised, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    change (if ar2.overflow = true then _ else _) = _ at h
+    split at h
+    · simp at h
+    · obtain ⟨⟨o, ps1⟩, hnd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨n1, hp1⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
+      have e1 : (BeamcProofs.SsaSym.Ext.envOf ps1)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? := by
+        rw [hp1]
+      cases o with
+      | none => simp at h
+      | some x =>
+        obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        split at h
+        · obtain ⟨⟨j, ar3, w1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          change (if ar3.overflow = true then _ else _) = _ at h
+          split at h
+          · simp at h
+          · split at h
+            · obtain ⟨ps2, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              have e := Result.ok_injective h
+              simp only [Prod.mk.injEq] at e
+              rw [← e.2.2.1, hloop _ _ _ hl, e1]
+            · simp at h
+        · simp at h
+
 end BeamcProofs.CertCheck.CutWalk
