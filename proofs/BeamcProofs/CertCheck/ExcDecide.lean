@@ -496,7 +496,6 @@ theorem bs_start_bo_row_lit {ar ar' : Arena} {ps ps' : certcheck_mach.path_check
   have har : ar3 = ar' := by
     cases ct : takes
     · have h' := iteB_f ct h
-      peel_bind h' as ps2 with hps2
       have e := Result.ok_injective h'
       simp only [Prod.mk.injEq] at e
       exact e.2.1
