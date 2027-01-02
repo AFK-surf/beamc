@@ -2488,6 +2488,193 @@ theorem path_valid_src_projs_start_ok
   · have := Result.ok_injective hpeel
     exact .inl (congrArg certcheck_mach.path_check.SrcOut.Bad (congrArg Prod.fst this))
 
+/-- `foldl` of `List.set` with non-`NONE` values preserves `NotStartRd` (provided `readable` is
+unchanged and indices are in bounds). -/
+theorem foldl_set_notStartRd {e : List Nat} {ps : List (BeamcCore.Opt.ssa.ValId × Std.U32)}
+    {v : Nat}
+    (hres : ∀ p ∈ ps, p.2.val ≠ BeamcProofs.SsaSym.NONE)
+    (hlt : ∀ p ∈ ps, p.1.val < e.length)
+    (h0 : ∃ w, e[v]? = some w ∧ w ≠ BeamcProofs.SsaSym.NONE) :
+    ∃ w, (ps.foldl (fun acc p => acc.set p.1.val p.2.val) e)[v]? = some w ∧
+      w ≠ BeamcProofs.SsaSym.NONE := by
+  induction ps generalizing e with
+  | nil => exact h0
+  | cons hd tl ih =>
+    simp only [List.foldl_cons]
+    refine ih (fun p hp => hres p (List.mem_cons_of_mem _ hp))
+      (fun p hp => by simpa [List.length_set] using hlt p (List.mem_cons_of_mem _ hp)) ?_
+    by_cases he : hd.1.val = v
+    · subst he
+      exact ⟨hd.2.val, List.getElem?_set_self (hlt hd (List.mem_cons_self ..)),
+        hres hd (List.mem_cons_self ..)⟩
+    · obtain ⟨w, hw, hne⟩ := h0
+      exact ⟨w, by rw [List.getElem?_set_ne he]; exact hw, hne⟩
+
+/-- `TailNext` preserves `NotStartRd` for every value `v`. -/
+theorem tailNext_notStartRd {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : certcheck_mach.path_check.P} {w w' : Std.U64}
+    {ins : BeamcCore.Opt.ssa.SsaInstr} {args : alloc.vec.Vec Std.U32}
+    {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym} {ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (h : BeamcProofs.SsaSym.Ext.TailNext f px ps w ins args s3 ar2 ar' ps' w')
+    {v : Nat} (h0 : NotStartRd ps v) : NotStartRd ps' v := by
+  rcases h with ⟨-, -, rfl, -⟩ | ⟨-, -, -, -, vi, i1, -, hne1, he, hr, hlt1⟩ |
+    ⟨-, -, -, vi, i0, i2, i3, i4, -, hne0, -, -, -, he, hr, hlt0⟩ |
+    ⟨-, vi, i1, d, ps1, -, -, hne1, -, he, hr, hlt1⟩
+  · exact h0
+  · by_cases hv : vi.val = v
+    · subst hv; exact .inr ⟨i1.val, by rw [he, List.getElem?_set_self hlt1], hne1⟩
+    · rcases h0 with hrf | ⟨x, hx, hne⟩
+      · exact .inl (by rwa [hr])
+      · exact .inr ⟨x, by rw [he, List.getElem?_set_ne hv]; exact hx, hne⟩
+  · by_cases hv : vi.val = v
+    · subst hv; exact .inr ⟨i0.val, by rw [he, List.getElem?_set_self hlt0], hne0⟩
+    · rcases h0 with hrf | ⟨x, hx, hne⟩
+      · exact .inl (by rwa [hr])
+      · exact .inr ⟨x, by rw [he, List.getElem?_set_ne hv]; exact hx, hne⟩
+  · by_cases hv : vi.val = v
+    · subst hv; exact .inr ⟨i1.val, by rw [he, List.getElem?_set_self hlt1], hne1⟩
+    · rcases h0 with hrf | ⟨x, hx, hne⟩
+      · exact .inl (by rwa [hr])
+      · exact .inr ⟨x, by rw [he, List.getElem?_set_ne hv]; exact hx, hne⟩
+
+/-- `BarBinds` preserves `NotStartRd` for every value `v` (every result node is in bounds and
+non-`NONE`). -/
+theorem barBinds_notStartRd {ps1 ps' : certcheck_mach.path_check.P}
+    {defs : List BeamcCore.Opt.ssa.ValId} {r : List Std.U32}
+    {arp ar3 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (hb : BeamcProofs.SsaSym.Ext.BarBinds ps1 ps' defs r arp ar3 ar')
+    (hres : ∀ x ∈ r, x.val ≠ BeamcProofs.SsaSym.NONE)
+    (hlt : ∀ d ∈ defs, d.val < (BeamcProofs.SsaSym.Ext.envOf ps1).length)
+    {v : Nat} (h0 : NotStartRd ps1 v) : NotStartRd ps' v := by
+  have hrd : ps'.readable = ps1.readable := by rw [hb.binds.2]
+  rcases h0 with hrf | hE
+  · exact .inl (by rwa [hrd])
+  · refine .inr ?_
+    rw [hb.binds.1]
+    exact foldl_set_notStartRd
+      (fun p hp => hres p.2 (List.of_mem_zip hp).2)
+      (fun p hp => hlt p.1 (List.of_mem_zip hp).1) hE
+
+/-- `call_bif_apply_row` returning `Next` preserves `NotStartRd` for every value `v`. -/
+theorem callBifApply_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : certcheck_mach.path_check.P}
+    {dst : BeamcCore.Opt.ssa.ValId} {mod_atom fun_atom : Std.U32}
+    {bargs : Aeneas.Std.Slice BeamcCore.Opt.ssa.ValId}
+    {args : Aeneas.Std.Slice Std.U32}
+    {ins : BeamcCore.Opt.ssa.SsaInstr} {w w' : Std.U64}
+    (h : certcheck_mach.path_check.call_bif_apply_row
+      ar f px ps dst mod_atom fun_atom bargs args ins false w = ok (.Next, ar', ps', w'))
+    (hne_res : ∀ b, ps.bars.val[ps.next_bar.val]? = some b →
+      ∀ r0, b.results.val[0]? = some r0 → r0.val ≠ BeamcProofs.SsaSym.NONE)
+    (hlen_res : ∀ b, ps.bars.val[ps.next_bar.val]? = some b → b.results.val ≠ [])
+    (hlt_dst : dst.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
+    {v : Nat} (h0 : NotStartRd ps v) : NotStartRd ps' v := by
+  obtain ⟨_, _, b0, res, _, _, -, hb0, -, -, -, -, -, hres_eq, -, -, -, -, -,
+    -, -, -, -, hset, heq⟩ := BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full h
+  have hrd : ps'.readable = ps.readable := congrArg (·.readable) heq
+  have hne' : res.val ≠ [] := by rw [hres_eq]; exact hlen_res b0 hb0
+  cases hr : res.val with
+  | nil => exact (hne' hr).elim
+  | cons r0 _ =>
+    have hr0_ne : r0.val ≠ BeamcProofs.SsaSym.NONE :=
+      hne_res b0 hb0 r0 (by rw [← hres_eq, hr]; rfl)
+    by_cases hv : dst.val = v
+    · subst hv
+      refine .inr ⟨r0.val, ?_, hr0_ne⟩
+      rw [hset r0 (by rw [hr]; rfl), List.getElem?_set_self hlt_dst]
+    · rcases h0 with hrf | ⟨x, hx, hne⟩
+      · exact .inl (by rwa [hrd])
+      · refine .inr ⟨x, ?_, hne⟩
+        rw [hset r0 (by rw [hr]; rfl), List.getElem?_set_ne hv]; exact hx
+
+/-- `prim_bo_row` returning `Next` (with `takes = false`) preserves `NotStartRd` for every value
+`v` whenever every result symbol in `res` is non-`NONE`. -/
+theorem prim_bo_row_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps' : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {defs : Aeneas.Std.Slice (BeamcCore.Opt.ssa.ValId × Std.U32)}
+    {res : Aeneas.Std.Slice Std.U32} {handler : Std.U32} {work w' : Std.U64}
+    (h : certcheck_mach.path_check.prim_bo_row ar ps px defs res handler false work =
+      ok (.Next, ar', ps', w'))
+    (hne_res : ∀ r ∈ res.val, r.val ≠ BeamcProofs.SsaSym.NONE)
+    {v : Nat} (h0 : NotStartRd ps v) : NotStartRd ps' v := by
+  have hloop : ∀ (p0 p1 : certcheck_mach.path_check.P) (d0 : Std.Usize),
+      certcheck_mach.path_check.prim_bo_row_loop p0 defs res d0 = ok p1 →
+      NotStartRd p0 v → NotStartRd p1 v := by
+    intro p0 p1 d0 hl hns0
+    unfold certcheck_mach.path_check.prim_bo_row_loop at hl
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun x : certcheck_mach.path_check.P × Std.Usize => NotStartRd x.1 v)
+      (fun y : certcheck_mach.path_check.P => NotStartRd y v)
+      ?_ ?_ (p0, d0) p1 hns0 hl
+    · rintro ⟨p, d⟩ x' inv step
+      unfold certcheck_mach.path_check.prim_bo_row_loop.body at step; dsimp only at step
+      split at step
+      · obtain ⟨i1, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨i2, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨vi, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨i3, hi3, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, back⟩, hb, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        have e := ControlFlow.cont.inj (Result.ok_injective step)
+        rw [← e]; dsimp only
+        have hr_mem : i2 ∈ res.val := by
+          obtain ⟨lt, he⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ (by assumption)
+          rw [he]; exact List.getElem_mem lt
+        by_cases hv : vi.val = v
+        · subst hv
+          refine .inr ⟨i2.val, ?_, hne_res i2 hr_mem⟩
+          rw [BeamcProofs.SsaSym.Ext.envOf_index_mut _ hi3 hb,
+            List.getElem?_set_self (by
+              rw [alloc.vec.Vec.index_mut_slice_index] at hb
+              unfold alloc.vec.Vec.index_mut_usize at hb
+              obtain ⟨_, hi_e, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+              obtain ⟨lt_e, -⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi_e
+              simpa [BeamcProofs.SsaSym.Ext.envOf, List.length_map] using lt_e)]
+        · rcases inv with hrf | ⟨w, hw, hne⟩
+          · exact .inl hrf
+          · exact .inr ⟨w, by
+              rw [BeamcProofs.SsaSym.Ext.envOf_index_mut _ hi3 hb, List.getElem?_set_ne hv]; exact hw, hne⟩
+      · cases Result.ok_injective step
+    · rintro ⟨p, d⟩ y inv step
+      unfold certcheck_mach.path_check.prim_bo_row_loop.body at step; dsimp only at step
+      split at step
+      · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+      · have e := ControlFlow.done.inj (Result.ok_injective step)
+        rw [← e]; exact inv
+  unfold certcheck_mach.path_check.prim_bo_row at h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  split at h
+  · simp at h
+  · obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    change (if ar2.overflow = true then _ else _) = _ at h
+    split at h
+    · simp at h
+    · obtain ⟨⟨o, ps1⟩, hnd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨_, hp1⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
+      have h1 : NotStartRd ps1 v := by
+        simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp1] using h0
+      cases o with
+      | none =>
+        have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+        rw [← e.2.2.1]; exact h1
+      | some _ =>
+        change (Std.bind _ _) = _ at h
+        obtain ⟨ps2, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        split at h
+        · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+          rw [← e.2.2.1]; exact hloop _ _ _ hl h1
+        · simp at h
+
 /-- `JoinShape` preserves `NotStartRd` for every value `v` (every cleared entry also has
 `readable[v] ≠ some true`). -/
 theorem joinShape_notStartRd {ps0 ps : certcheck_mach.path_check.P}
