@@ -5550,4 +5550,43 @@ theorem canSyncOfSyncWeak_of_resumableSyncOf_commute
     rwa [hap, haw]
   exact ⟨hpd pending w' hsyncA, hbp, hbw⟩
 
+/-- `LiftReverse.sourceRank` depends only on `currentModule` and `frame.point.pc`, so it is
+definitionally invariant under `drainState` (discharging `hrankD` in `relR_drain_of_commute`
+and `canSyncOfSyncWeak_of_resumableSyncOf_commute`). -/
+@[simp] theorem sourceRank_drainState
+    (source : LiftGuard.SourceProgram) (s : FullMachine.State World)
+    (pending : List (Bool × FullVal)) (w' : World) :
+    LiftReverse.sourceRank source (drainState s pending w') =
+      LiftReverse.sourceRank source s := rfl
+
+/-- Discharges `hdet` in `span_drain_of_commute` / `relR_drain_of_commute` automatically from
+`segD : Segment step (drainState t0 pending w') n raw (drainState t' pending w')`:
+any prefix `k0 ≤ n` of `drainState t0` has the exact same trace as the matching prefix of `t0`! -/
+theorem hdet_of_commute_segment
+    {S : Type} {step : Opt.FullPassSound.StepFn S}
+    {a b : S} {n : Nat} {raw : Trace}
+    (seg : Opt.FullPassSound.Segment step a n raw b)
+    (f : S → S)
+    (hstep : ∀ x y ev, step x = .next ev y → step (f x) = .next ev (f y)) :
+    ∀ {k0 : Nat} {pre0 : Trace} {tk0 : S}, k0 ≤ n →
+      Opt.FullPassSound.Segment step (f a) k0 pre0 tk0 →
+      ∃ tk, Opt.FullPassSound.Segment step a k0 pre0 tk := by
+  induction seg with
+  | nil s =>
+    intro k0 pre0 tk0 hk segk
+    have hk0 : k0 = 0 := by omega
+    subst hk0
+    cases segk
+    exact ⟨s, .nil s⟩
+  | @cons x hd y z m tl h1 rest ih =>
+    intro k0 pre0 tk0 hk segk
+    cases segk with
+    | nil _ => exact ⟨x, .nil x⟩
+    | @cons _ hd' y' _ k' tl' h1' rest' =>
+      have hf1 := hstep x y hd h1
+      rw [hf1] at h1'
+      cases h1'
+      obtain ⟨tk, htk⟩ := ih (by omega) rest'
+      exact ⟨tk, .cons h1 htk⟩
+
 end BeamcProofs.Top.CutEndToEndSync
