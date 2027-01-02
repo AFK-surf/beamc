@@ -499,9 +499,8 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
           split at hkey
           · rename_i hbs_true
             have hop_eq : op = .BsStartMatch := by
-              cases op <;> simp only [] at hbs <;> first
-              | rfl
-              | (exfalso; have := Result.ok_injective hbs; subst this; cases hbs_true)
+              subst hbs_true
+              cases op <;> first | rfl | exact absurd (Result.ok_injective hbs) (by decide)
             split at hkey
             · split at hkey
               · split at hkey
