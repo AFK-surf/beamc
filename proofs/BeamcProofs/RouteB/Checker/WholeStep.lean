@@ -251,7 +251,7 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
         have hi1_eq : i1 = i + 3 := by omega
         rw [hi1_eq] at hf1 hp1
         obtain ⟨-, -, -, op_r, ho_r, h4_r⟩ :=
-          MacroWindow.resolver_at S.prod (τ := EmptyWire.trajOf R)
+          MacroWindow.resolver_at S.prod (τ := EmptyWire.trajOf R) (j := i + 3)
             (fun n hn => by have := (WTrace.hop_in hop).1 n hn; omega) ri (by omega) (by omega)
         change P.prog.opAt (R.T.st (i + 3)).func (R.T.st (i + 3)).m.pc = some op_r at ho_r
         rw [hf1, hp1] at ho_r
@@ -573,7 +573,7 @@ theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
           · exact .inr (.inr ⟨_, _, by simpa using hop⟩)
           · exact .inl hmem
         | ret _ _ hfrs _ _ _ => exact .inl (by rw [hfrs]; exact List.mem_cons_of_mem _ hfr)
-        | xret _ _ hfrs _ _ _ _ => exact .inl (by rw [hfrs]; exact List.mem_cons_of_mem _ hfr)
+        | xret _ _ _ hfrs _ _ _ => exact .inl (by rw [hfrs]; exact List.mem_cons_of_mem _ hfr)
         | rtCall _ _ _ hrow =>
           exact .inl (by
             unfold MachEv.RowSat at hrow
