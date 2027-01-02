@@ -25,6 +25,7 @@ EXTRA = [
     "lower_rt.compute_safepoints_w_loop0_loop0_loop0.body",
     "lower_rt.compute_safepoints_w_loop0_loop1",
     "lower_rt.compute_safepoints_w_loop0_loop1.body",
+    "lower_rt.entry_charges",
     "lower_rt.find_atom_id",
     "lower_rt.find_atom_id_loop",
     "lower_rt.find_atom_id_loop.body",

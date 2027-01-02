@@ -69,6 +69,12 @@ theorem lower_split_function_stackmaps {split : ssa.SsaFunction} {mode : U64} {l
   rcases try_branch_ok hcf with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
   swap
   · exact absurd run residual_not_ok
+  obtain ⟨bEntry, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases bEntry
+  · simp only [Bool.false_eq_true, ↓reduceIte] at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases Result.ok_injective run
+  simp only [↓reduceIte] at run
   obtain ⟨lv, lvRun, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨webs, websRun, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
