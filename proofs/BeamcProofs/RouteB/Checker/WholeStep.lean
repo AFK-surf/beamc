@@ -262,7 +262,7 @@ private theorem h1_cut_of_handler {p : mach_verify.segprod.Prod} {mf : BeamcCore
     rw [List.getElem?_eq_getElem hlt, ← eop]
   rw [hj] at hmo5_get
   cases Option.some.inj hmo5_get
-  simp only [Std.bind_ok] at hh1_b
+  simp only at hh1_b
   have hh1_eq : h1_b = h1 := (Result.ok_injective hh1_b).symm
   subst hh1_eq
   have hp4_cut : p4.cut_of = p.cut_of := by
@@ -288,10 +288,8 @@ private theorem h1_cut_of_handler {p : mach_verify.segprod.Prod} {mf : BeamcCore
         · cases Result.ok_injective htramp
       · cases Result.ok_injective htramp
     exact hp4_p3.trans (hp3.trans (hp2.trans hp1))
-  have hi7_p : mach_verify.segprod.cut_of p h1' = ok i7 := by
-    unfold mach_verify.segprod.cut_of at hi7 ⊢
-    rwa [hp4_cut] at hi7
-  exact ⟨i7, hi7_p, by simpa [bne_iff_ne] using hi7_ne⟩
+  exact ⟨i7, by unfold mach_verify.segprod.cut_of at hi7 ⊢; rwa [hp4_cut] at hi7,
+    by simpa [bne_iff_ne] using hi7_ne⟩
 
 private theorem handler_ops_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat}
     (hin : InLen τ.len j) (hij : i < j) (hj9 : j < i + 9)
@@ -333,7 +331,7 @@ private theorem handler_ops_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0}
   have heq_lc : l_chk' = l_chk := by
     rw [hlbl_chk] at hlbl_chk'
     exact (beamc_core.mach.MachOp.Label.inj (Option.some.inj hlbl_chk')).symm
-  rw [heq_lr, heq_lc] at hrns hrc hcc
+  rw [heq_lr] at hrns hrc; rw [heq_lc] at hcc
   have at_ : ∀ m, P.prog.opAt (τ.st i).func m = (P.W (τ.st i).func).mf.ops.val[m]? := by
     intro m; simp [MachEv.Prog.opAt, hops]
   have hnv_bv : imm_nv.bv = BeamcProofs.Sim.MachEv.theNonValue := by
@@ -451,6 +449,9 @@ theorem RunStat.branch {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
     obtain ⟨hf_kq, ho_k⟩ := hops_q k.1 hq1 (Nat.le_refl _)
     have hfg : (R.T.st k.1).func = g := hpc.1.trans (S.shared g hg).2.2.2.2.2
     have hfq : (R.T.st q).func = g := hf_kq.symm.trans hfg
+    change mach_verify.segprod.stub_at (P.W (R.T.st q).func).p0 (P.W (R.T.st q).func).mf l_rerr = ok none at hrns
+    change mach_verify.segprod.cut_of (P.W (R.T.st q).func).p0 l_rerr = ok opt_verify.seg.NONE at hrc
+    change mach_verify.segprod.cut_of (P.W (R.T.st q).func).p0 l_chk = ok opt_verify.seg.NONE at hcc
     rw [hfq] at hrns hrc hcc
     rcases hb with ⟨⟨hlt, e, he, hpc'⟩, -⟩ | ⟨i_s, sb, hi_s, hat_s, hbk_s, hno_s⟩ | ⟨i_w, hres_w, hi_w⟩ | h |
         ⟨i_m, hk_eq, ⟨-, -, -, -, nhj⟩ | ⟨op', ho', he⟩ | ⟨q', c', l', hpq', -, -, hrh', hop', -⟩⟩
