@@ -502,8 +502,9 @@ theorem rel_full_cut
     exact ⟨x, σ, hx⟩
   | succ d ih =>
     intro e he x σ hx
-    obtain ⟨_, _, σ1, x1, -, hx1, -, -⟩ :=
-      hop_path_cut (t' := (k, e + 1)) (ev := []) ob hx (.inl ⟨by show e < R.E k; omega, rfl, rfl, run, hin⟩)
+    obtain ⟨x1, σ1, -, -, hx1, -⟩ :=
+      CutDepth.certSimMD_of_obligationsD C _ _ ob x σ (k, e) [] (k, e + 1) hx
+        (.inl ⟨by show e < R.E k; omega, rfl, rfl, run, hin⟩)
     exact ih (e + 1) (by omega) hx1
 
 /-- **The CUT run is followed at `MacroBounds`' boundaries and cut points.** -/
