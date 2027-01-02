@@ -9369,26 +9369,14 @@ theorem fullSsa_step_drain_of_quiet
             rename_i b
             unfold FullSsa.execEdge at hnext
             cases b <;> dsimp only at hnext
-            · cases hm : no.arguments.mapM (fun (dst, operand) =>
-                  (operand.read s.frame.regs).map (dst, ·)) with
-              | none => simp [hm] at hnext
-              | some pairs =>
-                simp only [hm, FullMachine.jump, FullMachine.State.charge,
-                  FullMachine.State.atPc, FullMachine.State.withRegs] at hnext
-                by_cases hle : no.target ≤ s.frame.point.pc <;>
-                  simp [hle, TracedStep.prepend] at hnext
-                · obtain ⟨-, rfl⟩ := hnext; rfl
-                · obtain ⟨-, rfl⟩ := hnext; rfl
-            · cases hm : yes.arguments.mapM (fun (dst, operand) =>
-                  (operand.read s.frame.regs).map (dst, ·)) with
-              | none => simp [hm] at hnext
-              | some pairs =>
-                simp only [hm, FullMachine.jump, FullMachine.State.charge,
-                  FullMachine.State.atPc, FullMachine.State.withRegs] at hnext
-                by_cases hle : yes.target ≤ s.frame.point.pc <;>
-                  simp [hle, TracedStep.prepend] at hnext
-                · obtain ⟨-, rfl⟩ := hnext; rfl
-                · obtain ⟨-, rfl⟩ := hnext; rfl
+            · by_cases hle : no.target ≤ s.frame.point.pc <;>
+                simp only [FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc,
+                  FullMachine.State.withRegs, hle, ↓reduceIte, TracedStep.prepend] at hnext <;>
+                (repeat split at hnext) <;> (try simp at hnext) <;> (try obtain ⟨-, rfl⟩ := hnext) <;> rfl
+            · by_cases hle : yes.target ≤ s.frame.point.pc <;>
+                simp only [FullMachine.jump, FullMachine.State.charge, FullMachine.State.atPc,
+                  FullMachine.State.withRegs, hle, ↓reduceIte, TracedStep.prepend] at hnext <;>
+                (repeat split at hnext) <;> (try simp at hnext) <;> (try obtain ⟨-, rfl⟩ := hnext) <;> rfl
         | _ =>
           simp only [FullSsa.execTerm] at hnext
           try simp only [FullMachine.State.charge, FullMachine.jump, FullMachine.State.atPc,
