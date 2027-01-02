@@ -11,6 +11,9 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+mod writer;
+pub(crate) use writer::{write, Op};
+
 pub struct PersistentSlab {
     key: Eterm,
     value: Eterm,
@@ -115,11 +118,12 @@ impl Snapshot {
     }
 
     fn fits(len: usize) -> bool {
-        len <= crate::scope::WIDE || crate::scope::has_room(
-            Self::capacity(len) * size_of::<Option<SnapshotEntry>>() + len * size_of::<SnapshotEntry>(),
-        )
+        // The builder no longer needs an intermediate entries vector.
+        let bytes = Self::capacity(len).saturating_mul(size_of::<Option<SnapshotEntry>>());
+        bytes <= scope::WIDE_BYTES || scope::has_room(bytes)
     }
 
+    #[cfg(test)]
     fn from_entries(seed: u64, entries: Vec<SnapshotEntry>) -> Self {
         let len = entries.len();
         if len == 0 {
@@ -191,7 +195,7 @@ struct Store {
     ptr: AtomicPtr<Snapshot>,
     epoch: AtomicUsize,
     readers: [[Padded; STRIPES]; 2],
-    writer: Mutex<()>,
+    writer: Mutex<writer::Writers>,
 }
 
 impl Store {
@@ -200,7 +204,7 @@ impl Store {
             ptr: AtomicPtr::new(Box::into_raw(Box::new(empty_snapshot()))),
             epoch: AtomicUsize::new(0),
             readers: core::array::from_fn(|_| core::array::from_fn(|_| Padded(AtomicUsize::new(0)))),
-            writer: Mutex::new(()),
+            writer: Mutex::default(),
         }
     }
 }
@@ -220,6 +224,7 @@ pub(crate) struct Terms {
     retired_gen: AtomicU64,
     retired_count: AtomicUsize,
     reap_requested: AtomicBool,
+    abandoned: AtomicBool,
 }
 
 impl Terms {
@@ -238,6 +243,8 @@ impl Terms {
     /// No process of the scope is left.
     pub(crate) unsafe fn clear(&self) {
         if let Some(store) = self.store.get() {
+            let discarded = std::mem::take(&mut *store.writer.lock().unwrap_or_else(|e| e.into_inner()));
+            drop(discarded);
             let last = store.ptr.swap(Box::into_raw(Box::new(empty_snapshot())), Ordering::SeqCst);
             // SAFETY: the snapshot was the store's own, and nobody reads it any more.
             drop(unsafe { Box::from_raw(last) });
@@ -300,11 +307,9 @@ fn retire(terms: &Terms, slabs: Vec<Arc<PersistentSlab>>) -> bool {
     let mut retired = terms.retired.lock().unwrap_or_else(|e| e.into_inner());
     let generation = terms.retired_gen.load(Ordering::Relaxed) + 1;
     assert_ne!(generation, NO_BORROW);
-    retired.extend(
-        slabs
-            .into_iter()
-            .map(|slab| RetiredSlab { generation, slab }),
-    );
+    for slab in slabs {
+        scope::keep(&mut retired, RetiredSlab { generation, slab });
+    }
     terms.retired_count.store(retired.len(), Ordering::Release);
     terms.retired_gen.store(generation, Ordering::SeqCst);
     true
@@ -312,6 +317,14 @@ fn retire(terms: &Terms, slabs: Vec<Arc<PersistentSlab>>) -> bool {
 
 /// Frees what no process of `scope`, the current one, can hold a borrowed term of any more.
 pub(crate) fn reap(scope: ScopeRef) {
+    let terms = &scope.terms;
+    if terms.abandoned.load(Ordering::Acquire) {
+        writer::abandoned(scope);
+    }
+    reap_retired(scope);
+}
+
+fn reap_retired(scope: ScopeRef) {
     let terms = &scope.terms;
     if !terms.reap_requested.load(Ordering::Acquire) || !terms.reap_requested.swap(false, Ordering::AcqRel) {
         return;
@@ -370,47 +383,6 @@ impl Sweep {
     }
 }
 
-/// `caller`: the process that asks. If it has borrowed what is retired it is told directly, not by a signal: a
-/// builtin puts nothing into its caller's own queue.
-fn update(
-    caller: Option<&mut Process>,
-    f: impl FnOnce(&Snapshot) -> Option<(Snapshot, Vec<Arc<PersistentSlab>>)>,
-) -> bool {
-    let scope = caller.as_ref().map_or_else(crate::scope::current, |p| p.scope);
-    let terms = &scope.terms;
-    let s = terms.store();
-    let writer = s.writer.lock().unwrap_or_else(|e| e.into_inner());
-    // SAFETY: writers are serialized and this is the owning snapshot.
-    let cur = unsafe { &*s.ptr.load(Ordering::SeqCst) };
-    let Some((next, mut removed)) = f(cur) else {
-        return false;
-    };
-    let old = s.ptr.swap(Box::into_raw(Box::new(next)), Ordering::SeqCst);
-    let old_parity = s.epoch.fetch_add(1, Ordering::SeqCst) & 1;
-    for counter in &s.readers[old_parity] {
-        #[cfg(target_arch = "wasm32")]
-        assert_eq!(counter.0.load(Ordering::SeqCst), 0, "active persistent_term reader during write");
-        #[cfg(not(target_arch = "wasm32"))]
-        while counter.0.load(Ordering::SeqCst) != 0 {
-            crate::sys::thread::yield_now();
-        }
-    }
-    // Processes that used the old snapshot published their borrow before
-    // leaving its epoch. Publish retirement while writers are serialized.
-    let wake = retire(terms, removed.extract_if(.., |slab| slab.shares_storage()).collect());
-    drop(writer);
-    // SAFETY: readers of the old snapshot have left its epoch. Dropping a
-    // fragment can run a native resource destructor, so release it unlocked.
-    drop(unsafe { Box::from_raw(old) });
-    drop(removed);
-    if wake {
-        crate::scheduler::wake_literal_readers(scope, terms.generation(), caller);
-        terms.request_reap();
-        reap(scope);
-    }
-    true
-}
-
 /// Borrow a value on a compiled process. Rust-native callers use the copy
 /// path since their Rust stacks do not participate in compiled stack maps.
 pub(crate) fn get_for_process(p: &mut Process, key: Eterm) -> Option<Eterm> {
@@ -444,11 +416,12 @@ pub(crate) fn borrowable(p: &Process) -> Vec<((usize, usize), Vec<*mut u64>)> {
         return Vec::new();
     }
     let seen = p.shared().literal_generation.load(Ordering::SeqCst);
-    // No writer is between the new snapshot and the retirement of what it left out.
+    // Include the old epoch until its readers have registered their borrows.
     let terms = &p.scope.terms;
-    let _writer = terms.store().writer.lock().unwrap_or_else(|e| e.into_inner());
+    let writer = terms.store().writer.lock().unwrap_or_else(|e| e.into_inner());
     let part = |slab: &PersistentSlab| (slab.range, slab.storage.mso_objects());
     let mut parts: Vec<_> = read(p.scope, |s| s.entries().filter(|e| e.slab.shares_storage()).map(|e| part(&e.slab)).collect());
+    parts.extend(writer.unpublished_retirements().filter(|s| s.shares_storage()).map(part));
     let retired = terms.retired.lock().unwrap_or_else(|e| e.into_inner());
     parts.extend(retired.iter().filter(|entry| entry.generation > seen).map(|entry| part(&entry.slab)));
     parts
@@ -475,42 +448,7 @@ pub fn put_new(key: Term, value: Term) -> bool {
 }
 
 pub(crate) fn put_term(caller: Option<&mut Process>, key: Eterm, value: Eterm, only_new: bool) -> bool {
-    let mut accepted = true;
-    update(caller, |cur| {
-        let prev = cur.find(key);
-        if let Some(old) = prev {
-            if term::eq_exact(old.value, value) {
-                return None;
-            }
-            if only_new {
-                accepted = false;
-                return None;
-            }
-        }
-        if !Snapshot::fits(cur.len + usize::from(prev.is_none())) {
-            accepted = false;
-            return None;
-        }
-        let slab = Arc::new(PersistentSlab::new(key, value));
-        let new_entry = SnapshotEntry::new(term::hash_term(slab.key, cur.seed), slab);
-        let mut entries = Vec::with_capacity(cur.len + 1);
-        entries.extend(cur.entries().filter(|e| prev.is_none_or(|old| !Arc::ptr_eq(&e.slab, &old.slab))).cloned());
-        entries.push(new_entry);
-        let next = Snapshot::from_entries(cur.seed, entries);
-        Some((next, prev.map(|e| Arc::clone(&e.slab)).into_iter().collect()))
-    });
-    accepted
-}
-
-pub(crate) fn erase_all(caller: Option<&mut Process>) {
-    update(caller, |cur| {
-        (!cur.is_empty()).then(|| {
-            (
-                empty_snapshot(),
-                cur.entries().map(|e| Arc::clone(&e.slab)).collect(),
-            )
-        })
-    });
+    writer::synchronous(caller, if only_new { Op::New } else { Op::Put }, key, value)
 }
 
 pub fn erase(key: Term) -> bool {
@@ -518,16 +456,7 @@ pub fn erase(key: Term) -> bool {
 }
 
 pub(crate) fn erase_term(caller: Option<&mut Process>, key: Eterm) -> bool {
-    update(caller, |cur| {
-        let old = cur.find(key)?;
-        if !Snapshot::fits(cur.len - 1) {
-            return None;
-        }
-        let mut entries = Vec::with_capacity(cur.len);
-        entries.extend(cur.entries().filter(|e| !Arc::ptr_eq(&e.slab, &old.slab)).cloned());
-        let next = Snapshot::from_entries(cur.seed, entries);
-        Some((next, vec![Arc::clone(&old.slab)]))
-    })
+    writer::synchronous(caller, Op::Erase, key, Eterm::NIL)
 }
 
 /// `persistent_term:info/0`: live entries and storage, excluding retired slabs.

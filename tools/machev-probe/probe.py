@@ -581,10 +581,26 @@ def c28_chain(tail_addr):
         cur = rd64(cur + LAYOUT["mbuf_next"])
     return None
 
+def pterm_slots(snap, current):
+    """A draining snapshot has only its undrained prefix, with its original len."""
+    n, entries = rd64(snap + LAYOUT["pterm_slots_len"]), rd64(snap + LAYOUT["pterm_len"])
+    sz = LAYOUT["pterm_slot_bytes"]
+    if n is None or n > C28_MAX:
+        return None
+    t = rd(rd64(snap + LAYOUT["pterm_slots_ptr"]), n * sz) if n else b""
+    if t is None:
+        return None
+    tags = t[LAYOUT["pterm_slot_tag"]::sz]
+    arcs = [("pterm", struct.unpack_from("<Q", t, i * sz + LAYOUT["pterm_slot_slab"])[0]) for i, tag in enumerate(tags) if tag < 2]
+    if entries is None or len(arcs) > entries or (current and len(arcs) != entries) or any(tag > 2 for tag in tags):
+        return None
+    return arcs
+
 def pterm_tails(ctx):
     """[kind, address of the storage's `tail` word] of every persistent_term slab the process may hold
     a borrowed term of (`pterm.rs` `borrowable`): none before it has borrowed one; then the slabs of
-    the current snapshot whose key or value lies in the slab itself ("pterm"), and those retired since
+    the current snapshot or awaiting retirement whose key or value lies in the slab itself ("pterm"),
+    and those retired since
     the generation it recorded ("pterm-retired"). None when a part is unreadable, or a thread is
     changing the store or the retired slabs at this stop (what it took out may be in neither)."""
     b = rd(ctx + LAYOUT["literal_borrower"], 1)
@@ -599,17 +615,23 @@ def pterm_tails(ctx):
     seen, snap = rd64(ctx + LAYOUT["literal_generation"]), rd64(sto + LAYOUT["pterm_ptr"])
     if seen is None or not snap:
         return None
-    n, entries = rd64(snap + LAYOUT["pterm_slots_len"]), rd64(snap + LAYOUT["pterm_len"])
-    sz = LAYOUT["pterm_slot_bytes"]
-    if n is None or n > C28_MAX:
+    arcs = pterm_slots(snap, True)
+    tag = rd64(sto + LAYOUT["pterm_cleanup_tag"])
+    if arcs is None or tag not in (0, 1, 2):
         return None
-    t = rd(rd64(snap + LAYOUT["pterm_slots_ptr"]), n * sz) if n else b""
-    if t is None:
-        return None
-    tags = t[LAYOUT["pterm_slot_tag"]::sz]
-    arcs = [("pterm", struct.unpack_from("<Q", t, i * sz + LAYOUT["pterm_slot_slab"])[0]) for i, tag in enumerate(tags) if tag < 2]
-    if len(arcs) != entries or any(tag > 2 for tag in tags):
-        return None
+    if tag != 2:
+        clear = rd(sto + LAYOUT["pterm_clear"], 1)
+        removed = rd64(sto + LAYOUT["pterm_removed"])
+        if clear not in (b"\x00", b"\x01") or removed is None:
+            return None
+        if clear[0]:
+            old = rd64(sto + LAYOUT["pterm_old"])
+            pending = pterm_slots(old, False) if old else None
+            if pending is None:
+                return None
+            arcs.extend(pending)
+        elif removed:
+            arcs.append(("pterm", removed))
     m, sz = rd64(scope + LAYOUT["pterm_retired_len"]), LAYOUT["pterm_retired_bytes"]
     if m is None or m > C28_MAX:
         return None

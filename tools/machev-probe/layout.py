@@ -212,6 +212,21 @@ def arc_slab(t):
 f = field(ENT, "slab")
 a, extra["pterm_arc_data"] = arc_slab(f.type)
 extra["pterm_slot_slab"] = f.bitpos // 8 + a
+# Once published, a writer can suspend before the last old slab reaches
+# retired. Recover its pending retirement(s) as borrowable() does.
+cleanup, opt = path(STO, ["writer", "data", "value", "cleanup"])
+at, typ = path(opt, ["Some", "__0"])
+cleanup_tag = field(opt, None)
+if cleanup_tag.type.sizeof != 8 or cleanup_tag.bitpos != (at + path(typ, ["parity"])[0]) * 8:
+    raise SystemExit("layout: unexpected cleanup discriminant")
+extra["pterm_cleanup_tag"] = cleanup + cleanup_tag.bitpos // 8
+extra["pterm_clear"] = cleanup + at + path(typ, ["clear"])[0]
+old = field(typ, "old")
+extra["pterm_old"] = cleanup + at + old.bitpos // 8 + find_path(old.type, is_ptr)[1]
+removed = field(typ, "removed")
+if removed.type.sizeof != 8:
+    raise SystemExit("layout: Option<Arc<PersistentSlab>> has a separate tag")
+extra["pterm_removed"] = cleanup + at + removed.bitpos // 8 + arc_slab(removed.type)[0]
 RET, SLAB = gdb.lookup_type("beamrt::ets::pterm::RetiredSlab"), gdb.lookup_type("beamrt::ets::pterm::PersistentSlab")
 f = field(RET, "slab")
 extra["pterm_retired_slab"] = f.bitpos // 8 + arc_slab(f.type)[0]
@@ -234,6 +249,15 @@ def monitor_tag():
     gdb.execute("starti", to_string=True)
     gdb.execute("set language rust")
     sp, seen = (int(gdb.parse_and_eval("$sp")) & (1 << 64) - 1) - 4096 & ~63, {}
+    # Option<Cleanup> uses the third value of the Option<usize>
+    # discriminant. Verify that against this compiler's debug info.
+    for value, variant in enumerate(("Some", "Some", "None")):
+        b = bytearray(opt.sizeof)
+        off = cleanup_tag.bitpos // 8
+        b[off:off + 8] = value.to_bytes(8, "little")
+        gdb.selected_inferior().write_memory(sp, bytes(b))
+        v = gdb.Value(sp).cast(opt.pointer()).dereference()
+        field(v.type, variant)
     for at in range(entry.sizeof):
         for tag in range(4):
             b = bytearray(entry.sizeof)

@@ -89,6 +89,19 @@ elimination. The [certified build](#certified-build) uses a narrower pipeline.
   and timer wakeups, which include more than scheduling alone.
 - The runtime implements EEP-76 priority messages, `recv_marker`, ETS, ports,
   distribution and the External Term Format (ETF).
+- Each scope publishes an immutable flat hash table for `persistent_term`.
+  Reads are lock-free. An enumeration sees a single snapshot. Ordinary writes
+  queue in FIFO order and rebuild the table in slices, then swap one pointer.
+  A writer yields while old readers leave their epoch. Dropping a suspended
+  writer's ticket wakes the next writer. The next writer or scheduler maintenance
+  releases abandoned storage in slices. Borrowed terms remain live until the
+  existing literal sweep protocol allows reclamation.
+- Rust callers drive the same queue synchronously, completing earlier requests
+  even if their owners cannot run on the current scheduler. In certified images
+  all writers are synchronous because the approved `persistent_term:put/2` call
+  cannot suspend. A large certified write still completes in one call and takes
+  time proportional to table size. On native platforms scheduler handoff to a
+  standby thread provides the fallback when available.
 - Native targets support OTP 29's `erl_nif` C ABI (NIF 2.18) for dynamic
   libraries loaded with `dlopen` (including Rustler precompiled NIFs) and
   static archives. This includes `enif_alloc_resource`, destructors, `enif_send`, `enif_schedule_nif`, `enif_select`

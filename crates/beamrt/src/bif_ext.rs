@@ -1088,17 +1088,16 @@ pub fn pt_get_all(p: &mut Process, _: &[Eterm]) -> BifResult {
 }
 
 pub fn pt_put(p: &mut Process, x: &[Eterm]) -> BifResult {
-    charge(p, heap::size_of_term(x[1]));
-    ets::pterm::put_term(Some(p), x[0], x[1], false);
+    ets::pterm::write(p, ets::pterm::Op::Put, x[0], x[1])?;
     Ok(Eterm::OK)
 }
 
 pub fn pt_erase(p: &mut Process, x: &[Eterm]) -> BifResult {
-    Ok(bool_term(ets::pterm::erase_term(Some(p), x[0])))
+    Ok(bool_term(ets::pterm::write(p, ets::pterm::Op::Erase, x[0], Eterm::NIL)?))
 }
 
 pub fn pt_put_new(p: &mut Process, x: &[Eterm]) -> BifResult {
-    if ets::pterm::put_term(Some(p), x[0], x[1], true) {
+    if ets::pterm::write(p, ets::pterm::Op::New, x[0], x[1])? {
         Ok(Eterm::OK)
     } else {
         Err(Exc::badarg())
@@ -1106,7 +1105,7 @@ pub fn pt_put_new(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn pt_erase_all(p: &mut Process, _: &[Eterm]) -> BifResult {
-    ets::pterm::erase_all(Some(p));
+    ets::pterm::write(p, ets::pterm::Op::Clear, Eterm::NIL, Eterm::NIL)?;
     Ok(Eterm::OK)
 }
 

@@ -235,6 +235,40 @@ mod tests {
         assert!(String::from_utf8_lossy(&out.stdout).contains("4242\n"));
     }
 
+    #[test]
+    fn certified_puts_finish_concurrently_without_suspending() {
+        let test = "certified::tests::certified_puts_finish_concurrently_without_suspending";
+        let out = in_child_of(test, &["persistent_term", "put"], || {
+            let scope = crate::scope::current();
+            let idx = crate::bif::lookup(atom::atom("persistent_term"), atom::atom("put"), 2).unwrap();
+            let barrier = std::sync::Barrier::new(2);
+            std::thread::scope(|threads| {
+                for lane in 0..2 {
+                    let start = &barrier;
+                    threads.spawn(move || {
+                        let _entered = crate::scope::enter(scope);
+                        let guard = crate::scheduler::TestProcGuard::register(990_940 + lane);
+                        // SAFETY: only this thread runs this registered process.
+                        let p = unsafe { guard.cell.proc_mut() };
+                        start.wait();
+                        for i in 0..128 {
+                            let key = Eterm::small((2 * i + lane) as i64);
+                            p.ctx.reds_left = 0;
+                            assert_eq!(crate::bif::call(p, idx, &[key, key]), Ok(Eterm::OK));
+                            assert!(p.trap.is_none());
+                        }
+                    });
+                }
+            });
+            for i in 0..256 {
+                let key = Eterm::small(i);
+                assert_eq!(crate::ets::pterm::get(key.0).unwrap().term(), key.0);
+            }
+            std::process::exit(0)
+        });
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
     /// Every argument row names a registered BIF that the admitted list does not hold by name
     /// (a name-level row would admit every argument); no two rows are the same.
     #[test]
