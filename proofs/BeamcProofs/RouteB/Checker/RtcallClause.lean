@@ -344,7 +344,7 @@ theorem landed_next (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz :
         exact nresi at_
   have hnr : ¬ Raising P R.T.st (i + 1) :=
     raising_land hnp ncmp (fun sp h => nr sp (Option.some.inj (hopi.symm.trans h))) nf
-  refine ⟨?_, hfn.trans hfi, ?_, hnr, ?_, nhnd (Raising.not_inProp_of hnr)⟩
+  refine ⟨?_, hfn.trans hfi, ?_, hnr, ?_, nhnd (fun hp => hnr (.inl hp))⟩
   · rintro ⟨i0, sb, hi0, hat, nobk⟩
     have hi0 : i0 < i + 1 := hi0
     rcases Nat.lt_or_ge i0 i with h | h
