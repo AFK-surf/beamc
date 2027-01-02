@@ -744,7 +744,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       · unfold certcheck_mach.path_check.is_bs_start_branch_only at hbso
         rw [← hop1] at hbso
         split at hbso
-        · rename_i heq_bs; exact hnoBs heq_bs
+        · rename_i heq_bs; exact hnoBs heq_bs.symm
         · exact absurd (Result.ok_injective hbso) (by simp)
       have hne : handler ≠ ssa_sym.sym.NONE := by
         unfold certcheck_mach.path_check.is_prim_branch_only at hpbo
