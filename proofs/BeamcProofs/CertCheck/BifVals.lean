@@ -3637,7 +3637,7 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
       .inr (.inl ⟨.inl hkop_op, m0, fn0, vs, true, hbim_all,
         .row rfl edge rows h2.hsb hins' at1.pc reads ty.1, fun _ => .inr entry,
         fun sf tr ct no2 bar hbT r hr u hu => ?_,
-        fin hpb Fe fF Fz hdom_k hraw_k hty_k hreads_k, hne_ta⟩)⟩
+        fin hpb Fe fF Fz hdom_k hraw_k hty_k hreads_k, fun h => (hne_ta h).elim⟩)⟩
     -- the pair's results are the path's own new words
     exfalso
     rw [resEq sf tr ct no2 bar hbT, ← hres1] at hr
