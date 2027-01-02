@@ -230,7 +230,7 @@ structure ProducerOf (P : WProg World) : Prop where
     BeamcProofs.CertCheck.SegprodTrace.LP (P.W g).mf (P.W g).p0.label_pos
   rets0 : ∀ g r0, (P.W g).p0.ri.rets.val[0]? = some r0 → r0.val = P.arch.retReg
   retNeHeap : P.arch.retReg ≠ P.arch.heapReg
-  uniq : ∀ g ops, P.prog.funcs[g]? = some ops → BeamcProofs.Sim.F0.LabelsUnique ops
+  uniq : ∀ (g : Nat) ops, P.prog.funcs[g]? = some ops → BeamcProofs.Sim.F0.LabelsUnique ops
   below : ∀ g ops, P.prog.funcs[g]? = some ops →
     BeamcProofs.CertCheck.SegprodAbsorbStep.LabelsBelow (P.W g).mf
 
@@ -325,39 +325,35 @@ theorem tramp_ops {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysM
   have em := op_at hi11 hmo7
   have ej := op_at hi9 hmo8
   have hmo1_eq : mo1 = .CmpRI p.ri.cret 0#i32 := by
+    rw [hc] at hcmp
     cases mo1 with
     | CmpRI a imm =>
       dsimp only at hcmp
       by_cases ha : a = p.ri.cret
       · subst ha
         rw [if_pos rfl] at hcmp
-        have := Result.ok_injective hcmp
-        simp at this
-        rw [this]
+        rw [of_decide_eq_true (Result.ok_injective hcmp)]
       · rw [if_neg ha] at hcmp
         cases Result.ok_injective hcmp
     | _ => dsimp only at hcmp; cases Result.ok_injective hcmp
   have hmo7_eq : mo7 = .MovRI r0 abi.TERM_THE_NON_VALUE := by
+    rw [hm] at hmov
     cases mo7 with
     | MovRI d imm =>
       dsimp only at hmov
       by_cases ha : d = r0
       · subst ha
         rw [if_pos rfl] at hmov
-        have := Result.ok_injective hmov
-        simp at this
-        rw [this]
+        rw [of_decide_eq_true (Result.ok_injective hmov)]
       · rw [if_neg ha] at hmov
         cases Result.ok_injective hmov
     | _ => dsimp only at hmov; cases Result.ok_injective hmov
   have hmo8_eq : mo8 = .Jmp l_chk := by
+    rw [hj] at hjmp
     cases mo8 with
     | Jmp lbl =>
       dsimp only at hjmp
-      have := Result.ok_injective hjmp
-      rw [hj] at this
-      simp at this
-      rw [this]
+      rw [of_decide_eq_true (Result.ok_injective hjmp)]
     | _ => dsimp only at hjmp; cases Result.ok_injective hjmp
   have hlp : p.label_pos.val[l_rerr.val]? = some atPos := by
     unfold mach_verify.segprod.label_at at hatPos
