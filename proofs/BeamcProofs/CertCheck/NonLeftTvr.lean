@@ -1990,12 +1990,12 @@ private theorem switch_is_tuple_env_readable {ar ar' : BeamcCore.Opt.ssa_sym.sym
     {ps ps' : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
     {ta : Bool} {b : Std.U8} {v : Std.U32} {w w' : Std.U64}
     (h : certcheck_mach.path_check.switch_is_tuple ar ps px ta v w = ok (b, ar', ps', w')) :
-    ps'.env = ps.env ∧ ps'.readable = ps.readable := by
+    ps'.env = ps.env ∧ ps'.readable = ps.readable ∧ ps'.bars = ps.bars := by
   unfold certcheck_mach.path_check.switch_is_tuple at h
   cases ta
   · have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_f (c := false) rfl h)
     simp only [Prod.mk.injEq] at e
-    rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+    rw [← e.2.2.1]; exact ⟨rfl, rfl, rfl⟩
   replace h := BeamcProofs.SsaSym.Ext.iteB_t (c := true) rfl h
   obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -2003,19 +2003,19 @@ private theorem switch_is_tuple_env_readable {ar ar' : BeamcCore.Opt.ssa_sym.sym
   obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
   cases o with
   | none =>
-    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl, rfl⟩
   | some d =>
     obtain ⟨⟨jj, ar2, w1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     cases jj
     · obtain ⟨⟨jj1, ar3, w2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       cases jj1
-      · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+      · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl, rfl⟩
       · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+        have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl, rfl⟩
     · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl⟩
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]; exact ⟨rfl, rfl, rfl⟩
 
-/-- `src_switch` returning `Edge` preserves both `ps.env` and `ps.readable`. -/
+/-- `src_switch` returning `Edge` preserves `ps.env`, `ps.readable`, and `ps.bars`. -/
 theorem src_switch_env_readable_eq {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps ps' : certcheck_mach.path_check.P} {val : BeamcCore.Opt.ssa.ValId}
@@ -2024,7 +2024,7 @@ theorem src_switch_env_readable_eq {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {arm : Std.U32} {w w' : Std.U64} {t : Std.U32} {a : alloc.vec.Vec Std.U32}
     (h : certcheck_mach.path_check.src_switch ar f px ps val kind cs dflt dargs arm w =
       ok (.Edge t a, ar', ps', w')) :
-    ps'.env = ps.env ∧ ps'.readable = ps.readable := by
+    ps'.env = ps.env ∧ ps'.readable = ps.readable ∧ ps'.bars = ps.bars := by
   have bad : ∀ {c : Std.U8} {a1 : BeamcCore.Opt.ssa_sym.sym.Arena} {p1 : certcheck_mach.path_check.P}
       {d1 : Std.U64}, ok (certcheck_mach.path_check.SrcOut.Bad c, a1, p1, d1) ≠
       ok (certcheck_mach.path_check.SrcOut.Edge t a, ar', ps', w') := fun e => by
@@ -2097,10 +2097,10 @@ theorem src_switch_env_readable_eq {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (st : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node × alloc.vec.Vec Std.U32 × Std.U32 × Bool ×
       certcheck_mach.path_check.P × Std.U64 × Bool × Std.Usize) =>
-      st.2.2.2.2.1.env = ps.env ∧ st.2.2.2.2.1.readable = ps.readable)
+      st.2.2.2.2.1.env = ps.env ∧ st.2.2.2.2.1.readable = ps.readable ∧ st.2.2.2.2.1.bars = ps.bars)
     (fun (r : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node × alloc.vec.Vec Std.U32 × Std.U32 × Bool ×
       certcheck_mach.path_check.P × Std.U64 × Bool) =>
-      r.2.2.2.2.1.env = ps.env ∧ r.2.2.2.2.1.readable = ps.readable)
+      r.2.2.2.2.1.env = ps.env ∧ r.2.2.2.2.1.readable = ps.readable ∧ r.2.2.2.2.1.bars = ps.bars)
     ?_ ?_ _ _ (switch_is_tuple_env_readable ht) hlp
   · rintro ⟨n1, t1, f1, o1, p1, w1, k1, j1⟩ x' I1 step
     dsimp only at step
@@ -2118,7 +2118,7 @@ theorem src_switch_env_readable_eq {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
     obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
     cases ControlFlow.cont.inj (Result.ok_injective step)
-    show p3.env = ps.env ∧ p3.readable = ps.readable
+    show p3.env = ps.env ∧ p3.readable = ps.readable ∧ p3.bars = ps.bars
     by_cases hcn : cd = BeamcCore.CertCheck.ssa_sym.sym.NONE
     · have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteP_t hcn hmid)
       simp only [Prod.mk.injEq] at e
@@ -2213,7 +2213,7 @@ theorem src_term_edge_env_readable_frame {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Are
       have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t hb1 h)
       simp at e
     replace h := BeamcProofs.SsaSym.Ext.iteB_f hb1 h
-    obtain ⟨he, hr⟩ := src_switch_env_readable_eq h
+    obtain ⟨he, hr, -⟩ := src_switch_env_readable_eq h
     exact ⟨by simp [BeamcProofs.SsaSym.Ext.envOf, he], by rw [hr]⟩
   · unfold certcheck_mach.path_check.src_term at h
     obtain ⟨sb, hsb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -3065,7 +3065,7 @@ theorem src_term_edge_notStartRd {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
       have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t hb1 h)
       simp at e
     replace h := BeamcProofs.SsaSym.Ext.iteB_f hb1 h
-    obtain ⟨he, hr⟩ := src_switch_env_readable_eq h
+    obtain ⟨he, hr, -⟩ := src_switch_env_readable_eq h
     simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, he, hr] using h0
 
 /-- Any `src_row` returning `RowOut.Next` (with `takes = false`) preserves `NotStartRd`. -/
