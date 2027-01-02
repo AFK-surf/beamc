@@ -1581,7 +1581,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
             exact Function.update_of_ne (hr_ne r hr) _ _
           · rw [hki6, e6', e5', e4', e3, e2]; rfl
           · rw [hki6, e6', e5', e4', e3, e2]
-            exact heapView_congr rfl (by
+            exact BeamcProofs.RouteB.Checker.CutUnwind.heapView_congr rfl (by
               dsimp [MState.adv, MState.set, MState.setFlags, MState.goto]
               exact Function.update_of_ne (hr_ne P.arch.heapReg (by rw [x86]; decide)) _ _) rfl
           · rw [hki6, e6', e5', e4', e3, e2]; rfl
@@ -1638,7 +1638,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           noFail_op (by rw [opOf, fE, pE, at_g]; exact o4) (fun _ _ h => by cases h)
         have hno_raise : ¬ AtRaise P (R.T.st k'.1) := by
           rintro ⟨_, _, hopr⟩
-          rw [opOf, fE, pE, at_g, o4] at hopr; cases hopr
+          change P.prog.opAt (R.T.st k'.1).func (R.T.st k'.1).m.pc = _ at hopr
+          rw [fE, pE, at_g, o4] at hopr; cases hopr
         have land : Landed R g k k' := by
           refine ⟨?_, fE, by rw [frE], ?_, hno_win⟩
           · exact StubBounds.noStub_boundary (τ := trajOf R) S.prod hin'
@@ -1652,7 +1653,9 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
                 rw [opOf, e5', e4', e3, e2, h1, at_g]; exact oj
               rcases hm_f with hf' | hr'
               · exact noFail_op ho5_m (fun _ _ h => by cases h) hf'
-              · rcases hr' with ⟨_, _, hopr⟩; rw [ho5_m] at hopr; cases hopr
+              · rcases hr' with ⟨_, _, hopr⟩
+                change P.prog.opAt (R.T.st (ir + 5)).func (R.T.st (ir + 5)).m.pc = _ at hopr
+                rw [e5', e4', e3, e2, h1, at_g, oj] at hopr; cases hopr
         have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
           have h := atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk frE
           rwa [show k' = (k'.1, 0) from Prod.ext rfl hk2] at h
@@ -1709,25 +1712,27 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
               by_contra hne
               rcases Nat.lt_or_gt_of_ne hne with hlt' | hgt'
               · have hc := (pass0 ir hki hlt').call
+                change P.tbl.calleeAt P.prog (R.T.st ir).func (R.T.st ir).m.pc = none at hc
                 rw [hsi, hcalS] at hc; cases hc
-              · have htr0 : HasResolverTramp P (R.T.st i0) := ⟨cl.pos, by rw [hsi0]; rfl, by
-                  have : (R.T.st i0).func = g := by rw [hsi0]; exact ft
+              · have htr0 : HasResolverTramp P (R.T.st i0) := ⟨cl.pos, by change (R.T.st i0).m.pc = _; rw [show R.T.st i0 = (trajOf R).st i0 from rfl, hsi0]; rfl, by
+                  have : (R.T.st i0).func = g := by change ((trajOf R).st i0).func = g; rw [hsi0]; exact ft
                   rw [this]; exact htr_p0⟩
-                have atR0 : AtResolver P (R.T.st i0) := by rwa [hsi0, ← hsi]
+                have atR0 : AtResolver P (R.T.st i0) := by
+                  change AtResolver P ((trajOf R).st i0); rw [hsi0, ← hsi]; exact atR
                 by_cases hz0 : (R.T.st (i0 + 1)).m.regs P.arch.retReg = 0
                 · have htrR0 : TrampRaised P R.T.st i0 := ⟨atR0, htr0, hz0⟩
                   have hlt6 : ir < i0 + 6 := by
                     by_contra hge
                     exact nB (i0 + 6) (by omega) (by omega) (.inr (.inr (.inl (.inr ⟨i0, htrR0, rfl⟩))))
                   obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) htrR0 hgt' hlt6
-                  rcases RunBounds.res_call atR.1 hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
+                  rcases RunBounds.res_call atR hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
                     (rcases h5 with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h')
                 · have hr0' : Resolved P R.T.st i0 := ⟨atR0, hz0⟩
                   have hlt4 : ir < i0 + 4 := by
                     by_contra hge
-                    exact nB (i0 + 4) (by omega) (by omega) (.inr (.inr (.inl (.inl ⟨i0, hr0', rfl⟩))))
-                  obtain ⟨-, -, -, opm, hom, h4⟩ := RunBounds.resolver_at (τ := trajOf R) S.prod (hin'.le (by omega)) hr0' hgt' hlt4
-                  rcases RunBounds.res_call atR.1 hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp at h4
+                    exact nB (i0 + 4) (by omega) (by omega) (.inr (.inr (.inl (.inl ⟨i0, hr0', .inl rfl⟩))))
+                  obtain ⟨-, -, -, opm, hom, h4⟩ := MacroWindow.resolver_at (τ := trajOf R) S.prod (hin'.le (by omega)) hr0' hgt' hlt4
+                  rcases RunBounds.res_call atR hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp at h4
             rw [hi_eq]
             exact evs_at R.T hki0 hik0 hin' (fun m hkm hmi => (pass0 m hkm hmi).call)
               (fun m hmi hmk => by
@@ -1768,7 +1773,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
                 (Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k'.1) (restart ar2 st2 cur2)).m).reg q =
                   MachEv.theNonValue := by
           intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H'
-          obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, ownP, ha', BS', -, -, -, -, -, -, htrTP, -, hnmd', hresTy', -, -, -, -, -⟩ :=
+          obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, ownP, ha', BS', -, -, -, -, -, -, htrTP, hnmd', hresTy', -, -, -, -, -⟩ :=
             resolver_pair R0 S hg G K H' hcop hf al8 hnc (hcb_of H') key1 hbif
           have hs' := H'.hs
           have I' := F.table.inv ci hs'
@@ -1854,7 +1859,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
               exact held_core R0 S hg H' ha' BS' (R' := Reads.ofState (asBack (R.T.st k'.1) MachEv.theNonValue (cl.pos.val + 1)).m)
                 hr0' hbar notMap⟩
         exact .returned land (homeCsr P.arch P.prog (asBack (R.T.st k'.1) MachEv.theNonValue (cl.pos.val + 1)))
-          (runs_raised R0 S hg hI H (BeamcProofs.RouteB.Checker.CallResume.notArith_func hcop)
+          (runs_raised (ret := MachEv.theNonValue) R0 S hg hI H (BeamcProofs.RouteB.Checker.CallResume.notArith_func hcop)
             (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop)
             run stop bifRow md safe naX buX threwX nv flX.1 flX.2 ahX modX sameX hev after tgt) ent
       | false =>
