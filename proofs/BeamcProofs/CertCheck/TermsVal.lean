@@ -220,4 +220,41 @@ theorem terms_val_of_finish_barrier {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     · simp at h
   · simp at h
 
+/-- A barrier `tgt_event` only introduces `.Val` nodes into `st2.terms` from `st.terms`
+or from the barrier's `terms` (subset of `res`). -/
+theorem terms_val_of_tgt_event_bar {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {seg : opt_verify.seg.Segment} {st st2 : certcheck_mach.MState}
+    {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor}
+    {step op imm args}
+    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
+    (hov : ar2.overflow = false)
+    {w v : Std.U32} (hw : w ∈ st2.terms.val) (hval : ar2.nodes.val[w.val]? = some (.Val v))
+    (htB : ∀ vals ar1 res terms arB stB psMid psAsp,
+      EventBarrier.BarParts ar seg st ps cur step vals ar1 res terms arB stB cur2 →
+      psMid.src_proj_words.val = [] →
+      certcheck_mach.path_check.apply_src_projs arB stB psMid step = ok (ar2, st2, psAsp) →
+      (∀ t ∈ stB.terms.val, t.val < arB.nodes.val.length) ∧
+      ((∀ t ∈ stB.terms.val, ∀ u, arB.nodes.val[t.val]? = some (.Val u) →
+        (t ∈ st.terms.val ∧ ar.nodes.val[t.val]? = some (.Val u)) ∨ t ∈ res.val))) :
+    (w ∈ st.terms.val ∧ ar.nodes.val[w.val]? = some (.Val v)) ∨
+      ∃ res, w ∈ res.val := by
+  obtain ⟨vals, ar1, res, terms, arB, stB, psMid, psAsp, bp, hpw0, hasp⟩ :=
+    EventBarrier.barParts_of h
+  obtain ⟨htInB, hsubB⟩ := htB vals ar1 res terms arB stB psMid psAsp bp hpw0 hasp
+  have hwB : w ∈ stB.terms.val :=
+    terms_val_of_apply_src_projs hasp hov htInB hpw0 hw hval
+  have hpreB : arB.nodes.val <+: ar2.nodes.val :=
+    (BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp).1
+  have hvalB : arB.nodes.val[w.val]? = some (.Val v) := by
+    have hltB := htInB w hwB
+    cases hg : arB.nodes.val[w.val]? with
+    | none => rw [List.getElem?_eq_none_iff] at hg; omega
+    | some n =>
+      have := BeamcProofs.CertCheck.AddSound.prefix_getElem? hpreB hg
+      rw [hval] at this; cases this; rfl
+  rcases hsubB w hwB v hvalB with h0 | hres
+  · exact .inl h0
+  · exact .inr ⟨res, hres⟩
+
 end BeamcProofs.CertCheck.TermsVal
