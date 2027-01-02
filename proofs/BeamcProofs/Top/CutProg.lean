@@ -248,6 +248,7 @@ structure ProgData (low : BeamcCore.Mach.lower_rt.LowProgram) (mach' : BeamcCore
   dom : ∀ g, g < mach'.functions.val.length → ∀ ci k c, (W g).C ci k = some c → ci.val < (D g).segs.val.length
   calls : ∀ g, g < mach'.functions.val.length → CallsOf (cutCtxOf E p t g (D g)) .LinuxX86_64 (W g)
   cret : ∀ g, (W g).p0.ri.cret.val = MachEv.Arch.x86.retReg
+  rets0 : ∀ g r0, (W g).p0.ri.rets.val[0]? = some r0 → r0.val = MachEv.Arch.x86.retReg
   atoms : ∀ g, g < mach'.functions.val.length → (W g).atoms = alloc.vec.Vec.deref low.atom_table
 
 section
@@ -313,23 +314,42 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     exact ⟨d, w, hd, h1, h2, h3, h4, h5, ha⟩
   -- past the program, function 0's data
   have one' : ∀ g, ∃ (d : CutFnData) (w : SegCalls), w.p0.ri.cret.val = MachEv.Arch.x86.retReg ∧
+      (∀ r0, w.p0.ri.rets.val[0]? = some r0 → r0.val = MachEv.Arch.x86.retReg) ∧
       (g < mach'.functions.val.length → d.Accepts low .LinuxX86_64 mach' certs sigs g ∧ w.mf = d.mf ∧
         w.sigs = sigs ∧ w.arF = d.arP ∧ (∀ ci k c, w.C ci k = some c → ci.val < d.segs.val.length) ∧
         CallsOf (cutCtxOf E p t g d) .LinuxX86_64 w ∧ w.atoms = alloc.vec.Vec.deref low.atom_table) := by
     have cret : ∀ {g : Nat} {d : CutFnData} {w : SegCalls}, CallsOf (cutCtxOf E p t g d) .LinuxX86_64 w →
-        w.p0.ri.cret.val = MachEv.Arch.x86.retReg := by
+        w.p0.ri.cret.val = MachEv.Arch.x86.retReg ∧
+        (∀ r0, w.p0.ri.rets.val[0]? = some r0 → r0.val = MachEv.Arch.x86.retReg) := by
       intro g d w hW
       obtain ⟨ri, hri, hregs⟩ := hW.ri
       simp only [mach.reg_info, BeamcCore.Mach.mach.reg_info, Result.ok.injEq] at hri
       subst hri
-      exact (BeamcProofs.CertCheck.BifCmpEff.x86_conv hregs).1
+      refine ⟨(BeamcProofs.CertCheck.BifCmpEff.x86_conv hregs).1, fun r0 hr0 => ?_⟩
+      unfold mach_verify.segprod.regs_of at hregs
+      obtain ⟨v, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+      obtain ⟨v1, hv1, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+      obtain ⟨v2, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+      obtain ⟨v3, -, hregs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hregs
+      cases Result.ok_injective hregs
+      obtain ⟨w1, hread, hshape⟩ := (BeamcProofs.CertCheck.SegprodGcSite.spec_ok _ _).mp
+        (alloc.slice.Slice.to_vec_spec core.clone.CloneU8 beamc_core.mach.X86_REGS.rets (fun _ _ => rfl))
+      have hv1_eq : v1 = w1 := Result.ok_injective (hv1.symm.trans hread)
+      subst hv1_eq
+      have h0 := congrArg (·[0]?) hshape
+      simp [beamc_core.mach.X86_REGS] at h0
+      rw [hr0] at h0
+      cases h0
+      rfl
     intro g
     by_cases hg : g < mach'.functions.val.length
     · obtain ⟨d, w, h1⟩ := one g hg
-      exact ⟨d, w, cret h1.2.2.2.2.2.1, fun _ => h1⟩
+      have hc' := cret h1.2.2.2.2.2.1
+      exact ⟨d, w, hc'.1, hc'.2, fun _ => h1⟩
     · obtain ⟨d, w, h1⟩ := one 0 pos
-      exact ⟨d, w, cret h1.2.2.2.2.2.1, fun h => absurd h hg⟩
-  choose D W hc hD using one'
+      have hc' := cret h1.2.2.2.2.2.1
+      exact ⟨d, w, hc'.1, hc'.2, fun h => absurd h hg⟩
+  choose D W hc hrets0 hD using one'
   exact ⟨sigs, D, W, hsigs, hnrets, fun g hg => (hD g hg).1, fun g hg => (hD g hg).2.1, fun g hg => (hD g hg).2.2.1,
     fun g hg => (hD g hg).2.2.2.1, fun g hg => (hD g hg).2.2.2.2.1, fun g hg => (hD g hg).2.2.2.2.2.1, hc,
     fun g hg => (hD g hg).2.2.2.2.2.2⟩
@@ -557,7 +577,10 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       cret := fun g => by rw [ha]; exact A.cret g
       next := fun c hc => by
         rw [ht]
-        rcases hc with rfl | rfl | rfl <;> rfl }
+        rcases hc with rfl | rfl | rfl <;> rfl
+      lp := fun g ops hops => lp_of (A.acc g (all g ops hops)) (A.calls g (all g ops hops))
+      rets0 := fun g r0 hr0 => by rw [ha]; exact A.rets0 g r0 hr0
+      retNeHeap := by rw [ha]; decide }
     keep := by rw [ht]; exact MacroEnds.rowKeepsNoExit_abiTable
     exc := exc_abiReal
     exc0 := rfl

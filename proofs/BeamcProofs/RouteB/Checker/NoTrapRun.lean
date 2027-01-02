@@ -58,13 +58,18 @@ theorem stub_stays {st : Nat → MachEv.State World} {k i j : Nat} (h : InStub P
 /-- **Inside a resolver's call, and no boundary since**: still inside. -/
 theorem window_stays {st : Nat → MachEv.State World} {k i j : Nat} (h : InWindow P st i) (hk : k ≤ i)
     (hij : i ≤ j) (no : NoB P st k j) : InWindow P st j := by
-  obtain ⟨i0, h1, h2, hr, h3⟩ := h
-  refine ⟨i0, by omega, ?_, hr, fun ht => ?_⟩
-  · by_contra hc
-    exact no (i0 + 4) (by omega) (by omega) (.inr (.inr (.inl ⟨i0, hr, .inl rfl⟩)))
-  · have := h3 ht
+  rcases h with ⟨i0, h1, h2, hr, h3⟩ | ⟨i0, h1, h2, htr⟩
+  · left
+    refine ⟨i0, by omega, ?_, hr, fun ht => ?_⟩
+    · by_contra hc
+      exact no (i0 + 4) (by omega) (by omega) (.inr (.inr (.inl (.inl ⟨i0, hr, .inl rfl⟩))))
+    · have := h3 ht
+      by_contra hc
+      exact no (i0 + 3) (by omega) (by omega) (.inr (.inr (.inl (.inl ⟨i0, hr, .inr ⟨rfl, ht⟩⟩))))
+  · right
+    refine ⟨i0, by omega, ?_, htr⟩
     by_contra hc
-    exact no (i0 + 3) (by omega) (by omega) (.inr (.inr (.inl ⟨i0, hr, .inr ⟨rfl, ht⟩⟩)))
+    exact no (i0 + 6) (by omega) (by omega) (.inr (.inr (.inl (.inr ⟨i0, htr, rfl⟩))))
 
 /-- **Over the absorbed ops up to position `j`**: `j` is still on them, at no `Trap`, or the run came to where
 they lead, or to an unwinding jump. -/
@@ -233,6 +238,6 @@ theorem noTrap_window {mabi : MachEv.Abi} {s0 : MachEv.State World} (hP : Produc
   intro ht
   have e : op = .Trap := Option.some.inj (ho.symm.trans ht)
   subst e
-  rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h
+  rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h, -⟩ | ⟨_, h⟩ <;> cases h
 
 end BeamcProofs.RouteB.Checker.NoTrapRun

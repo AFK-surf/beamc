@@ -248,7 +248,7 @@ theorem resolver_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
       mach_verify.segprod.const_before W.mf c.pos a1 = ok (some k) ∧ MfaDecode k m fn n ∧
       mach_verify.segprod.xreg_words arX n = ok (.Ok xs, ar1) ∧ Grows ar1 W.arF ∧
       a.kind = .Barrier barOp imm xs roots ∧
-      (imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 fn] ∨
+      ((TailRes W c ∧ imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 fn]) ∨
         (barOp = mach_verify.segprod.B_CALL_BIF ∧
           ∃ own, mach_verify.segprod.resolver_tramp_at c.pA W.mf c.pos = ok own ∧
             imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 fn] ++ if own then [1#u64] else [])) ∧
@@ -268,7 +268,8 @@ theorem resolver_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
     obtain ⟨hk, g, hw⟩ := kind_of_step I hc ha hr h6
     exact ⟨a1, k, m, fn, n, mach_verify.segprod.B_CALL_BIF, imm, xs, roots, c.arB, ar1, h1, h2, h3, h4, h5.trans g, hk,
       .inr ⟨rfl, him⟩, .inl ⟨rfl, hadm⟩, c.pA, r0, rets, ar1, ar2, c.arA, hri, hr0, hrets, by rw [← hw]; exact hcc, hcr, g⟩
-  · have hj := tl (EventTgt.tailRes_of hr (.inl ⟨_, _, hf, hop⟩))
+  · have hT : TailRes W c := EventTgt.tailRes_of hr (.inl ⟨_, _, hf, hop⟩)
+    have hj := tl hT
     rw [hr, hop] at e
     obtain ⟨a1, k, m, fn, n, barOp, h1, h2, -, h3, -, hdisj, -, -, -, xs, imm, roots, ws, _, _, r8, _, _, _, _, _,
       ar1, ar2, ar3, ar4, hr8, hcc, hcr, hx, him, hfw, -, hi, -, -, -, -, -, s0, -⟩ :=
@@ -285,7 +286,7 @@ theorem resolver_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
       have g3 : Grows ar3 W.arF := ((frame_exit_writes_grows hfw).trans (intern_grows' hi)).trans pre
       have g2 : Grows ar2 W.arF := (xreg_words_grows hx).trans g3
       exact ⟨a1, k, m, fn, n, barOp, imm, xs, roots, ar2, ar3, h1, h2, h3, hx, g3,
-        kind_of_skel same.1 (fun _ _ _ h => by cases h), .inl him,
+        kind_of_skel same.1 (fun _ _ _ h => by cases h), .inl ⟨hT, him⟩,
         hdisj.imp_right fun ⟨hb1, _, hb3⟩ => ⟨hb1, hb3⟩,
         { c.pB with resolved := some (m, fn, n), resolver_pos := c.pos }, r8, _, c.arB, ar1, ar2, rfl, hr8, rfl,
         by rw [← hw]; exact hcc, hcr, g2⟩

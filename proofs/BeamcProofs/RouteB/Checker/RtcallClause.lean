@@ -390,6 +390,7 @@ structure BifSite (P : WProg World) (s : MachEv.State World) (ev : Trace) (σ1 :
 loads the non-value. -/
 structure ResolverSite (P : WProg World) (mabi : MachEv.Abi) (s : MachEv.State World) (σ1 : State World) : Prop where
   at_ : AtResolver P s
+  nt : ¬ HasResolverTramp P s
   prop : ∃ ops pcs, PropAfter P s ops pcs ∧ Loads ops pcs 0 ∧
     ∃ r imm, ops[s.m.pc + 1]? = some (.CmpRI r imm) ∧ imm.bv.signExtend 64 = 0
   fold : ¬ StepAt P s.func (s.m.pc + 2)
@@ -619,7 +620,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     obtain ⟨ops, pcs, pa, hload, r, imm, hcmp, himm⟩ := site.prop
     obtain ⟨d, a⟩ := A.absorb T
     exact .inr (.inl (RaiseArm.raiseTo_of run er (UnwindArm.resolver_arm (Stack := Stack) hP hA hRB hE hW CL h0 hz thunk
-      T hg hop he (br he) hfg a rfl site.at_ pa.len pa.code pa.block pa.first pa.quiet pa.callers keep lp below hcmp
+      T hg hop he (br he) hfg a rfl site.at_ site.nt pa.len pa.code pa.block pa.first pa.quiet pa.callers keep lp below hcmp
       himm hload site.fold hz0 site.raised above)))
   · -- a primitive raised
     obtain ⟨sf, hopP⟩ := site.op

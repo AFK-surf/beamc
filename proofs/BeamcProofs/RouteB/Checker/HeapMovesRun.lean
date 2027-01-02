@@ -276,12 +276,14 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
       · exfalso
         obtain ⟨j, rfl, res⟩ := cmpRI_after h0 hz thunk T hin' hf hp.symm hr lp hl
         by_cases z : (τ.st (j + 1)).m.regs P.arch.retReg = 0
-        · have hip : InProp P τ.st (j + 1) := .inr ⟨j, by omega, by omega, res, z⟩
-          rcases Nat.lt_or_ge k (j + 1) with hlt | hge
-          · exact no (j + 1) hlt (by omega) (.inr (.inr (.inr (.inl hip))))
-          · obtain rfl : k = j + 1 := by omega
-            exact np hip
-        · exact outW (j + 1) hki (by omega) ⟨j, by omega, by omega, ⟨res, z⟩, fun _ => by omega⟩
+        · by_cases htr : HasResolverTramp P (τ.st j)
+          · exact outW (j + 1) hki (by omega) (.inr ⟨j, by omega, by omega, ⟨res, htr, z⟩⟩)
+          · have hip : InProp P τ.st (j + 1) := .inr ⟨j, by omega, by omega, res, z, htr⟩
+            rcases Nat.lt_or_ge k (j + 1) with hlt | hge
+            · exact no (j + 1) hlt (by omega) (.inr (.inr (.inr (.inl hip))))
+            · obtain rfl : k = j + 1 := by omega
+              exact np hip
+        · exact outW (j + 1) hki (by omega) (.inl ⟨j, by omega, by omega, ⟨res, z⟩, fun _ => by omega⟩)
     · exact (noB (tail_of hP h0 hz hin' thunk F.code hf (I.ok _ _ hc) tl)).elim
     · exact (ne c1 d hc ed).elim
   refine ⟨mv, body, fun c1 d hc ed => ?_⟩
@@ -385,11 +387,19 @@ theorem window_keep {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State Wor
   simp only [MachEv.Prog.opAt, hops, Option.bind_eq_bind, Option.bind_some] at ho
   rw [hop] at ho
   cases ho
-  rcases h with ⟨a, v, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨f, rfl⟩
+  rcases h with ⟨a, v, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨f, rfl⟩ | ⟨_, rfl⟩ | ⟨r, v, rfl, hrne⟩ | ⟨_, rfl⟩
   · exact ncmp _ _ rfl
   · exact dat.1
   · exact dat.1
   · exact dat.2.2 _ rfl
+  · exact dat.1
+  · cases step with
+    | movRI h' =>
+      rw [hop] at h'
+      cases h'
+      exact keep (by simp [MState.adv, MState.set, Function.update_of_ne hrne.symm])
+    | _ => simp_all
+  · exact dat.1
 
 /-- **After an iteration that leaves it running** the walk is at the accepted path's next step, and has one. -/
 theorem tgtAt_after {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}

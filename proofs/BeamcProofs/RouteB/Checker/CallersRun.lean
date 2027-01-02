@@ -127,7 +127,7 @@ theorem stepAt_call (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat} 
     · rcases hl.2.2.2.2.2 _ _ h with h | h <;> cases h
   · obtain ⟨-, op', ho, h⟩ := window_op hP hin h
     obtain rfl := Option.some.inj (ho.symm.trans hop)
-    rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;>
+    rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h, -⟩ | ⟨_, h⟩ <;>
       (have h' := h
        rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h'.symm.trans h)
 

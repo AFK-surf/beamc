@@ -149,6 +149,7 @@ theorem tgtPc_eventAt (htbl : P.tbl = MachEv.abiTable P.arch thunkOfLinear unpac
     (spR : c.pB.ri.sp.val = (P.X g).arch.spReg) (ctxR : c.pB.ri.ctx.val = (P.X g).arch.ctxReg)
     (nc : ∀ f n, c.op = .CallFunc f n → P.tbl.thunkOf f.val ≠ none)
     (np : ¬ InProp P τ.st k')
+    (nt : ∀ i, k ≤ i → i < k' → (τ.st i).m.pc = c.pos.val → ¬ HasResolverTramp P (τ.st i))
     (xa : (∃ n, c.op = .CallRt .ApplyMfa n ∨ c.op = .CallRt .ApplyFun n) ∨
         (∃ f n, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f ∧ c.op = .CallFunc f n) →
       ∀ i, k' = i + 4 → Resolved P τ.st i → (τ.st i).func = g → (τ.st i).m.pc = c.pos.val →
@@ -159,7 +160,7 @@ theorem tgtPc_eventAt (htbl : P.tbl = MachEv.abiTable P.arch thunkOfLinear unpac
     TgtPc (P.X g) (P.W g) pin ci (τ.st k') y' :=
   EventTgt.tgtPc_event h0 hz hP T Sh hg F A hrc hrh RO CL (fun f hf => packed_linear (by rw [htbl] at hf; exact hf))
     hlt hlen hin hB nB R hs ht S sf spR ctxR nc (fun _ h => next_of htbl T hs S.call h)
-    (fun _ h1 h2 _ hr => returned_of_np nB np h1 h2 hr) xa stub
+    (fun i h1 h2 hp hr => returned_of_np nB np h1 h2 hr (nt i h1 h2 hp)) xa stub
 
 end Run
 

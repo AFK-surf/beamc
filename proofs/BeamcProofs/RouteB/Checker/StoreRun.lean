@@ -306,26 +306,30 @@ variable {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World}
 theorem window_not_exit (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat} (hin : InLen τ.len j)
     (hw : InWindow P τ.st j) (f : U32) : P.prog.opAt (τ.st j).func (τ.st j).m.pc ≠ some (.FrameExit f) := by
   intro ho
-  obtain ⟨i, hij, hj4, hr, ht⟩ := hw
-  obtain ⟨-, hf, hp, op, ho', h⟩ := resolver_at hP hin hr hij hj4
-  have eop : op = .FrameExit f := Option.some.inj (ho'.symm.trans ho)
-  subst eop
-  have h3 : j = i + 3 := by
-    rcases h with ⟨-, _, _, e⟩ | ⟨-, _, e⟩ | ⟨h, -⟩
-    · cases e
-    · cases e
-    · exact h
-  obtain ⟨⟨hcal, q, hq, hsh⟩, -⟩ := hr
-  rcases hsh with hsh | hsh
-  · obtain ⟨l, n, -, -, h4⟩ := resolver_ops hsh
-    rw [hf, hp, hq] at ho
-    cases hfun : P.prog.funcs[(τ.st i).func]? with
-    | none => simp [MachEv.Prog.opAt, hfun] at ho
-    | some ops =>
-      rw [opAt_of hfun, hP.ops _ _ hfun, show q.val + (j - i) = q.val + 3 by omega, h4] at ho
-      cases ho
-  · have := ht ⟨q, hq, hsh⟩
-    omega
+  rcases hw with ⟨i, hij, hj4, hr, ht⟩ | ⟨i, hij, hj6, htr⟩
+  · obtain ⟨-, hf, hp, op, ho', h⟩ := resolver_at hP hin hr hij hj4
+    have eop : op = .FrameExit f := Option.some.inj (ho'.symm.trans ho)
+    subst eop
+    have h3 : j = i + 3 := by
+      rcases h with ⟨-, _, _, e⟩ | ⟨-, _, e⟩ | ⟨h, -⟩
+      · cases e
+      · cases e
+      · exact h
+    obtain ⟨⟨hcal, q, hq, hsh⟩, -⟩ := hr
+    rcases hsh with hsh | hsh
+    · obtain ⟨l, n, -, -, h4⟩ := resolver_ops hsh
+      rw [hf, hp, hq] at ho
+      cases hfun : P.prog.funcs[(τ.st i).func]? with
+      | none => simp [MachEv.Prog.opAt, hfun] at ho
+      | some ops =>
+        rw [opAt_of hfun, hP.ops _ _ hfun, show q.val + (j - i) = q.val + 3 by omega, h4] at ho
+        cases ho
+    · have := ht ⟨q, hq, hsh⟩
+      omega
+  · obtain ⟨-, op, ho', h⟩ := MacroWindow.tramp_at hP hin htr hij hj6
+    have eop : op = .FrameExit f := Option.some.inj (ho'.symm.trans ho)
+    subst eop
+    rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h, -⟩ | ⟨_, h⟩ <;> cases h
 
 /-- **At the walk's position a `FrameExit` is followed by the op that ends the activation** (`ends_after_exit`, or a tail
 resolver's own four ops). -/
@@ -558,7 +562,7 @@ theorem store_run (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row s
     obtain ⟨-, op, ho, h⟩ := window_op S.prod (hin.le hj) nW
     have eop : op = .Store r bs off := Option.some.inj (ho.symm.trans hop)
     subst eop
-    rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h
+    rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h, -⟩ | ⟨_, h⟩ <;> cases h
   rcases here_followed b S hin hj run H nS nW with ⟨g, h⟩ | h
   · have hg := h.1
     exact store_at_body (S.facts g hg) (S.fn g hg) (G g hg) cs x86 (frame g hg) h R.frames R.probe R.up R.heap.sep

@@ -369,7 +369,7 @@ theorem b_check {st : Nat → MachEv.State World} {k : Nat} {r : U8} {imm : I32}
 
 /-- **After a packed resolver whose builtin raised** (RAISE-RESOLVER). `fold`: the producer goes over the check. -/
 theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k + 1)) (hr : AtResolver P (R.T.st k))
-    (hz : (R.T.st (k + 1)).m.regs P.arch.retReg = 0)
+    (hz : (R.T.st (k + 1)).m.regs P.arch.retReg = 0) (nt : ¬ HasResolverTramp P (R.T.st k))
     (fold : ¬ StepAt P (R.T.st k).func ((R.T.st k).m.pc + 2))
     (hL : L ∈ P.ulens) (hu : unwW P mabi L 0 σs (R.T.st (k + 1))) : R.UnwPos L 0 (k + 1) := by
   have hr' := hr
@@ -398,7 +398,7 @@ theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k 
     simp [MachEv.Prog.opAt, hops]
   refine unwPos_check hP hA hRB hE hW cl lp below (r := (P.W (R.T.st k).func).p0.ri.cret) (imm := 0#i32) (l := l)
     ?_ (by omega) ?_ ?_
-    (fun _ => .inr (.inr (.inr (.inl (.inr ⟨k, by omega, by omega, hr, hz⟩))))) hL hu
+    (fun _ => .inr (.inr (.inr (.inl (.inr ⟨k, by omega, by omega, hr, hz, nt⟩))))) hL hu
   · show P.prog.opAt _ _ = _
     rw [hfn, hpc, at_, hq]
     exact h1

@@ -150,6 +150,15 @@ theorem not_bifRaised {P : WProg World} {st : Nat → MachEv.State World} {i : N
   rw [e] at hv
   exact FullRepr.not_theNonValue hv
 
+/-- The state is at a packed resolver with a cold trampoline (`resolver_tramp_at`). -/
+def HasResolverTramp (P : WProg World) (s : MachEv.State World) : Prop :=
+  ∃ q : Usize, s.m.pc = q.val ∧
+    BeamcCore.CertCheck.mach_verify.segprod.resolver_tramp_at (P.W s.func).p0 (P.W s.func).mf q = ok true
+
+/-- A packed resolver with a cold trampoline whose builtin raised (`r0 = 0`). -/
+def TrampRaised (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Prop :=
+  AtResolver P (st i) ∧ HasResolverTramp P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
+
 /-- **Position `j` is in propagation code the run entered by an unwinding jump** or by a builtin's call that raised:
 from the landing on, every step is a propagation op; or it is at the check after a packed resolver whose builtin raised
 (it returned `0`; the check's `CmpRI` is no producer call, and its `Jcc` is the unwinding jump; RAISE-RESOLVER). -/
@@ -157,7 +166,8 @@ def InProp (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop 
   (∃ i, i < j ∧ (UnwindJump P (st i) ∨ BifRaised P st i) ∧ ∀ m, i < m → m < j →
     ∃ ops, P.prog.funcs[(st m).func]? = some ops ∧ (st (m + 1)).func = (st m).func ∧
       RunOp P.arch P.prog (st m).func ops (st m).m.pc (st (m + 1)).m.pc) ∨
-  ∃ i, i < j ∧ j ≤ i + 2 ∧ AtResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
+  ∃ i, i < j ∧ j ≤ i + 2 ∧ AtResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0 ∧
+    ¬ HasResolverTramp P (st i)
 
 /-- The state is at the resolver of a tail call (`tail_mfa_at`: `FrameExit`, `TailJmpInd` after the
 failure check). -/
@@ -170,13 +180,15 @@ def Resolved (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Pro
   AtResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg ≠ 0
 
 /-- **Position `j` is inside a resolver's call**: no walk position corresponds to it (up to the
-`CallInd`, or in a tail call up to the `FrameExit`). -/
+`CallInd`, or in a tail call up to the `FrameExit`, or through a cold trampoline up to `Label l_chk`). -/
 def InWindow (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
-  ∃ i, i < j ∧ j < i + 4 ∧ Resolved P st i ∧ (AtTailResolver P (st i) → j < i + 3)
+  (∃ i, i < j ∧ j < i + 4 ∧ Resolved P st i ∧ (AtTailResolver P (st i) → j < i + 3)) ∨
+  (∃ i, i < j ∧ j < i + 6 ∧ TrampRaised P st i)
 
 /-- **A resolver's call is done at `j`.** -/
 def AfterWindow (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
-  ∃ i, Resolved P st i ∧ (j = i + 4 ∨ (j = i + 3 ∧ AtTailResolver P (st i)))
+  (∃ i, Resolved P st i ∧ (j = i + 4 ∨ (j = i + 3 ∧ AtTailResolver P (st i)))) ∨
+  (∃ i, TrampRaised P st i ∧ j = i + 6)
 
 /-- **The state is at an op that ends its activation.** -/
 def AtEnd (P : WProg World) (s : MachEv.State World) : Prop :=
@@ -223,12 +235,12 @@ theorem b_of_unwind {P : WProg World} {st : Nat → MachEv.State World} {i : Nat
   .inr (.inr (.inr (.inl (.inl ⟨i, Nat.lt_succ_self i, .inl h, fun m h1 h2 => by omega⟩))))
 
 /-- **A resolver met on the way to the next boundary `k'` returned**, when `k'` is in no propagation code: after one
-whose builtin raised the next state is a boundary, in the code. -/
+whose builtin raised the next state is a boundary, in the code (when it has no cold trampoline). -/
 theorem returned_of_np {P : WProg World} {st : Nat → MachEv.State World} {k k' i : Nat}
     (nB : ∀ j, k < j → j < k' → ¬ B P st j) (np : ¬ InProp P st k') (h1 : k ≤ i) (h2 : i < k')
-    (hr : AtResolver P (st i)) : (st (i + 1)).m.regs P.arch.retReg ≠ 0 := by
+    (hr : AtResolver P (st i)) (nt : ¬ HasResolverTramp P (st i)) : (st (i + 1)).m.regs P.arch.retReg ≠ 0 := by
   intro z
-  have h : InProp P st (i + 1) := .inr ⟨i, Nat.lt_succ_self i, by omega, hr, z⟩
+  have h : InProp P st (i + 1) := .inr ⟨i, Nat.lt_succ_self i, by omega, hr, z, nt⟩
   rcases Nat.lt_or_eq_of_le (Nat.succ_le_of_lt h2) with h3 | rfl
   · exact nB (i + 1) (by omega) h3 (.inr (.inr (.inr (.inl h))))
   · exact np h

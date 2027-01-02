@@ -116,7 +116,7 @@ include lp below
 
 /-- **A resolver that raised** (RAISE-RESOLVER), at the resolver's call. `fold`: the producer goes over
 the check; `hload`: the block loads the non-value. -/
-theorem resolver_lands {r : U8} {imm : I32} (hr : AtResolver P (R.T.st i))
+theorem resolver_lands {r : U8} {imm : I32} (hr : AtResolver P (R.T.st i)) (nt : ¬ HasResolverTramp P (R.T.st i))
     (hcmp : ops[(R.T.st i).m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0)
     (hload : Loads ops pcs 0) (fold : ¬ StepAt P (R.T.st i).func ((R.T.st i).m.pc + 2))
     (hz : mabi.excClassOf 0 = none) (hraised : RowRaises P mabi (P.tbl.row c) σs (R.T.st i))
@@ -127,7 +127,7 @@ theorem resolver_lands {r : U8} {imm : I32} (hr : AtResolver P (R.T.st i))
   obtain ⟨hz0, e, trs, g, he, hs, hu⟩ := unwW_entry_applyMfa hops hpc h0 (fun l' h => by rw [hcmp] at h; cases h)
     (fun a imm' h => by rw [hcmp] at h; cases h; exact himm) hload hpend hfr hres hk hz hrow hraised
   exact ⟨by rw [preOf_of_raisesFrom hs]; exact he.symm, contract_unwind hP hL hu
-    (unwPos_resolver hP hA hRB hE hW cl lp below hin hr hz0 fold hL hu) land⟩
+    (unwPos_resolver hP hA hRB hE hW cl lp below hin hr hz0 nt fold hL hu) land⟩
 
 /-- **A primitive that raised**, at its call: it answers `0` as a resolver does, and `site` says its check is folded. -/
 theorem prim_lands {r : U8} {imm : I32} {sf : U32}
