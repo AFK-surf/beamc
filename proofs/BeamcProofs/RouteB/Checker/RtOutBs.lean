@@ -245,12 +245,12 @@ theorem bsStart_factsKept (R0 : BeamcProofs.SsaSym.W.Reads)
     {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
     {a : opt_verify.seg.SymStep} {immA : alloc.vec.Vec U64}
     {argsA : alloc.vec.Vec U32} {rootsA : alloc.vec.Vec opt_verify.seg.Loc}
-    (hstp : seg.steps.val[cur.step.val]? = some a)
+    (hstp : seg.steps.val[step.val]? = some a)
     (hkA : a.kind = .Barrier mach_verify.segprod.B_BS_START immA argsA rootsA)
     (hte : certcheck_mach.path_check.tgt_event ar seg st psT cur
       (.Barrier step mach_verify.segprod.B_BS_START imm args) =
         ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
-    (hsrt : st.mem.val.Sorted) :
+    (hsrt : BeamcProofs.CertCheck.BarrierSorted.Sorted st.regs.val) :
     BeamcProofs.CertCheck.FactDefs.FactsKept st st2 := by
   obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
   obtain ⟨st1', hfin, cs', hcs'⟩ := bp.2.2.2.1
