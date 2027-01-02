@@ -1052,7 +1052,7 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     rw [hr, hcop] at eqc
     have hrA := (BeamcProofs.CertCheck.SegprodTrace.one_op_applyFun_step eqc).1
     have hres : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true :=
-      resolver_call_at_congr (ok'.pb.2.trans (one_op_ext cl.eq).rest) hrA
+      resolver_call_at_congr ok'.pb.2 hrA
     obtain ⟨l, n1, o1, o2, o3⟩ := MacroWindow.resolver_ops hres
     have up1 : dep g (cl.pos.val + 1) = true := by
       have u3 := cs.run.depth.callInd _ _ _ _ ((opP _).trans o3)
@@ -1066,15 +1066,13 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
         have hqp : q' = cl.pos := UScalar.eq_of_val_eq hq'.symm
         rw [hqp] at hrh
         obtain ⟨-, l1, -, -, -, hjcc, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hrh
-        have hjcc' : (P.W g).mf.ops.val[cl.pos.val + 2]? = some (.Jcc .Eq l1) := by
-          rw [← hqp]; exact hjcc
-        rw [o2] at hjcc'
-        cases Option.some.inj hjcc'
+        rw [o2] at hjcc
+        cases Option.some.inj hjcc
         have hpb := BeamcProofs.RouteB.Checker.ResolverTgt.resolver_prop hres o2
         have hlp0 : LP (P.W g).mf (P.W g).p0.label_pos := by
           rw [← ok'.pb.2.labelPos]; exact ok'.pb.1
         exact BeamcProofs.RouteB.Checker.RtOutResolver.not_prop_of_resolver_handler_call hrh
-          (by rw [hqp]; exact o2) hlp0 F.table.below F.table.uniq hpb) X src hn hcalS sat hz)
+          o2 hlp0 F.table.below F.table.uniq hpb) X src hn hcalS sat hz)
       fun q hq hkq => ?_
     obtain ⟨trs, pr, e, tn, rz, eff⟩ : ∃ (trs : Trace) (pr : Process World) (e : Exception), e.stacktrace = .nil ∧
         RaisesFrom P.runtime P.code σ1 trs e { σ1 with process := pr } ∧
@@ -1547,7 +1545,7 @@ theorem enter_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : R
   rw [hr, hcop] at e
   have hrA := (BeamcProofs.CertCheck.SegprodTrace.one_op_applyFun_step e).1
   have hres : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true :=
-    resolver_call_at_congr (ok'.pb.2.trans (one_op_ext cl.eq).rest) hrA
+    resolver_call_at_congr ok'.pb.2 hrA
   obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops hres
   obtain ⟨d, ab⟩ := A.absorb F.table
   have CL := cutLabels_of (S.facts g hg) F.entry

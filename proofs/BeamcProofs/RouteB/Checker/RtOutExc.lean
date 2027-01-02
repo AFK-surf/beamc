@@ -3347,18 +3347,28 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         exact BeamcProofs.RouteB.Checker.RetSiteOf.retSite_of F.table hg nx K cl.atOp
           (.inl ⟨.Prim, n0, hcop, .inr trivial⟩) st
       · rintro ⟨q, hq, hres⟩
-        have hqp : q.val = cl.pos.val := hq.symm
         have hfn : (movePc (R.T.st k.1) cl.pos.val).func = g := fk
         rw [hfn] at hres
-        obtain ⟨-, l1, -, -, -, hjcc, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
-        rw [hqp] at hjcc
-        have := K.jcc.symm.trans hjcc
-        cases this
-        have ok' := (F.table.inv ci A.bar.1).ok _ _ A.call
-        have hlp0 := ok'.pb.1
-        rw [ok'.pb.2.labelPos] at hlp0
-        exact BeamcProofs.RouteB.Checker.RtOutResolver.not_prop_of_resolver_handler_call hres
-          (by rw [hqp]; exact K.jcc) hlp0 F.table.below F.table.uniq K.prop
+        rcases hq with hq | hq
+        · have hqp : q.val = cl.pos.val := by
+            have hpc : (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val := rfl
+            omega
+          obtain ⟨-, l1, -, -, -, hjcc, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
+          rw [hqp] at hjcc
+          have := K.jcc.symm.trans hjcc
+          cases this
+          have ok' := (F.table.inv ci A.bar.1).ok _ _ A.call
+          have hlp0 := ok'.pb.1
+          rw [ok'.pb.2.labelPos] at hlp0
+          exact BeamcProofs.RouteB.Checker.RtOutResolver.not_prop_of_resolver_handler_call hres
+            (by rw [hqp]; exact K.jcc) hlp0 F.table.below F.table.uniq K.prop
+        · have hqp : cl.pos.val = q.val + 4 := by
+            have hpc : (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val := rfl
+            omega
+          obtain ⟨-, _, l_chk, _, _, _, _, _, _, hlbl, -⟩ :=
+            BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hres
+          rw [← hqp, cl.atOp, hcop] at hlbl
+          cases hlbl
     -- extract RowSem.holds .prim
     have hholds := sat
     unfold MachEv.RowSat at hholds
