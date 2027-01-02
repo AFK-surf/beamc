@@ -2674,19 +2674,21 @@ theorem prim_bo_row_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       have h1 : NotStartRd ps1 v := by
         simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp1] using h0
       cases o with
-      | none =>
-        have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-        rw [← e.2.2.1]; exact h1
-      | some _ =>
-        obtain ⟨⟨_, ar3, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      | none => simp at h
+      | some x =>
+        obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         split at h
-        · simp at h
-        · obtain ⟨ps2, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        · obtain ⟨⟨j, ar3, w1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          change (if ar3.overflow = true then _ else _) = _ at h
           split at h
-          · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-            have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
-            rw [← e.2.2.1]; exact hloop _ _ _ hl h1
           · simp at h
+          · split at h
+            · obtain ⟨ps2, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              have e := Result.ok_injective h
+              simp only [Prod.mk.injEq] at e
+              rw [← e.2.2.1]; exact hloop _ _ _ hl h1
+            · simp at h
+        · simp at h
 
 /-- `JoinShape` preserves `NotStartRd` for every value `v` (every cleared entry also has
 `readable[v] ≠ some true`). -/
