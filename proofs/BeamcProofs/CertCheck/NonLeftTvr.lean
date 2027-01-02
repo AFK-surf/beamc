@@ -1479,7 +1479,7 @@ theorem blkRun_readable_eq {f : BeamcCore.Opt.ssa.SsaFunction}
         simp only [Prod.mk.injEq] at hye
         obtain ⟨-, -, -, rfl, -⟩ := hye
         have hadd := UScalar.add_equiv kx 1#usize
-        rw [hky] at hadd; simp at hadd; omega
+        rw [hky] at hadd; simp at hadd; dsimp only at ihy ⊢; omega
     have hle0 := hmono _ _ hpre
     have hnt : takes = false := by
       cases takes
