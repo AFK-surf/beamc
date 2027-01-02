@@ -1166,11 +1166,12 @@ private theorem atBarrier_of_pairsAt {X : CutCtx World} {pi ci : Std.Usize}
           exact .inl ⟨k'.val, ins, key, hins', at1.pc, hkey, hnas, hnfs⟩
       · subst hins_eq
         have hbk : ∃ key, certcheck_mach.path_check.barrier_key (.CallBif dst m fn bargs exc) = ok (some key) := by
-          refine ⟨_, ?_⟩
           unfold certcheck_mach.path_check.barrier_key
           simp only [hexc, bind_ok]
-          unfold mach_verify.segprod.bif_imm alloc.vec.CloneVec.clone
-          simp [alloc.vec.Vec.from_elem]
+          obtain ⟨v, hv⟩ := show ∃ v, mach_verify.segprod.bif_imm m fn (ssa_sym.sym.NONE != ssa_sym.sym.NONE) = ok v from
+            ⟨_, by unfold mach_verify.segprod.bif_imm; simp [alloc.vec.Vec.from_elem]⟩
+          rw [hv]; simp only [bind_ok]
+          exact ⟨(certcheck_mach.path_check.B_CALL_BIF, v, bargs), by simp [alloc.vec.CloneVec.clone]⟩
         obtain ⟨key, hkey⟩ := hbk
         exact .inl ⟨k'.val, .CallBif dst m fn bargs exc, key, hins', at1.pc, hkey, rfl, rfl⟩
   · exact .inr ⟨by rw [at1.pc, hidx], hterm⟩
@@ -1414,8 +1415,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                 exact this
               obtain ⟨hb_eq, hk_eq⟩ := BeamcProofs.CertCheck.CutWalk.pos_uniq hsb0 hMb
                 (Nat.le_of_lt (by rw [ek0]; exact hklt)) (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hMk).1) hpc_eq
-              rw [hb_eq] at hMk
-              exact hnoEdge sb insM eM hsb0 (by rwa [hk_eq]) hMe
+              exact hnoEdge sb insM eM hsb0 (by rwa [← hb_eq, ← hk_eq]) hMe
             · obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hsR hs0
               have hrcR := BeamcProofs.CertCheck.CutWalk.raised_call_exc (hpc := hpc) (hpx := hpx) hA hs0 h1R h2R hraisR
               have ⟨sideR, aliveLtR⟩ := cutEnv_side S.lk S.lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi ar0 w0)
