@@ -1253,7 +1253,7 @@ private theorem results_named_taken_no_val {ar : BeamcCore.Opt.ssa_sym.sym.Arena
   intro x hx v hv
   unfold certcheck_mach.path_check.results_named at h
   simp only [↓reduceIte] at h
-  obtain ⟨k, hk⟩ := BeamcProofs.CertCheck.SrcRaised.all_fresh_spec h x hx
+  obtain ⟨k, hk⟩ := BeamcProofs.CertCheck.CutWalk.all_fresh_spec h x hx
   rw [hk] at hv; cases hv
 
 /-- `clear_defs` only mutates `env` and `readable`, leaving `bars` and `next_bar` unchanged. -/
@@ -1518,7 +1518,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
           (by simpa using r1) hklt runs ho_sr
       exact liftAsp_of_barrier_row R0 S hA ct ht hpc hpx hsg hi fa2 hne_fb hmem (by rw [ho_sr, e_sr])
         (fun hl0f hnoEdge => by
-          rcases key with keyP | ⟨_, hexOrR⟩
+          rcases key with ⟨keyP, _⟩ | ⟨_, hexOrR⟩
           · rcases keyP arS0 psS0 wS0 hs0 with ⟨b1, k1', arS1, psS1, Es1, σp1, lag1, sy1, hnp1', hmod1, hpc1, env1, envT1, hlit1, hnames1, ⟨link1, vin1⟩, hnd1, pend1, eps1, reach1, safe1⟩ |
               ⟨_, bu, sbL, arZ, arS1, psZ, psS1, arm, wL, wL', rs, rL, Es1, hbu, ⟨hrowsL, hlt_termL, -⟩, htermL, hrsL,
                 g5, g6, -, -, -, g10, -, -, -, envT1, hlit1, ⟨link1, vin1⟩, hnd1, pend1, eps1, safe1, hnames1, hpcL, -⟩
