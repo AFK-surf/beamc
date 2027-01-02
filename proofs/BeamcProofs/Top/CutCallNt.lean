@@ -261,7 +261,7 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       obtain ⟨b, hb, htr⟩ := (bind_eq_ok _ _ _).mp htr
       cases b with
       | true =>
-        obtain ⟨_, _, _, _, _, h0, -⟩ := trampShapeAt_inv hb
+        obtain ⟨_, _, _, _, _, _, -, h0, -⟩ := trampShapeAt_inv hb
         rw [deref_val, hop] at h0; cases h0
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte] at htr
@@ -270,7 +270,7 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
           exact ⟨i, by have e := UScalar.sub_equiv q 3#usize; rw [hi] at e; omega, htr⟩
         · simp at htr
     obtain ⟨pos, hpos, hsh⟩ := htr_pos
-    obtain ⟨_, _, _, l_chk, target, -, -, -, h3, h4, ⟨op5, h5, hcmp⟩, h6, hnp⟩ := trampShapeAt_inv hsh
+    obtain ⟨_, _, _, _, l_chk, target, -, -, -, -, h3, h4, ⟨op5, h5, hcmp⟩, h6, hnp⟩ := trampShapeAt_inv hsh
     rw [deref_val] at h3 h4 h5 h6
     have hg := (List.getElem?_eq_some_iff.mp hmf).1
     obtain ⟨ri, hri, hcret_eq⟩ := C.reg
@@ -386,14 +386,14 @@ theorem applyMfa_checked (h : certcheck_mach.path_check.check_program_cut low .L
     obtain ⟨b, hb, htr⟩ := (bind_eq_ok _ _ _).mp htr
     cases b with
     | true =>
-      obtain ⟨_, _, _, _, _, h0, -⟩ := trampShapeAt_inv hb
+      obtain ⟨_, _, _, _, _, _, -, h0, -⟩ := trampShapeAt_inv hb
       rw [deref_val, hop] at h0
       rcases hres with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> cases h0
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at htr
       split at htr
       · obtain ⟨i, hi, htr⟩ := (bind_eq_ok _ _ _).mp htr
-        obtain ⟨_, _, _, _, _, -, -, -, h3, -⟩ := trampShapeAt_inv htr
+        obtain ⟨_, _, _, _, _, _, -, -, -, -, h3, -⟩ := trampShapeAt_inv htr
         have hi3 : i.val + 3 = q.val := by
           have e := UScalar.sub_equiv q 3#usize; rw [hi] at e; omega
         rw [hi3, deref_val, hop] at h3
