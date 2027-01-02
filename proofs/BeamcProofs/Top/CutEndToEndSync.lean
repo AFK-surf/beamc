@@ -15551,7 +15551,7 @@ theorem atSyncChain_segment_prefix_to_call_drain
           AtSyncChain (LiftVertical.project p) m.currentModule m.frame.point.pc)) := by
   induction hseg with
   | nil t => exact Or.inl ⟨rfl, rfl, rfl, hc⟩
-  | @cons a b c n head tail hstep hrest ih =>
+  | @cons a head b n tail t' hstep hrest ih =>
     cases hc with
     | @call pc hcall =>
       have hcs : isSyncCallSite (LiftVertical.project p) a := by
@@ -15578,7 +15578,7 @@ theorem atSyncChain_segment_prefix_to_call_drain
           cases p with
           | reference code =>
             obtain ⟨_, _, hs1, _, _, _, _, _, _⟩ :=
-              erasableCheck_fullSsa_drain (s := a) h0 her [] a.process.world
+              erasableCheck_fullSsa_drain (runtime := runtime) (s := a) h0 her [] a.process.world
             change FullSsa.step runtime code a = .blocked ev' b' at hs
             rw [hs] at hs1; cases hs1
           | extended tables blocks =>
