@@ -742,8 +742,8 @@ theorem SmfExecAt.step_pure_def
     refine ⟨blk, b, σ', hb1, hb2, hm', ?_, hsafe', ?_⟩
     · rw [hidx]; rwa [hblk_bang] at hpc'
     · rw [hregs']
-      exact RegsAgreeSmf.write_single_def (smf := sm) hdefs hloop hagree'
-        (write_single_def_hit hdefs hlt hloop) hval hslot
+      exact RegsAgreeSmf.write_single_def (smf := sm) (smf' := { sm with env := env' }) hdefs hloop hagree'
+        (write_single_def_hit (smf' := { sm with env := env' }) hdefs hlt hloop) hval hslot
 
 /-- Unconditional `Jump` step preserving `SmfExecAt`.
 Combines `gather_args_spec`, `write_params_spec`, and `RegsAgreeSmf.write_params`. -/
@@ -1389,7 +1389,7 @@ theorem advance_smf_after_branch_loop0_denote
     (ht0 : TagsSound ar st0 ev st.tags.val)
     (hz0 : SizesSound ar st0 ev st.sizes.val)
     (hstep : ∀ a s sm (blk : Std.U32) b ins r a' s' sm',
-      ar.nodes.val <+: a'.nodes.val →
+      ar.nodes.val <+: a.nodes.val →
       a.nodes.val.length ≤ 2 ^ 20 →
       (BeamcProofs.SsaSym.Ext.absArena a).WF →
       s.terms = st0.terms → s.raw = st0.raw →
@@ -1523,7 +1523,7 @@ theorem advance_smf_after_branch_loop0_denote
                     · have hr := ControlFlow.cont.inj (Result.ok_injective step)
                       obtain ⟨rfl, rfl, rfl, -⟩ := Prod.mk.inj hr
                       exact ⟨hpre.trans hp', htm', hraw', ht', hz', hden'.done_true,
-                        fun hd => by cases hd, fun hd _ => by cases hd, hen'.trans henl⟩
+                        (fun hd => by cases hd), (fun hd _ => by cases hd), hen'.trans henl⟩
                     · have hr := ControlFlow.cont.inj (Result.ok_injective step)
                       obtain ⟨rfl, rfl, rfl, -⟩ := Prod.mk.inj hr
                       exact ⟨hpre.trans hp', htm', hraw', ht', hz', hden', hidx', fun hd _ => hsw' hd, hen'.trans henl⟩
@@ -1725,12 +1725,10 @@ theorem advance_smf_after_branch_loop0_denote
                 rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩
                 · rw [bind_eq_ok] at step; obtain ⟨steps1, -, step⟩ := step
                   rw [bind_eq_ok] at step; obtain ⟨ins, -, step⟩ := step
-                  cases ins <;>
-                    (repeat' first
-                      | (cases (Result.ok_injective step))
-                      | (rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩)
-                      | (obtain ⟨_, _, -, step⟩ := bind_ok_2 step)
-                      | (rw [bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step))
+                  obtain ⟨_, _, _, _, -, step⟩ := bind_ok_4 step
+                  rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩
+                  · cases (Result.ok_injective step)
+                  · rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨_, step⟩ <;> cases (Result.ok_injective step)
                 · generalize b.term = tm at step
                   cases tm <;>
                     (repeat' first
