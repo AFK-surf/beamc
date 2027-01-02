@@ -8710,7 +8710,7 @@ theorem prim_eval_bif_drain_of_quiet
     {defs : List FullVal} {exc : Exception} {tr : Trace}
     {pending : List (Bool × FullVal)} {w' : World}
     (hbifOp : match op with
-      | .callBif _ _ | .callSizeBif _ _ => True
+      | .callBif _ _ | .callSizeBif _ _ | .callTotalBif _ _ => True
       | _ => False)
     (hq : eraseInternalEvents tr = []) :
     (Prim.eval runtime caller proc op args = .values defs proc' tr →
@@ -12285,8 +12285,8 @@ theorem fullBeam_exec_bif_nonquiet_drain
               show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
           dsimp only
           rcases List.length_eq_one_iff.mp hdst with ⟨d, rfl⟩
-          refine ⟨tD, _, ?_, hneD⟩
-          simp [FullMachine.RegFile.writeMany]
+          simp only [FullMachine.RegFile.writeMany]
+          exact ⟨tD, _, rfl, hneD⟩
         · rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
               show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
           dsimp only
@@ -12294,12 +12294,10 @@ theorem fullBeam_exec_bif_nonquiet_drain
           | some pc =>
             unfold FullMachine.jump
             by_cases hle : pc ≤ s.frame.point.pc
-            · refine ⟨tD ++ ({ drainState s pending w' with process := pD }.charge runtime 1).1, _,
-                by simp [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, TracedStep.prepend], ?_⟩
-              intro heq; rw [eraseInternalEvents_append] at heq; exact hneD (List.append_eq_nil_iff.mp heq).1
-            · refine ⟨tD ++ [], _,
-                by simp [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, TracedStep.prepend], ?_⟩
-              rwa [List.append_nil]
+            · simp only [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, ↓reduceIte, TracedStep.prepend]
+              exact ⟨_, _, rfl, fun heq => by rw [eraseInternalEvents_append] at heq; exact hneD (List.append_eq_nil_iff.mp heq).1⟩
+            · simp only [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, ↓reduceIte, TracedStep.prepend]
+              exact ⟨_, _, rfl, by rwa [List.append_nil]⟩
           | none =>
             rcases hfail with hf | hh
             · simp at hf
@@ -12329,19 +12327,17 @@ theorem fullBeam_exec_bif_nonquiet_drain
               show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
           dsimp only
           rcases List.length_eq_one_iff.mp hdst with ⟨d, rfl⟩
-          refine ⟨tD, _, ?_, hneD⟩
-          simp [FullMachine.RegFile.writeMany]
+          simp only [FullMachine.RegFile.writeMany]
+          exact ⟨tD, _, rfl, hneD⟩
         · rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
               show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
           dsimp only
           unfold FullMachine.jump
           by_cases hle : pc ≤ s.frame.point.pc
-          · refine ⟨tD ++ ({ drainState s pending w' with process := pD }.charge runtime 1).1, _,
-              by simp [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, TracedStep.prepend], ?_⟩
-            intro heq; rw [eraseInternalEvents_append] at heq; exact hneD (List.append_eq_nil_iff.mp heq).1
-          · refine ⟨tD ++ [], _,
-              by simp [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, TracedStep.prepend], ?_⟩
-            rwa [List.append_nil]
+          · simp only [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, ↓reduceIte, TracedStep.prepend]
+            exact ⟨_, _, rfl, fun heq => by rw [eraseInternalEvents_append] at heq; exact hneD (List.append_eq_nil_iff.mp heq).1⟩
+          · simp only [show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hle, ↓reduceIte, TracedStep.prepend]
+            exact ⟨_, _, rfl, by rwa [List.append_nil]⟩
       | none =>
         rcases hfail with hf | hh
         · simp at hf
@@ -12359,8 +12355,8 @@ theorem fullBeam_exec_bif_nonquiet_drain
                   show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
               dsimp only
               rcases List.length_eq_one_iff.mp hdst with ⟨d, rfl⟩
-              refine ⟨tD, _, ?_, hneD⟩
-              simp [FullMachine.RegFile.writeMany]
+              simp only [FullMachine.RegFile.writeMany]
+              exact ⟨tD, _, rfl, hneD⟩
             · rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
                   show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
               dsimp only
