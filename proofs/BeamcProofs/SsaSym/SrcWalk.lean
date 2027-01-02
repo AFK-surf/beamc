@@ -5326,13 +5326,9 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
       | false =>
         cases op <;> try (unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key; dsimp only; rw [hb]; simp; done)
         · exfalso
-          simp only [recipe, extRecipe, baseRecipe] at ne nu
-          cases hd : dsts.val with
-          | nil => exact nu (by simp [hd])
-          | cons d ds =>
-            cases ds with
-            | nil => exact ne [d] (by simp [hd])
-            | cons d2 ds2 => exact nu (by simp [hd])
+          simp only [recipe, extRecipe, baseRecipe] at ne nx nxs nu
+          repeat' split at nu
+          all_goals first | exact nu rfl | exact ne _ rfl | exact nx _ _ rfl | exact nxs _ _ rfl
     | none =>
       left
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
@@ -5342,13 +5338,9 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
       | false =>
         cases op <;> try (unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key; dsimp only; rw [hb]; simp; done)
         · exfalso
-          simp only [recipe, extRecipe, baseRecipe] at ne nu
-          cases hd : dsts.val with
-          | nil => exact nu (by simp [hd])
-          | cons d ds =>
-            cases ds with
-            | nil => exact ne [d] (by simp [hd])
-            | cons d2 ds2 => exact nu (by simp [hd])
+          simp only [recipe, extRecipe, baseRecipe] at ne nx nxs nu
+          repeat' split at nu
+          all_goals first | exact nu rfl | exact ne _ rfl | exact nx _ _ rfl | exact nxs _ _ rfl
       | true =>
         exfalso
         rcases (prim_defs_ok_spec hb).2 with ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨⟨_, _, _, rfl⟩, hl⟩ | ⟨rfl, hge, hl⟩ |

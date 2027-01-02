@@ -870,8 +870,8 @@ theorem one_op_nd_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
         {ar ar' : XA} {pos : Usize} {s : I64} {op : U32} {collects : Bool}
         {r : core.result.Result mach_verify.segprod.Op U16},
         mach_verify.segprod.bs_call p mf ar pos s op collects = ok (r, ar') →
-        ∀ q, r ≠ .Ok (.Event q) := by
-      intro mf p ar ar' pos s op collects r hx q hq
+        r ≠ .Ok .Done := by
+      intro mf p ar ar' pos s op collects r hx hq
       unfold mach_verify.segprod.bs_call at hx
       have body : ∀ {r}, (do
         let i ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 1#usize
@@ -927,7 +927,7 @@ theorem one_op_nd_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
           else
             ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
               (opt_verify.seg.StepKind.Barrier op (alloc.vec.Vec.new U64) args1
-                (alloc.vec.Vec.new opt_verify.seg.Loc)) ws1), ar3)) = ok (r, ar') → r ≠ .Ok (.Event q) := by
+                (alloc.vec.Vec.new opt_verify.seg.Loc)) ws1), ar3)) = ok (r, ar') → r ≠ .Ok .Done := by
         intro r hb he
         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
         obtain ⟨⟨_, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -968,7 +968,7 @@ theorem one_op_nd_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
         · have e' := Result.ok_injective hx; simp only [Prod.mk.injEq] at e'; cases (e'.1.trans hq)
         · exact body hx hq
       · exact body hx hq
-    exact step h1 _ hr
+    exact step h1 hr
   | _ =>
     try simp only at h
     nd_auto
