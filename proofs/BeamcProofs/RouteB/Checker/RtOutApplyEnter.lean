@@ -358,6 +358,7 @@ private theorem resume_function_caught (R0 : Reads) (S : ProgStat P abiReal row 
       BeamcProofs.CertCheck.CallMove.inv_call R0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 F.call FF.link FF.lits FF.paths FF.acc hp hx hl hsrc hI hr
         (r.opens (g := g) htrav'.1 _ _)
     dsimp only
+    rw [chOf_length]
     exact inv_congr hinv fun m hm => same m (by simpa [chOf_length] using hm)
   intro kr hret trav rest ts vals σs' back safe tb rt repr
   have tT : ts = [.Term] := by
@@ -1944,7 +1945,6 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
       Runtime.bifCall_of_no_ctx (BeamcProofs.Sim.F0.argsRepr_no_ctx sameX),
       State.charge, Spec.charge, State.currentModule, FullSsa.finishCaughtCall, TracedStep.prepend] at hstep_eq'
     simp only [State.currentModule] at hb
-    rw [show (σ1.charge (P.X g).runtime 1).2.process.world = σ1.process.world from rfl] at hstep_eq'
     rw [hb] at hstep_eq'
     have hσ' : σ' = { ({ σ1 with process := { (σ1.charge (P.X g).runtime 1).2.process with world := w } } : State World).advance.withRegs
         (σ1.frame.regs.write (slot (P.X g).entry dst) v) with
@@ -1973,7 +1973,6 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
       Runtime.bifCall_of_no_ctx (BeamcProofs.Sim.F0.argsRepr_no_ctx sameX),
       State.charge, Spec.charge, State.currentModule, FullSsa.finishCaughtCall, TracedStep.prepend] at hstep_eq'
     simp only [State.currentModule] at hb
-    rw [show (σ1.charge (P.X g).runtime 1).2.process.world = σ1.process.world from rfl] at hstep_eq'
     rw [hb] at hstep_eq'
     have hσ' : σ' = { ({ σ1 with process := { (σ1.charge (P.X g).runtime 1).2.process with world := w } } : State World).advance.withRegs
         (σ1.frame.regs.write (slot (P.X g).entry dst) v) with

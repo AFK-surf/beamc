@@ -837,19 +837,17 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     rw [fk]
     exact retSite_of F.table hg nx K cl.atOp ops st
   · rintro ⟨q, hq, hres⟩
-    have hqp : q.val = cl.pos.val := by
+    have hqp : q.val + 6 = cl.pos.val := by
       have hpc : (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val := rfl
       omega
     have hfn : (movePc (R.T.st k.1) cl.pos.val).func = g := fk
     rw [hfn] at hres
-    obtain ⟨-, l1, -, -, -, hjcc, -, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec hres
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hjcc, -, -⟩ :=
+      BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hres
     rw [hqp] at hjcc
-    have := K.jcc.symm.trans hjcc
+    have := cl.atOp.symm.trans hjcc
+    rw [hcop] at this
     cases this
-    have ok' := (F.table.inv ci A.bar.1).ok _ _ A.call
-    have hlp0 := ok'.pb.1
-    rw [ok'.pb.2.labelPos] at hlp0
-    exact BeamcProofs.RouteB.Checker.RtOutResolver.not_prop_of_resolver_handler_call hres
       (by rw [hqp]; exact K.jcc) hlp0 F.table.below F.table.uniq K.prop
   · exact reRaise_raises S hg Q safe nh1 named
 
