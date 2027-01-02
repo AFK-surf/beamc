@@ -1409,33 +1409,34 @@ theorem src_row_next_env_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
               ins = .CallBif dst m fn bargs exc ∧
               certcheck_mach.path_check.call_bif_apply_row
                 ar1 f px ps dst m fn bargs.deref args.deref ins false w = ok (.Next, ar', ps', w') := by
-          cases ins
-          case CallBif dst m fn bargs exc =>
+          cases ins with
+          | CallBif dst m fn bargs exc =>
             simp only [Bool.false_eq_true, ↓reduceIte] at h'
             by_cases hlt : ps.next_bar < ps.bars.len
-            · rw [if_pos hlt] at h'
+            · rw [ite_eq_left hlt] at h'
               obtain ⟨b2, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
               by_cases hop : b2.op = certcheck_mach.path_check.B_CALL_APPLY
-              · rw [if_pos hop] at h'
+              · rw [ite_eq_left hop] at h'
                 obtain ⟨i1, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
                 by_cases he : i1 = ssa_sym.sym.NONE
-                · rw [if_pos he] at h'; subst he; exact .inr ⟨dst, m, fn, bargs, exc, rfl, h'⟩
-                · rw [if_neg he] at h'
+                · rw [ite_eq_left he] at h'; subst he
+                  exact .inr ⟨dst, m, fn, bargs, exc, rfl, h'⟩
+                · rw [ite_eq_right he] at h'
                   obtain ⟨hk, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
                   cases hkb : hk
                   · exact absurd (BeamcProofs.SsaSym.Ext.iteB_f hkb h') (by simp)
                   · exact .inl (BeamcProofs.SsaSym.Ext.iteB_t hkb h')
-              · rw [if_neg hop] at h'
+              · rw [ite_eq_right hop] at h'
                 obtain ⟨hk, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
                 cases hkb : hk
                 · exact absurd (BeamcProofs.SsaSym.Ext.iteB_f hkb h') (by simp)
                 · exact .inl (BeamcProofs.SsaSym.Ext.iteB_t hkb h')
-            · rw [if_neg hlt] at h'
+            · rw [ite_eq_right hlt] at h'
               obtain ⟨hk, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
               cases hkb : hk
               · exact absurd (BeamcProofs.SsaSym.Ext.iteB_f hkb h') (by simp)
               · exact .inl (BeamcProofs.SsaSym.Ext.iteB_t hkb h')
-          all_goals exact .inl h'
+          | _ => exact .inl h'
         rcases htail_or with hst | ⟨dst, m, fn, bargs, exc, rfl, hcb⟩
         · obtain ⟨-, s3, ar2, his, -, htn⟩ := BeamcProofs.SsaSym.Ext.srcTail_next hst hpair
           exact (tailNext_env_readable htn).2 v fun d hd =>
