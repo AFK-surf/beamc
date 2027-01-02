@@ -2262,7 +2262,7 @@ theorem invBody_event (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World}
   · have sm := opens (event_opens R0 hi hte (.inl ⟨_, _, _, _, rfl⟩))
     obtain ⟨sia, nnv, nnv2, tgt, src⟩ := bar a o im xs rfl
     obtain ⟨pf, al, hctx, tpc⟩ := op (by simp)
-    exact invBody_event_barrier bgc gcG hA ht hpc hsg hb hi hte fa sia nnv nnv2 tgt src (mv (by simp)) pf al hctx sm tpc
+    exact invBody_event_barrier bgc hA gcG ht hpc hsg hb hi hte fa sia nnv nnv2 tgt src (mv (by simp)) pf al hctx sm tpc
   · have sm := opens (event_opens R0 hi hte (.inr ⟨_, rfl⟩))
     obtain ⟨rfl, tgt⟩ := gc k rfl
     obtain ⟨pf, al, hctx, tpc⟩ := op (by simp)
