@@ -858,4 +858,28 @@ theorem bsStart_is_bs_start_bo (handler : U32) (hne : handler ≠ ssa_sym.sym.NO
   unfold certcheck_mach.path_check.is_bs_start_branch_only
   simp [bne_iff_ne, hne]
 
+/-- An accepted `bs_start_bo_row` call (`Next` or `Left`) always has `res.val.length = 1`. -/
+theorem bsStart_bo_row_res0 {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps' : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {defs : Slice (BeamcCore.Opt.ssa.ValId × U32)} {res : Slice U32}
+    {handler : U32} {takes : Bool} {work w' : U64}
+    {out : certcheck_mach.path_check.RowOut}
+    (h : certcheck_mach.path_check.bs_start_bo_row ar ps px defs res handler takes work = ok (out, ar', ps', w'))
+    (hv : out = .Left handler (alloc.vec.Vec.new U32) ∨ out = .Next) :
+    ∃ flag, res.val[0]? = some flag := by
+  unfold certcheck_mach.path_check.bs_start_bo_row at h
+  dsimp only at h
+  by_cases hlen : (res.len != 1#usize) = true
+  · rw [if_pos hlen] at h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    rcases hv with h' | h' <;> simp [h'] at e
+  · have hl1 : res.val.length = 1 := by
+      simp only [bne_iff_ne, ne_eq, not_not] at hlen
+      simpa [Slice.len] using congrArg UScalar.val hlen
+    rcases hrv : res.val with _ | ⟨flag, _ | _⟩
+    · simp [hrv] at hl1
+    · exact ⟨flag, rfl⟩
+    · simp [hrv] at hl1
+
 end BeamcProofs.RouteB.Checker.RtOutBs
