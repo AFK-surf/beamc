@@ -15168,7 +15168,10 @@ theorem erasableCheck_of_project
     (hblk : ((LiftVertical.project p).blocks m)[pc]? = some blk) :
     match p with
     | .reference code => (code.blocks m)[pc]? = some blk
-    | .extended _ blocks => (blocks m)[pc]? = some (.reference blk) := by
+    | .extended _ blocks =>
+      (blocks m)[pc]? = some (.reference blk) ∨
+      ∃ words, blk = .prim { op := .gcSafepoint words, args := [], replacements := [], failBlock := none } ∧
+        (blocks m)[pc]? = some (.primitive (.reference (.gcSafepoint words)) [] [] none) := by
   cases p with
   | reference code => exact hblk
   | extended tables blocks =>
@@ -15182,10 +15185,23 @@ theorem erasableCheck_of_project
       cases raw with
       | reference r =>
         simp [LiftVertical.lowerBlock] at hblk
-        subst hblk; rfl
+        subst hblk; exact Or.inl rfl
       | primitive op args writes fail =>
-        cases her <;> cases op <;>
-          simp [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt] at hblk
+        cases her with
+        | reductions cost =>
+          cases op <;>
+            simp [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt] at hblk
+          all_goals
+            split at hblk <;> simp at hblk
+        | heap words =>
+          cases op with
+          | reference old =>
+            simp [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt] at hblk
+            obtain ⟨rfl, rfl, rfl, rfl⟩ := hblk
+            exact Or.inr ⟨words, rfl, rfl⟩
+          | _ =>
+            simp [LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt] at hblk
+            split at hblk <;> simp at hblk
       | caughtPrimitive op args writes handler =>
         cases her <;>
           simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
@@ -15194,9 +15210,9 @@ theorem erasableCheck_of_project
           simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
       | select kind operand cases fallback =>
         cases her <;>
-          simp [LiftVertical.lowerBlock, CoreToFullSsa.lowerSelect] at hblk
-          <;> cases kind <;> simp [CoreToFullSsa.selectKind] at hblk
-          <;> cases cases <;> simp at hblk
+          cases kind <;>
+          cases cases <;>
+          simp [LiftVertical.lowerBlock, CoreToFullSsa.lowerSelect, CoreToFullSsa.selectKind] at hblk
       | landing _ _ =>
         cases her <;>
           simp [LiftVertical.lowerBlock, LiftVertical.extRow] at hblk
@@ -15245,20 +15261,42 @@ theorem atSyncChain_liftSsaExt_to_call_drain
       | ext e => cases e <;> exact hcall
   | @check pc blk hblk her _ ih =>
     intro s hm hpc
-    have hstepS : match p with
-        | .reference code => (code.blocks s.currentModule)[s.frame.point.pc]? = some blk
-        | .extended _ blocks => (blocks s.currentModule)[s.frame.point.pc]? = some (.reference blk) := by
-      have h0 := erasableCheck_of_project her hblk
-      cases p <;> dsimp only at h0 ⊢ <;> rwa [hm, hpc]
-    obtain ⟨tr0, s1, hs1, _, hq0, hpid0, hworld0, hmod1, hpc1⟩ :=
-      erasableCheck_liftSsaExt_drain (p := p) (s := s) her (by cases p <;> exact hstepS) [] s.process.world
-    have hmod1' : s1.currentModule = m := hmod1.trans hm
-    have hpc1' : s1.frame.point.pc = pc + 1 := hpc1.trans (congrArg (· + 1) hpc)
+    have h0 := erasableCheck_of_project her hblk
+    have step0 : ∀ pending w', ∃ tr0 s1,
+        LiftSsaExt.step runtime p s = .next tr0 s1 ∧
+        LiftSsaExt.step runtime p (drainState s pending w') = .next tr0 (drainState s1 pending w') ∧
+        eraseInternalEvents tr0 = [] ∧
+        s1.process.pid = s.process.pid ∧
+        s1.process.world = s.process.world ∧
+        s1.currentModule = m ∧
+        s1.frame.point.pc = pc + 1 := by
+      intro pending w'
+      cases p with
+      | reference code =>
+        have hstepS : (code.blocks s.currentModule)[s.frame.point.pc]? = some blk := by rwa [hm, hpc]
+        obtain ⟨tr0, s1, hs1, hs1D, hq0, hpid0, hworld0, hmod1, hpc1⟩ :=
+          erasableCheck_fullSsa_drain hstepS her pending w'
+        exact ⟨tr0, s1, hs1, hs1D, hq0, hpid0, hworld0, hmod1.trans hm, hpc1.trans (congrArg (· + 1) hpc)⟩
+      | extended tables blocks =>
+        rcases h0 with href | ⟨words, rfl, hprim⟩
+        · have hstepS : (blocks s.currentModule)[s.frame.point.pc]? = some (.reference blk) := by rwa [hm, hpc]
+          obtain ⟨tr0, s1, hs1, hs1D, hq0, hpid0, hworld0, hmod1, hpc1⟩ :=
+            erasableCheck_liftSsaExt_drain (p := .extended tables blocks) (s := s) her hstepS pending w'
+          exact ⟨tr0, s1, hs1, hs1D, hq0, hpid0, hworld0, hmod1.trans hm, hpc1.trans (congrArg (· + 1) hpc)⟩
+        · have hprimS : (blocks s.currentModule)[s.frame.point.pc]? =
+              some (.primitive (.reference (.gcSafepoint words)) [] [] none) := by rwa [hm, hpc]
+          refine ⟨[.evGcSafepoint words], s.advance, ?_, ?_, ?_, rfl, rfl, hm, congrArg (· + 1) hpc⟩
+          · simp [LiftSsaExt.step, hprimS, LiftSsaExt.exec, LiftSsaExt.Primitive.eval, Spec.Prim.eval]; rfl
+          · have hprimD : (blocks (drainState s pending w').currentModule)[
+                (drainState s pending w').frame.point.pc]? =
+                some (.primitive (.reference (.gcSafepoint words)) [] [] none) := hprimS
+            simp [LiftSsaExt.step, hprimD, LiftSsaExt.exec, LiftSsaExt.Primitive.eval, Spec.Prim.eval]; rfl
+          · simp [eraseInternalEvents]
+    obtain ⟨tr0, s1, hs1, _, hq0, hpid0, hworld0, hmod1', hpc1'⟩ := step0 [] s.process.world
     obtain ⟨n, tr, s', seg, segD, hq, hcall', hpid', hworld'⟩ := ih s1 hmod1' hpc1'
     refine ⟨n + 1, tr0 ++ tr, s', .cons hs1 seg, fun pending w' => ?_, ?_, hcall',
       hpid'.trans hpid0, hworld'.trans hworld0⟩
-    · obtain ⟨tr0', s1', hs1', hs1D', _, _, _, _, _⟩ :=
-        erasableCheck_liftSsaExt_drain (p := p) (s := s) her (by cases p <;> exact hstepS) pending w'
+    · obtain ⟨tr0', s1', hs1', hs1D', _, _, _, _, _⟩ := step0 pending w'
       rw [hs1] at hs1'
       cases hs1'
       exact .cons hs1D' (segD pending w')
