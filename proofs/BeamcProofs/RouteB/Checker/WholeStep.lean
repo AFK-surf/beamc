@@ -200,7 +200,7 @@ theorem RunStat.noStub {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi 
   RunBounds.trav_noStub S.prod r.B r.U r.stub trav (WTrace.hop_in hop).1
 
 open BeamcProofs.Ssa (bind_eq_ok)
-open BeamcProofs.Refine.RunsOfBoundaries (Traj InLen)
+open BeamcProofs.Top (Traj InLen)
 
 private theorem h1_cut_of_handler {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {rpos : Usize} {h1 : U32}
@@ -215,7 +215,7 @@ private theorem h1_cut_of_handler {p : mach_verify.segprod.Prod} {mf : BeamcCore
   subst heq
   unfold mach_verify.segprod.resolver_handler_call_at at h
   dsimp only at h
-  obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h; · cases Result.ok_injective h
   obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -232,7 +232,6 @@ private theorem h1_cut_of_handler {p : mach_verify.segprod.Prod} {mf : BeamcCore
   obtain ⟨i6, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo4, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨p3, _⟩, hcmp1, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨i6b, hi6b, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨mo5, hmo5, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨h1_b, hh1_b, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨p4, tramp_ok⟩, htramp, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -255,9 +254,9 @@ private theorem h1_cut_of_handler {p : mach_verify.segprod.Prod} {mf : BeamcCore
     rw [alloc.vec.Vec.index_slice_index] at hmo5
     obtain ⟨hlt, eop⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo5
     have a := UScalar.add_equiv rpos 6#usize
-    rw [hi6b] at a; simp at a
-    rw [show rpos.val + 6 = i6b.val by omega]
-    change mf.ops.slice.val[i6b.val]? = some mo5
+    rw [hi] at a; simp at a
+    rw [show rpos.val + 6 = i.val by omega]
+    change mf.ops.slice.val[i.val]? = some mo5
     rw [List.getElem?_eq_getElem hlt, ← eop]
   rw [hj] at hmo5_get
   cases Option.some.inj hmo5_get
