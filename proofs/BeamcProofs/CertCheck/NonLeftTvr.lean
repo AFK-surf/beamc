@@ -3473,8 +3473,7 @@ theorem prim_bo_row_taken_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           split at h
           · simp at h
           · split at h
-            · dsimp only at h
-              obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
               obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
               split at h
               · obtain ⟨ps2, hcd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -3508,9 +3507,8 @@ theorem join_row_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         change (if ar2.overflow = true then _ else _) = _ at h
         split at h
         · cases Result.ok_injective h
-        · cases s3.kind with
-          | Pure =>
-            dsimp only at h
+        · cases hk : s3.kind <;> rw [hk] at h <;> dsimp only at h
+          case Pure =>
             split at h
             · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
             · obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -3528,11 +3526,11 @@ theorem join_row_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
                     have e := Result.ok_injective h
                     simp only [Prod.mk.injEq] at e
                     rw [← e.2.2.1]
-          | Marker =>
+          case Marker =>
             have e := Result.ok_injective h
             simp only [Prod.mk.injEq] at e
             rw [← e.2.2.1]
-          | _ =>
+          all_goals
             have e := Result.ok_injective h
             simp only [Prod.mk.injEq] at e
             cases e.1
@@ -3566,7 +3564,6 @@ theorem join_cond_src_projs {ar arJ : BeamcCore.Opt.ssa_sym.sym.Arena}
             rw [← e]; dsimp only
             rw [join_row_src_projs hjr]; exact inv
           | false =>
-            simp only at step
             have e := ControlFlow.cont.inj (Result.ok_injective step)
             rw [← e]; exact inv
         · cases Result.ok_injective step
@@ -3579,8 +3576,7 @@ theorem join_cond_src_projs {ar arJ : BeamcCore.Opt.ssa_sym.sym.Arena}
         · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
           obtain ⟨⟨b1, a1, p1, sv1⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
           cases b1
-          · simp only at step
-            cases Result.ok_injective step
+          · cases Result.ok_injective step
           · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
             cases Result.ok_injective step
         · have e := ControlFlow.done.inj (Result.ok_injective step)
@@ -3685,7 +3681,7 @@ theorem src_switch_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
                 have e' := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
               | some d =>
                 obtain ⟨⟨b1, ar2, w2⟩, -, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
-                simp only at hbr
+                change (if b1 = true then _ else _) = _ at hbr
                 split at hbr
                 · obtain ⟨_, -, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
                   have e' := Result.ok_injective hbr; simp only [Prod.mk.injEq] at e'; rw [← e'.2.1]
@@ -3718,12 +3714,12 @@ theorem src_switch_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   by_cases hvi : vi ≥ alloc.vec.Vec.len f.val_types
   · have := BeamcProofs.SsaSym.Ext.iteP_t hvi h
     have e := Result.ok_injective this; simp only [Prod.mk.injEq] at e; cases e.1
-  · replace h := BeamcProofs.SsaSym.Ext.iteP_f hvi h
+  replace h := BeamcProofs.SsaSym.Ext.iteP_f hvi h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  split at h
+  · simp at h
   · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    split at h
-    · simp at h
-    · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       split at h
       · simp at h
       · obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -3903,11 +3899,11 @@ theorem srcTail_next_src_projs {ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     have e := Result.ok_injective (BeamcProofs.SsaSym.Ext.iteB_t rfl h)
     simp only [Prod.mk.injEq] at e; cases e.1
   replace h := BeamcProofs.SsaSym.Ext.iteB_f rfl h
-  · obtain ⟨⟨s3, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    change (if ar2.overflow = true then _ else _) = _ at h
-    split at h
-    · cases Result.ok_injective h
-    · obtain ⟨k1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨s3, ar2⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  change (if ar2.overflow = true then _ else _) = _ at h
+  split at h
+  · cases Result.ok_injective h
+  · obtain ⟨k1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       cases k1 with
       | Pure =>
         dsimp only at h
@@ -4060,7 +4056,7 @@ theorem src_row_taken_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {t : Std.U32} {a : alloc.vec.Vec Std.U32}
     (h : certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t a, ar', ps', w')) :
     ps'.src_projs = ps.src_projs := by
-  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, _, _, ht, -⟩ :=
+  obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, _, _, -, -, ht, -⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_taken h
   cases ht with
   | inl hto =>
@@ -4220,7 +4216,6 @@ theorem src_walk_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     · obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       split at h
-      · exact absurd h bad
       · split at h
         · cases pc.end with
           | Block b1 =>
@@ -4234,25 +4229,26 @@ theorem src_walk_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           | SelfTail => exact absurd h bad
           | Exit => exact absurd h bad
           | Infeasible => exact absurd h bad
-        · exact hloop _ (by simpa [certcheck_mach.path_check.src_walk_loop0, walkBody] using h)
-    · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      split at h
-      · exact absurd h bad
-      · split at h
-        · cases pc.end with
-          | Block b1 =>
-            dsimp only at h
-            split at h
-            · exact absurd h bad
-            · obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        · exact hloop _ (by simpa [certcheck_mach.path_check.src_walk_loop0,
+            certcheck_mach.path_check.src_walk_loop0.body,
+            certcheck_mach.path_check.src_walk_loop1.body, walkBody] using h)
+      · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        split at h
+        · exact absurd h bad
+        · split at h
+          · cases pc.end with
+            | Block b1 =>
+              dsimp only at h
               split at h
               · exact absurd h bad
-              · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]
-          | SelfTail => exact absurd h bad
-          | Exit => exact absurd h bad
-          | Infeasible => exact absurd h bad
-        · exact hloop _ (by simpa [certcheck_mach.path_check.src_walk_loop1,
-            certcheck_mach.path_check.src_walk_loop1.body,
-            certcheck_mach.path_check.src_walk_loop0.body, walkBody] using h)
+              · obtain ⟨⟨_, _⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                split at h
+                · exact absurd h bad
+                · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; rw [← e.2.2.1]
+            | SelfTail => exact absurd h bad
+            | Exit => exact absurd h bad
+            | Infeasible => exact absurd h bad
+          · exact hloop _ (by simpa [certcheck_mach.path_check.src_walk_loop1,
+              certcheck_mach.path_check.src_walk_loop1.body, walkBody] using h)
 
 end BeamcProofs.CertCheck.CutWalk
