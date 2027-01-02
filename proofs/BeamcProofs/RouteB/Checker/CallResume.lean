@@ -642,15 +642,15 @@ theorem notBsStart_from {W : SegCalls} {ci : Usize} {steps : List opt_verify.seg
     · by_cases hrm : BeamcProofs.CertCheck.SegprodBifCmp.RowSym' sym
       · have hrc := BeamcProofs.CertCheck.SegprodBifCmp.one_op_callRt_row' hrm e
         obtain ⟨nt, r, _, hrow, -, -, -, -, hres⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok hrc
-        have hbr : b = r.barrier := by
-          rcases hres with ⟨_, _, -, -, ⟨-, -, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
-            ⟨-, -, _, _, _, _, _, _, _, _, -, -, _, -, -, -, -, -, ho⟩⟩ | ⟨-, -, ha'⟩
-          · exact BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq ho
-          · exact BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq ho
-          · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, ho⟩ :=
-              BeamcProofs.RouteB.E2.arith_call_ok ha'
-            exact BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq ho
-        exact row_ne_bsStart hrow (hbr ▸ hb)
+        rcases hres with ⟨_, _, -, -, ⟨-, -, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
+          ⟨-, -, _, _, _, _, _, _, _, _, -, -, hprow, -, -, -, -, -, ho⟩⟩ | ⟨-, -, ha'⟩
+        · exact row_ne_bsStart hrow (BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq ho ▸ hb)
+        · obtain ⟨_, _, _, ho'⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hprow ho
+          exact absurd (BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq ho' ▸ hb)
+            (by unfold mach_verify.segprod.B_BS_START; decide)
+        · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, ho⟩ :=
+            BeamcProofs.RouteB.E2.arith_call_ok ha'
+          exact row_ne_bsStart hrow (BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq ho ▸ hb)
       · cases sym <;> simp [BeamcProofs.CertCheck.SegprodBifCmp.RowSym', BeamcProofs.RouteB.E2.RowSym] at hrm
         case Yield =>
           obtain ⟨_, _, -, -, -, hk', -⟩ :=
@@ -672,8 +672,8 @@ theorem notBsStart_from {W : SegCalls} {ci : Usize} {steps : List opt_verify.seg
           exact absurd (BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq ho ▸ hb)
             (by unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_CALL_FUN; decide)
         case BifCmp =>
-          obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ho⟩ :=
-            BeamcProofs.CertCheck.SegprodBifCmp.one_op_bifCmp e
+          obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, _, -, -, -, -,
+            _, -, -, -, ho⟩ := BeamcProofs.RouteB.E2.one_op_bifCmp e
           exact absurd (BeamcProofs.CertCheck.SegprodBifCmp.bar_op_eq ho ▸ hb)
             (by unfold mach_verify.segprod.B_BS_START mach_verify.segprod.B_BIFCMP; decide)
         case Send =>
