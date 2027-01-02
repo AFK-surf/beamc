@@ -2766,8 +2766,7 @@ theorem src_row_next_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hne_res : ∀ bar, ps.bars.val[ps.next_bar.val]? = some bar →
       ∀ r0, bar.results.val[0]? = some r0 → r0.val ≠ BeamcProofs.SsaSym.NONE)
     (hlen_res : ∀ bar, ps.bars.val[ps.next_bar.val]? = some bar → bar.results.val ≠ [])
-    (hres_ne : ∀ bar, ps.bars.val[ps.next_bar.val]? = some bar →
-      ∀ r ∈ bar.results.val, r.val ≠ BeamcProofs.SsaSym.NONE)
+    (hres_ne : ∀ r ∈ ps.bars.val, ∀ x ∈ r.results.val, x.val ≠ BeamcProofs.SsaSym.NONE)
     (hdefs_lt : ∀ d : BeamcCore.Opt.ssa.ValId,
       d.val < (BeamcProofs.SsaSym.Ext.envOf ps).length)
     (hdefs_ne : ∀ ar1 s3 ar2 ins args,
@@ -2775,20 +2774,26 @@ theorem src_row_next_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       ∀ d ∈ s3.defs.val, d.2.val ≠ BeamcProofs.SsaSym.NONE)
     (hintern_ne : ∀ ar2 n i4 a',
       ssa_sym.sym.Arena.intern ar2 n = ok (i4, a') → i4.val ≠ BeamcProofs.SsaSym.NONE)
+    (hnode_ne : ∀ (a : BeamcCore.Opt.ssa_sym.sym.Arena) (x : Std.U32) d,
+      a.nodes.val[x.val]? = some (.Val d) → x.val ≠ BeamcProofs.SsaSym.NONE)
     {v : Nat} (h0 : NotStartRd ps v) : NotStartRd ps' v := by
   by_cases hpair : ps'.next_pair ≠ ps.next_pair
   · obtain ⟨blk, ins, _, args, ar1, -, -, -, -, -, -, hbr⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply h hpair
     rcases hbr with ⟨-, s3, ar2, -, -, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, -, -, -, -, hcb⟩
-    · rcases hbn with ⟨-, _, ps1, _, _, _, ps2, _, -, hpb, hov3, -, hex, hb⟩ |
+    · rcases hbn with ⟨-, _, ps1, _, defs, r, ps2, _, -, hpb, hov3, -, hex, hb⟩ |
         ⟨-, _, ps1, _, bar, res, _, hb0, hpb, -, -, -, hbo⟩
       · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
         obtain ⟨⟨_, hp2⟩, -⟩ := hex.shape hov3
         have h2 : NotStartRd ps2 v := by
           simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp2, hp1] using h0
         exact barBinds_notStartRd hb (fun x hx => by
-          obtain ⟨bar, hb_eq, -, -, -⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_spec hpb
-          exact hres_ne bar (by rw [hp1]; exact hb_eq) x hx)
+          obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hx
+          have hlt_j : j < defs.length := by
+            have hlen := hb.binds.2.2
+            have := (List.getElem?_eq_some_iff.mp hj).1
+            omega
+          exact hnode_ne _ x (defs[j]'hlt_j) (hb.leaf j _ x (List.getElem?_eq_getElem hlt_j) hj))
           (fun d _ => by
             have := hdefs_lt d
             simpa [BeamcProofs.SsaSym.Ext.envOf, hp2, hp1] using this) h2
@@ -2796,7 +2801,7 @@ theorem src_row_next_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         have h1 : NotStartRd ps1 v := by
           simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp1] using h0
         exact prim_bo_row_notStartRd hbo (fun r hr => by
-          have := hres_ne bar hb0 r
+          have := hres_ne bar (List.mem_of_getElem? hb0) r
           simpa [BeamcProofs.Ssa.deref_val] using this hr) h1
     · exact callBifApply_notStartRd hcb hne_res hlen_res (hdefs_lt dst) h0
   · push_neg at hpair
