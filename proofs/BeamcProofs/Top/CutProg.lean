@@ -349,7 +349,7 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       change _ = v3.val[0]? at h0
       rw [hr0] at h0
       cases h0
-      rfl
+      simp [beamc_core.mach.X86_RETS, MachEv.Arch.x86]
     intro g
     by_cases hg : g < mach'.functions.val.length
     · obtain ⟨d, w, h1⟩ := one g hg
