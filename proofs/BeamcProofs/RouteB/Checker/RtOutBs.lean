@@ -1475,9 +1475,11 @@ theorem bsStart_machine_half
     have h := here j (hinj.le (Nat.le_succ j)) (by rw [hsj]; exact stack.1.1)
     rwa [hsj] at h
   have cb := BeamcProofs.RouteB.Checker.CallContract.rowSat_callBack sat next hereS.extra
+  have hsat := sat
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hh, -⟩ := sat
   rw [sem] at hh
   obtain ⟨htr, -, hret01, -⟩ := bsStart_holds_iff hh
-  exact ⟨n0, tr, j, w₁, hcop, hopP, hcal, hcal', htr, hk', cb.func.trans fk, cb.pc, cb.running, hret01, sat, hh, hev⟩
+  exact ⟨n0, tr, j, w₁, hcop, hopP, hcal, by rw [hsj]; exact hcal', htr, by rw [hk'],
+    cb.func.trans fk, cb.pc, cb.running, hret01, by rw [hsj]; exact hsat, hh, hev⟩
 
 end BeamcProofs.RouteB.Checker.RtOutBs
