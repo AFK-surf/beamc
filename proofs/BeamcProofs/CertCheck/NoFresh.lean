@@ -289,6 +289,33 @@ private theorem bsStart_barrier_key_op {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.
     {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     (hkey : certcheck_mach.path_check.barrier_key (.Prim ds .BsStartMatch pa (some t)) = ok (some key)) :
     key.1 = certcheck_mach.path_check.B_BS_START := by
+  have ho_none : ∀ {o1}, certcheck_mach.path_check.prim_query_key .BsStartMatch = ok o1 → o1 = none := by
+    intro o1 ho1
+    unfold certcheck_mach.path_check.prim_query_key at ho1
+    obtain ⟨⟨code, k⟩, hk, ho1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho1
+    obtain ⟨o2, ho2, ho1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho1
+    cases o2 with
+    | none => exact (Result.ok_injective ho1).symm
+    | some row =>
+      have hpro := BeamcProofs.SsaSym.Ext.prim_row_ok ho2 row rfl
+      unfold encode.prim_key at hk
+      obtain ⟨⟨c2, p2⟩, hser, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+      obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+      obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+      obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+      have ec : c2 = code := (Prod.mk.inj (Result.ok_injective hk)).1
+      subst ec
+      have hadm := BeamcProofs.SsaSym.Ext.serialize_prim_admitted hser
+      rcases hpro.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩
+      · cases hadm.1 hc
+      · cases hadm.2.1 hc
+      · obtain ⟨_, _, _, h⟩ := hadm.2.2.1 hc; cases h
+      · cases hadm.2.2.2.1 hc
+      · cases hadm.2.2.2.2.1 hc
+      · cases hadm.2.2.2.2.2.1 hc
+      · cases hadm.2.2.2.2.2.2.1 hc
+      · cases hadm.2.2.2.2.2.2.2.1 hc
+      · cases hadm.2.2.2.2.2.2.2.2 hc
   unfold certcheck_mach.path_check.barrier_key at hkey
   simp only [bind_ok, ↓reduceIte, core.option.Option.is_some, core.option.Option.is_none] at hkey
   split at hkey
@@ -298,14 +325,12 @@ private theorem bsStart_barrier_key_op {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.
     · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
       split at hkey
       · obtain ⟨o1, ho1, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-        have : o1 = none := by unfold certcheck_mach.path_check.prim_query_key at ho1; simp at ho1; exact ho1.symm
-        subst this; simp at hkey
+        have := ho_none ho1; subst this; simp at hkey
       · simp at hkey
   · obtain ⟨_, -, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
     split at hkey
     · obtain ⟨o1, ho1, hkey⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-      have : o1 = none := by unfold certcheck_mach.path_check.prim_query_key at ho1; simp at ho1; exact ho1.symm
-      subst this; simp at hkey
+      have := ho_none ho1; subst this; simp at hkey
     · simp at hkey
 
 /-- **A `MapGetElements` row's barrier key** has `op = B_PRIM` and `imm[0]? = some 11#u64`. -/
