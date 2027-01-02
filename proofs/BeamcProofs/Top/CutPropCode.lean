@@ -263,7 +263,7 @@ private theorem not_prop_ne_prop_block {p : mach_verify.segprod.Prod}
     have := BeamcProofs.CertCheck.RegRoles.sget hlp''
     rw [deref_val, hil5v, hlp_eq] at this
     exact (Option.some.inj this).symm
-  subst hlp''_eq
+  rw [hlp''_eq] at hnp
   obtain ⟨s1, hs1, hnp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hnp
   obtain ⟨m_np, hm_np, hnp⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hnp
   by_cases hge_m : m_np ≥ Slice.len (alloc.vec.Vec.deref mf.ops)
@@ -293,7 +293,7 @@ private theorem not_prop_ne_prop_block {p : mach_verify.segprod.Prod}
       simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize,
         alloc.vec.Vec.getElem?_Nat_eq] at hlp_pb
       cases hm : p.label_pos.val[ip2.val]? with
-      | none => rw [hm] at hlp_pb; cases hlp_pb
+      | none => rw [hm] at hlp_pb; simp at hlp_pb
       | some v =>
         rw [hm] at hlp_pb
         have ev := Result.ok_injective hlp_pb
@@ -319,7 +319,7 @@ private theorem not_prop_ne_prop_block {p : mach_verify.segprod.Prod}
       simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize,
         alloc.vec.Vec.getElem?_Nat_eq] at hmo_pf
       cases hm : mf.ops.val[m_np.val]? with
-      | none => rw [hm] at hmo_pf; cases hmo_pf
+      | none => rw [hm] at hmo_pf; simp at hmo_pf
       | some v =>
         rw [hm] at hmo_pf
         rw [hm] at h1'
