@@ -11065,12 +11065,11 @@ theorem pid_world_of_quiet_segment
     b.process.pid = a.process.pid ∧ b.process.world = a.process.world := by
   induction hseg with
   | nil _ => exact ⟨rfl, rfl⟩
-  | @cons x y z m e rest hstep _ ih =>
-    have heq : eraseInternalEvents e = [] ∧ eraseInternalEvents rest = [] := by
-      rw [eraseInternalEvents_append] at hq
-      exact List.append_eq_nil_iff.mp hq
-    obtain ⟨hpx, hwx⟩ := hpw x y e hstep heq.1
-    obtain ⟨hpz, hwz⟩ := ih heq.2
+  | cons hstep _ ih =>
+    rw [eraseInternalEvents_append] at hq
+    obtain ⟨h1, h2⟩ := List.append_eq_nil_iff.mp hq
+    obtain ⟨hpx, hwx⟩ := hpw _ _ _ hstep h1
+    obtain ⟨hpz, hwz⟩ := ih h2
     exact ⟨hpz.trans hpx, hwz.trans hwx⟩
 
 /-- **Build `ResumableHopSyncAt` directly from `QuietCloseRel` + `quietClose_relR_drain`.**
@@ -11166,11 +11165,12 @@ noncomputable def midHopSyncAt_of_quietClose_relR
       obtain ⟨_, t', raw, hseg, hrawQ, hrel'⟩ := hrel
       exact (pid_world_of_quiet_segment hseg hrawQ htgtResPW).2.symm.trans (hrelPW hrel').2)
     hcs
-    (fun hrel hct hsync =>
+    (fun hrel hct hsync => by
       have hsrc : canSyncSrc _ := hcs hrel hct
-      (quietClose_drain_of_relR prefixSteps quiet covered hrel htgtResQ
-        (fun ⟨_, hR⟩ =>
-          quietClose_relR_drain prefixSteps quiet covered hR hsync
-            hpairNoWait hpairNoBoot htgtQ hsrcQ hsrcNQ (hpairPW hsrc) hstop)).2.2)
+      obtain ⟨_, t', raw, hseg, hrawQ, _, hR⟩ := hrel
+      obtain ⟨hsegD, _, _⟩ := segment_drain_of_quiet hseg hrawQ htgtResQ
+      obtain ⟨_, _, hcl⟩ := quietClose_relR_drain prefixSteps quiet covered hR hsync
+        hpairNoWait hpairNoBoot htgtQ hsrcQ hsrcNQ (hpairPW hsrc) hstop
+      exact quietCloseRel_append hsegD hrawQ hcl)
 
 end BeamcProofs.Top.CutEndToEndSync
