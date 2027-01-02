@@ -582,18 +582,67 @@ theorem barrier_key_ne_tailFun {ins : BeamcCore.Opt.ssa.SsaInstr}
   cases ins
   case Prim ds op args o =>
     dsimp only at h
-    obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    split at h
-    swap
-    · exact absurd (Result.ok_injective h) (by simp)
-    obtain ⟨o1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    cases o1 with
-    | none => exact absurd (Result.ok_injective h) (by simp)
-    | some imm =>
-      obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      have e := Option.some.inj (Result.ok_injective h)
-      subst e
-      exact key_ne_tailFun.2.2.2.2.2.2.1
+    have hc : key.1 = certcheck_mach.path_check.B_BS_START ∨
+        key.1 = certcheck_mach.path_check.B_BS_MATCH ∨
+        key.1 = certcheck_mach.path_check.B_PRIM := by
+      have step_b2 : ∀ {b2 : Bool}
+          {h2 : (if b2 = true then _ else _) = ok (some key)}, True := fun _ => trivial
+      obtain ⟨bs, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      have tail_code : ∀ {t : Result (Option (Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId))},
+          t = (do
+            let b ← certcheck_mach.path_check.prim_defs_ok (alloc.vec.Vec.deref ds) op (alloc.vec.Vec.deref args)
+              (core.option.Option.is_some o)
+            if b = true then do
+              let o1 ← certcheck_mach.path_check.prim_query_key op
+              match o1 with
+              | none => ok none
+              | some imm => do
+                let v ← alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone args
+                ok (some (certcheck_mach.path_check.B_PRIM, imm, v))
+            else ok none) →
+          t = ok (some key) → key.1 = certcheck_mach.path_check.B_PRIM := by
+        intro t ht hok; rw [ht] at hok
+        obtain ⟨b, -, hok⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hok
+        split at hok
+        swap; · exact absurd (Result.ok_injective hok) (by simp)
+        obtain ⟨o1, -, hok⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hok
+        cases o1 with
+        | none => exact absurd (Result.ok_injective hok) (by simp)
+        | some imm =>
+          obtain ⟨v, -, hok⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hok
+          have e := Option.some.inj (Result.ok_injective hok); subst e; rfl
+      split at h
+      · split at h
+        · split at h
+          · split at h
+            · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              have e := Option.some.inj (Result.ok_injective h); subst e; exact .inl rfl
+            · obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              split at h
+              · split at h
+                · repeat (obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h)
+                  have e := Option.some.inj (Result.ok_injective h); subst e; exact .inr (.inl rfl)
+                · exact .inr (.inr (tail_code rfl h))
+              · exact .inr (.inr (tail_code rfl h))
+          · obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            split at h <;> exact .inr (.inr (tail_code rfl h))
+        · obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          split at h <;> exact .inr (.inr (tail_code rfl h))
+      · obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        split at h
+        · split at h
+          · split at h
+            · split at h
+              · repeat (obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h)
+                have e := Option.some.inj (Result.ok_injective h); subst e; exact .inr (.inl rfl)
+              · exact .inr (.inr (tail_code rfl h))
+            · exact .inr (.inr (tail_code rfl h))
+          · exact .inr (.inr (tail_code rfl h))
+        · exact .inr (.inr (tail_code rfl h))
+    rcases hc with hc | hc | hc
+    · rw [hc]; unfold certcheck_mach.path_check.B_BS_START certcheck_mach.path_check.B_TAIL_FUN; decide
+    · rw [hc]; unfold certcheck_mach.path_check.B_BS_MATCH certcheck_mach.path_check.B_TAIL_FUN; decide
+    · rw [hc]; exact key_ne_tailFun.2.2.2.2.2.2.1
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   all_goals
     iterate 6 (try (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
@@ -620,18 +669,65 @@ theorem barrier_key_ne_tail {ins : BeamcCore.Opt.ssa.SsaInstr}
   cases ins
   case Prim ds op args o =>
     dsimp only at h
-    obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    split at h
-    swap
-    · exact absurd (Result.ok_injective h) (by simp)
-    obtain ⟨o1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    cases o1 with
-    | none => exact absurd (Result.ok_injective h) (by simp)
-    | some imm =>
-      obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      have e := Option.some.inj (Result.ok_injective h)
-      subst e
-      exact key_ne_tail.2.2.2.2.2.2.1
+    have hc : key.1 = certcheck_mach.path_check.B_BS_START ∨
+        key.1 = certcheck_mach.path_check.B_BS_MATCH ∨
+        key.1 = certcheck_mach.path_check.B_PRIM := by
+      obtain ⟨bs, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      have tail_code : ∀ {t : Result (Option (Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId))},
+          t = (do
+            let b ← certcheck_mach.path_check.prim_defs_ok (alloc.vec.Vec.deref ds) op (alloc.vec.Vec.deref args)
+              (core.option.Option.is_some o)
+            if b = true then do
+              let o1 ← certcheck_mach.path_check.prim_query_key op
+              match o1 with
+              | none => ok none
+              | some imm => do
+                let v ← alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone args
+                ok (some (certcheck_mach.path_check.B_PRIM, imm, v))
+            else ok none) →
+          t = ok (some key) → key.1 = certcheck_mach.path_check.B_PRIM := by
+        intro t ht hok; rw [ht] at hok
+        obtain ⟨b, -, hok⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hok
+        split at hok
+        swap; · exact absurd (Result.ok_injective hok) (by simp)
+        obtain ⟨o1, -, hok⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hok
+        cases o1 with
+        | none => exact absurd (Result.ok_injective hok) (by simp)
+        | some imm =>
+          obtain ⟨v, -, hok⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hok
+          have e := Option.some.inj (Result.ok_injective hok); subst e; rfl
+      split at h
+      · split at h
+        · split at h
+          · split at h
+            · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              have e := Option.some.inj (Result.ok_injective h); subst e; exact .inl rfl
+            · obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              split at h
+              · split at h
+                · repeat (obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h)
+                  have e := Option.some.inj (Result.ok_injective h); subst e; exact .inr (.inl rfl)
+                · exact .inr (.inr (tail_code rfl h))
+              · exact .inr (.inr (tail_code rfl h))
+          · obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            split at h <;> exact .inr (.inr (tail_code rfl h))
+        · obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          split at h <;> exact .inr (.inr (tail_code rfl h))
+      · obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        split at h
+        · split at h
+          · split at h
+            · split at h
+              · repeat (obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h)
+                have e := Option.some.inj (Result.ok_injective h); subst e; exact .inr (.inl rfl)
+              · exact .inr (.inr (tail_code rfl h))
+            · exact .inr (.inr (tail_code rfl h))
+          · exact .inr (.inr (tail_code rfl h))
+        · exact .inr (.inr (tail_code rfl h))
+    rcases hc with hc | hc | hc
+    · rw [hc]; unfold certcheck_mach.path_check.B_BS_START certcheck_mach.path_check.B_TAIL_APPLY; decide
+    · rw [hc]; unfold certcheck_mach.path_check.B_BS_MATCH certcheck_mach.path_check.B_TAIL_APPLY; decide
+    · rw [hc]; exact key_ne_tail.2.2.2.2.2.2.1
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   all_goals
     iterate 6 (try (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
@@ -735,7 +831,7 @@ theorem taken_count {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certche
       exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl,
         by rw [hop]; exact barrier_key_ne_tail hkey, by rw [hop]; exact barrier_key_ne_tailFun hkey⟩
     · exact hp.2 i (by omega)
-  · obtain ⟨-, -, key, r, ar3, ps1, w1, hkey, hpb, -, -, hbo⟩ := tk
+  · obtain ⟨-, -, key, r, ar3, ps1, w1, hkey, hpb, -, hbo⟩ := tk
     have c1 : ps1.next_pair.val = ps.next_pair.val + 1 := pair_barrier_next hpb
     obtain ⟨c2, hh⟩ := pair_barrier_next_bar hpb
     have hkept : ps'.next_pair = ps1.next_pair ∧ ps'.next_bar = ps1.next_bar ∧
@@ -778,6 +874,46 @@ theorem taken_count {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certche
             cases Result.ok_injective step
           · cases ControlFlow.done.inj (Result.ok_injective step)
             exact inv
+      rcases hbo with ⟨-, hbo⟩ | ⟨-, hbo⟩
+      swap
+      · unfold certcheck_mach.path_check.bs_start_bo_row at hbo
+        dsimp only at hbo
+        by_cases hlen : (r.deref.len != 1#usize) = true
+        · rw [if_pos hlen] at hbo; exact absurd (Result.ok_injective hbo) (by simp)
+        · rw [if_neg hlen] at hbo
+          obtain ⟨i1, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+          obtain ⟨i2, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+          obtain ⟨⟨atom_true, ar1⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+          obtain ⟨i3, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+          obtain ⟨i4, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+          obtain ⟨⟨failed, ar2⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+          change (if ar2.overflow = true then _ else _) = _ at hbo
+          split at hbo
+          · exact absurd (Result.ok_injective hbo) (by simp)
+          · obtain ⟨⟨o, ps2⟩, hnd, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+            obtain ⟨n1, hp2⟩ := next_dec_shape hnd
+            have e2 : ps2.next_pair = ps1.next_pair ∧ ps2.next_bar = ps1.next_bar ∧
+                ps2.bars = ps1.bars ∧ ps2.step = ps1.step := by
+              rw [hp2]; exact ⟨rfl, rfl, rfl, rfl⟩
+            cases o with
+            | none => exact absurd (Result.ok_injective hbo) (by simp)
+            | some x =>
+              obtain ⟨b, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+              split at hbo
+              · obtain ⟨⟨j, ar4, w2⟩, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+                change (if ar4.overflow = true then _ else _) = _ at hbo
+                split at hbo
+                · exact absurd (Result.ok_injective hbo) (by simp)
+                · split at hbo
+                  · simp only [↓reduceIte] at hbo
+                    obtain ⟨ps3, hcl, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+                    have heq := Result.ok_injective hbo; simp only [Prod.mk.injEq] at heq
+                    rw [← heq.2.2.1]
+                    unfold certcheck_mach.path_check.clear_defs at hcl
+                    have h3 := hclr ps2 ps3 0#usize hcl
+                    exact ⟨h3.1.trans e2.1, h3.2.1.trans e2.2.1, h3.2.2.1.trans e2.2.2.1, h3.2.2.2.trans e2.2.2.2⟩
+                  · exact absurd (Result.ok_injective hbo) (by simp)
+              · exact absurd (Result.ok_injective hbo) (by simp)
       unfold certcheck_mach.path_check.prim_bo_row at hbo
       obtain ⟨i2, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
       split at hbo
