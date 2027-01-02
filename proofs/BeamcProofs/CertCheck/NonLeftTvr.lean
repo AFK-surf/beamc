@@ -1563,14 +1563,18 @@ theorem join_row_env_readable_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
       ∀ d ∈ s3.defs.val, d.1 ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins)
     {v : Nat}
-    (hnot : ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins, d.val ≠ v) :
+    (hnot : ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins,
+      (∃ ar1 s3 ar2 args,
+        certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) ∧
+        (s3.kind = .Marker ∨ s3.kind = .Pure)) → d.val ≠ v) :
     (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
     ps'.readable.val[v]? = ps.readable.val[v]? := by
   obtain ⟨_, args, ar1, s3, -, -, -, -, his, -, tk⟩ := BeamcProofs.SsaSym.Ext.join_row_true h
-  rcases tk with ⟨-, rfl, -⟩ | ⟨-, vi, i1, hd, -, henv, -, -, -, hrd, -, -⟩
+  rcases tk with ⟨-, rfl, -⟩ | ⟨hk, vi, i1, hd, -, henv, -, -, -, hrd, -, -⟩
   · exact ⟨rfl, rfl⟩
   · have hne : vi.val ≠ v :=
       hnot vi (hdefs_sub ar1 s3 ar' ins args.deref his (vi, i1) (by rw [hd]; simp))
+        ⟨ar1, s3, ar', args.deref, his, .inr hk⟩
     refine ⟨?_, ?_⟩
     · rw [henv, List.getElem?_set_ne hne]
     · rw [hrd, List.getElem?_set_ne hne]
@@ -1600,7 +1604,10 @@ theorem join_cond_loop0_env_readable_frame {f : BeamcCore.Opt.ssa.SsaFunction} {
       ∀ d ∈ s3.defs.val, d.1 ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins)
     {v : Nat}
     (hnot : ∀ sb ins, f.blocks.val[t.val]? = some sb → ins ∈ sb.instrs.val →
-      ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins, d.val ≠ v)
+      ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins,
+        (∃ ar1 s3 ar2 args,
+          certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) ∧
+          (s3.kind = .Marker ∨ s3.kind = .Pure)) → d.val ≠ v)
     (hsv0 : ∀ x ∈ saved.val, x.1.val ≠ v) :
     (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
     ps'.readable.val[v]? = ps.readable.val[v]? ∧
@@ -1628,12 +1635,15 @@ theorem join_cond_loop0_env_readable_frame {f : BeamcCore.Opt.ssa.SsaFunction} {
       have hok2' : ok2 = true := hok2
       subst hok2'
       obtain ⟨he1, hr1, hsv1⟩ := I1 hok1
-      have hnv : ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations si, d.val ≠ v :=
+      have hnv : ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations si,
+          (∃ ar1 s3 ar2 args,
+            certcheck_mach.path_check.instr_sym ar1 f si args = ok (s3, ar2) ∧
+            (s3.kind = .Marker ∨ s3.kind = .Pure)) → d.val ≠ v :=
         hnot sb si hsb (List.mem_of_getElem? hsi)
       obtain ⟨he2, hr2⟩ := join_row_env_readable_frame hj hdefs_sub hnv
       refine ⟨he2.trans he1, hr2.trans hr1, ?_⟩
       obtain ⟨_, args, ar1', s3, -, -, -, -, his, -, tk⟩ := BeamcProofs.SsaSym.Ext.join_row_true hj
-      rcases tk with ⟨-, -, rfl⟩ | ⟨-, vi, i1, hd, -, -, -, -, -, -, -, u, old, uv, hsv_eq⟩
+      rcases tk with ⟨-, -, rfl⟩ | ⟨hk, vi, i1, hd, -, -, -, -, -, -, -, u, old, uv, hsv_eq⟩
       · exact hsv1
       · intro x hx
         rw [hsv_eq, List.mem_append, List.mem_singleton] at hx
@@ -1641,6 +1651,7 @@ theorem join_cond_loop0_env_readable_frame {f : BeamcCore.Opt.ssa.SsaFunction} {
         · exact hsv1 x hx
         · rw [uv]
           exact hnv vi (hdefs_sub ar1' s3 ar2 si args.deref his (vi, i1) (by rw [hd]; simp))
+            ⟨ar1', s3, ar2, args.deref, his, .inr hk⟩
     · cases e
   · rintro ⟨ar1, ps1, sv1, ok1, k1⟩ r I1 step
     dsimp only at step
@@ -1662,7 +1673,10 @@ theorem join_cond_env_readable_frame {ar arJ : BeamcCore.Opt.ssa_sym.sym.Arena}
       ∀ d ∈ s3.defs.val, d.1 ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins)
     {v : Nat}
     (hnot : ∀ (t : Nat) sb ins, f.blocks.val[t]? = some sb → ins ∈ sb.instrs.val →
-      ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins, d.val ≠ v) :
+      ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins,
+        (∃ ar1 s3 ar2 args,
+          certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) ∧
+          (s3.kind = .Marker ∨ s3.kind = .Pure)) → d.val ≠ v) :
     (BeamcProofs.SsaSym.Ext.envOf psJ)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
     psJ.readable.val[v]? = ps.readable.val[v]? := by
   obtain ⟨t, ar1, ps1, saved, uses, ops, hl0, -, -, -, hl1⟩ :=
@@ -1905,7 +1919,10 @@ theorem src_term_edge_env_readable_frame {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Are
       ∀ d ∈ s3.defs.val, d.1 ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins)
     {v : Nat}
     (hnot : ∀ (t0 : Nat) sb ins, f.blocks.val[t0]? = some sb → ins ∈ sb.instrs.val →
-      ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins, d.val ≠ v) :
+      ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins,
+        (∃ ar1 s3 ar2 args,
+          certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) ∧
+          (s3.kind = .Marker ∨ s3.kind = .Pure)) → d.val ≠ v) :
     (BeamcProofs.SsaSym.Ext.envOf ps1)[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? ∧
     ps1.readable.val[v]? = ps.readable.val[v]? := by
   rcases ht with hj | ⟨val, kind, cs, df, da, htm⟩
@@ -5000,13 +5017,11 @@ theorem barResAt_edge_bind {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hdefs_sub : ∀ ar1 s3 ar2 ins args,
       certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
       ∀ d ∈ s3.defs.val, d.1 ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins)
-    (hjoin_no_re : ∀ (t0 : Nat) (_sb0 : BeamcCore.Opt.ssa.SsaBlock) (ins0 : BeamcCore.Opt.ssa.SsaInstr),
-      (∃ ar1 s3 ar2 args,
-        certcheck_mach.path_check.instr_sym ar1 f ins0 args = ok (s3, ar2) ∧
-        (s3.kind = .Raising ∨ s3.kind = .Effect)) →
-      ∀ (sb : BeamcCore.Opt.ssa.SsaBlock) (ins : BeamcCore.Opt.ssa.SsaInstr),
-        f.blocks.val[t0]? = some sb → ins ∈ sb.instrs.val →
-        ins = ins0 → False)
+    (hkind_disj : ∀ ins0 ar1 s3 ar2 args ar1' s3' ar2' args',
+      certcheck_mach.path_check.instr_sym ar1 f ins0 args = ok (s3, ar2) →
+      certcheck_mach.path_check.instr_sym ar1' f ins0 args' = ok (s3', ar2') →
+      (s3.kind = .Raising ∨ s3.kind = .Effect) →
+      (s3'.kind = .Marker ∨ s3'.kind = .Pure) → False)
     (hbra : BarResAt f pc bi k ar ps) :
     BarResAt f pc (bi + 1) 0 ar1 ps2 := by
   have hkept := (BeamcProofs.SsaSym.Ext.src_term_edge hterm hb).1
@@ -5030,13 +5045,17 @@ theorem barResAt_edge_bind {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
   have he_bind := (bind_params_env_readable_frame hbind (w := v)
     (fun tblk' htblk' => uniqueDefs_param_ne uniq hb0 hk0 hv0 htblk')).1
   have he_term := (src_term_edge_env_readable_frame hb ht hterm hdefs_sub (v := v.val)
-    (fun t0 sb ins hsb hins => by
-      have hne_blk : b0 ≠ t0 := by
-        intro heq; subst heq
-        rw [hb0] at hsb; cases hsb
-        exact hjoin_no_re b0 sb0 ins0 hkind0 sb0 ins0 hb0 (List.mem_of_getElem? hk0) rfl
+    (fun t0 sb ins hsb hins d hd hpure => by
       obtain ⟨k1, hk1⟩ := List.mem_iff_getElem?.mp hins
-      exact uniqueDefs_instr_ne uniq hb0 hk0 hv0 hsb hk1 (.inl hne_blk))).1
+      by_cases hne : b0 ≠ t0 ∨ k0 ≠ k1
+      · exact uniqueDefs_instr_ne uniq hb0 hk0 hv0 hsb hk1 hne d hd
+      · push_neg at hne
+        obtain ⟨rfl, rfl⟩ := hne
+        rw [hb0] at hsb; cases hsb
+        rw [hk0] at hk1; cases hk1
+        obtain ⟨a1, s1, a2, ag1, hi1, hk_re⟩ := hkind0
+        obtain ⟨a1', s1', a2', ag1', hi1', hk_mp⟩ := hpure
+        exact (hkind_disj ins0 a1 s1 a2 ag1 a1' s1' a2' ag1' hi1 hi1' hk_re hk_mp).elim)).1
   refine ⟨he_bind.trans (he_term.trans henv), hne, bi0, b0, k0, sb0, ins0, ?_, hbi0, hb0, hk0, hv0, hkind0⟩
   rcases hord with h | ⟨rfl, -⟩
   · exact .inl (by omega)
@@ -5301,13 +5320,11 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       f.blocks.val[b.val]? = some sb →
       certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 = ok (.Edge t a, ar2, ps3, w2) →
       BeamcProofs.RouteB.Cut.Word.EdgeTerm sb.term)
-    (hjoin_no_re : ∀ (t0 : Nat) (_sb0 : BeamcCore.Opt.ssa.SsaBlock) (ins0 : BeamcCore.Opt.ssa.SsaInstr),
-      (∃ ar1 s3 ar2 args,
-        certcheck_mach.path_check.instr_sym ar1 f ins0 args = ok (s3, ar2) ∧
-        (s3.kind = .Raising ∨ s3.kind = .Effect)) →
-      ∀ (sb : BeamcCore.Opt.ssa.SsaBlock) (ins : BeamcCore.Opt.ssa.SsaInstr),
-        f.blocks.val[t0]? = some sb → ins ∈ sb.instrs.val →
-        ins = ins0 → False)
+    (hkind_disj : ∀ ins0 ar1 s3 ar2 args ar1' s3' ar2' args',
+      certcheck_mach.path_check.instr_sym ar1 f ins0 args = ok (s3, ar2) →
+      certcheck_mach.path_check.instr_sym ar1' f ins0 args' = ok (s3', ar2') →
+      (s3.kind = .Raising ∨ s3.kind = .Effect) →
+      (s3'.kind = .Marker ∨ s3'.kind = .Pure) → False)
     (hbra : BarResAt f pc bi.val 0 ar ps) :
     BarResAt f pc (bi.val + 1) 0 ar' ps' := by
   obtain ⟨b, ps2, body, tail⟩ := src_block_spec h nb
@@ -5445,13 +5462,17 @@ theorem barResAt_src_block_more {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     have he_bind := (bind_params_env_readable_frame (by rw [hps_eq] at hbind; exact hbind) (w := v)
       (fun tblk' htblk' => uniqueDefs_param_ne uniq hb0 hk0 hv0 htblk')).1
     have he_term := (src_term_edge_env_readable_frame hsb ht_edge hterm_edge hdefs_sub (v := v.val)
-      (fun t0 sb' ins hsb' hins => by
-        have hne_blk : b0 ≠ t0 := by
-          intro heq; subst heq
-          rw [hb0] at hsb'; cases hsb'
-          exact hjoin_no_re b0 sb0 ins0 hkind0 sb0 ins0 hb0 (List.mem_of_getElem? hk0) rfl
+      (fun t0 sb' ins hsb' hins d hd hpure => by
         obtain ⟨k', hk'⟩ := List.mem_iff_getElem?.mp hins
-        exact uniqueDefs_instr_ne uniq hb0 hk0 hv0 hsb' hk' (.inl hne_blk))).1
+        by_cases hne : b0 ≠ t0 ∨ k0 ≠ k'
+        · exact uniqueDefs_instr_ne uniq hb0 hk0 hv0 hsb' hk' hne d hd
+        · push_neg at hne
+          obtain ⟨rfl, rfl⟩ := hne
+          rw [hb0] at hsb'; cases hsb'
+          rw [hk0] at hk'; cases hk'
+          obtain ⟨a1, s1, a2, ag1, hi1, hk_re⟩ := hkind0
+          obtain ⟨a1', s1', a2', ag1', hi1', hk_mp⟩ := hpure
+          exact (hkind_disj ins0 a1 s1 a2 ag1 a1' s1' a2' ag1' hi1 hi1' hk_re hk_mp).elim)).1
     refine ⟨?_, hne, bi0, b0, k0, sb0, ins0, ?_, hbi0, hb0, hk0, hv0, hkind0⟩
     · rw [he_bind]
       change (BeamcProofs.SsaSym.Ext.envOf ps3)[v.val]? = some x.val
@@ -5530,13 +5551,11 @@ theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
       f.blocks.val[b.val]? = some sb →
       certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 = ok (.Edge t a, ar2, ps3, w2) →
       BeamcProofs.RouteB.Cut.Word.EdgeTerm sb.term)
-    (hjoin_no_re : ∀ (t0 : Nat) (_sb0 : BeamcCore.Opt.ssa.SsaBlock) (ins0 : BeamcCore.Opt.ssa.SsaInstr),
-      (∃ ar1 s3 ar2 args,
-        certcheck_mach.path_check.instr_sym ar1 f ins0 args = ok (s3, ar2) ∧
-        (s3.kind = .Raising ∨ s3.kind = .Effect)) →
-      ∀ (sb : BeamcCore.Opt.ssa.SsaBlock) (ins : BeamcCore.Opt.ssa.SsaInstr),
-        f.blocks.val[t0]? = some sb → ins ∈ sb.instrs.val →
-        ins = ins0 → False)
+    (hkind_disj : ∀ ins0 ar1 s3 ar2 args ar1' s3' ar2' args',
+      certcheck_mach.path_check.instr_sym ar1 f ins0 args = ok (s3, ar2) →
+      certcheck_mach.path_check.instr_sym ar1' f ins0 args' = ok (s3', ar2') →
+      (s3.kind = .Raising ∨ s3.kind = .Effect) →
+      (s3'.kind = .Marker ∨ s3'.kind = .Pure) → False)
     (hgoing : xe.2.2.2.2.2 = true)
     (h0 : BarResAt f pc x0.2.2.2.2.1.val 0 x0.1 x0.2.1) :
     BarResAt f pc xe.2.2.2.2.1.val 0 xe.1 xe.2.1 := by
@@ -5562,7 +5581,7 @@ theorem barResAt_walkRun {f : BeamcCore.Opt.ssa.SsaFunction}
     have h1 := barResAt_src_block_more (hmore ▸ hblk) hnb_o hnd_fb uniq hpre_blk hpre_term
       hres_lt_all hne_res hdefs_sub hdefs_nd hdefs_lt hdefs1_cb hcall_kind hnone_1
       hpb_bar hbo_res0 hbo_leaf hrn_taken_no_val hbo_taken_no_val hcleared_frame hexc_frame
-      hsrc_edge_term hjoin_no_re h0a
+      hsrc_edge_term hkind_disj h0a
     have hbi_eq : bi1.val = biA.val + 1 := by
       have hadd := UScalar.add_equiv biA 1#usize
       rw [hbi1] at hadd; simp at hadd; omega
