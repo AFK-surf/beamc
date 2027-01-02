@@ -3955,6 +3955,121 @@ unsafe extern "C" fn grow_helper(ctx: *mut ProcessCtx, need: u64) -> u64 {
     );
 }
 
+// A mark is reached by a BEAM return, before any result move or exception
+// test. Save all ABI result words (mach::ret_loc also passes floats as bits)
+// and canonical CSRs before calling Rust on the OS stack. The process stack
+// now starts at the caller's CFA. Both paths finish via return_to_compiled.
+const MARKS: usize = core::mem::offset_of!(crate::process::Process, return_marks);
+const _: () = assert!(core::mem::offset_of!(crate::gc::marks::Marks, results) == 0);
+
+#[unsafe(naked)]
+pub(crate) unsafe extern "C" fn beamrt_return_mark() {
+    #[cfg(target_arch = "x86_64")]
+    core::arch::naked_asm!(
+        "mov r10, [r15 + {marks}]",
+        "mov [r10], rax",
+        "mov [r10 + 8], rdx",
+        "mov [r10 + 16], rcx",
+        "mov [r10 + 24], rsi",
+        "mov [r10 + 32], rdi",
+        "mov [r10 + 40], r8",
+        "mov [r15 + {cs}], rbx",
+        "mov [r15 + {cs} + 8], rbp",
+        "mov [r15 + {cs} + 16], r12",
+        "mov [r15 + {ssp}], rsp",
+        "mov [r15 + {heap}], r13",
+        "mov [r15 + {reds}], r14",
+        "mov rsp, [r15 + {os_sp}]",
+        "and rsp, -16",
+        "mov rdi, r15",
+        "call {hit}",
+        "test al, al",
+        "jz {resume}",
+        "mov rdi, r15",
+        "jmp {suspend}",
+        marks = const MARKS,
+        cs = const OFF_CS_REGS,
+        ssp = const abi::CTX_OFF_SAVED_SP,
+        heap = const abi::CTX_OFF_HEAP_TOP,
+        reds = const abi::CTX_OFF_REDS_LEFT,
+        os_sp = const abi::CTX_OFF_SCHED_OS_SP,
+        hit = sym crate::gc::marks::hit,
+        resume = sym resume_return,
+        suspend = sym beamrt_t2_suspend,
+    );
+    #[cfg(target_arch = "aarch64")]
+    core::arch::naked_asm!(
+        "ldr x9, [x28, #{marks}]",
+        "stp x0, x1, [x9]",
+        "stp x2, x3, [x9, #16]",
+        "stp x4, x5, [x9, #32]",
+        "stp x6, x7, [x9, #48]",
+        "add x9, x28, #{cs}",
+        "stp x19, x20, [x9]",
+        "stp x21, x22, [x9, #16]",
+        "stp x23, x24, [x9, #32]",
+        "str x25, [x9, #48]",
+        "mov x9, sp",
+        "str x9, [x28, #{ssp}]",
+        "str x26, [x28, #{heap}]",
+        "str x27, [x28, #{reds}]",
+        "ldr x9, [x28, #{os_sp}]",
+        "mov sp, x9",
+        "mov x0, x28",
+        "bl {hit}",
+        "cbnz w0, 2f",
+        "b {resume}",
+        "2:",
+        "mov x0, x28",
+        "b {suspend}",
+        marks = const MARKS,
+        cs = const OFF_CS_REGS,
+        ssp = const abi::CTX_OFF_SAVED_SP,
+        heap = const abi::CTX_OFF_HEAP_TOP,
+        reds = const abi::CTX_OFF_REDS_LEFT,
+        os_sp = const abi::CTX_OFF_SCHED_OS_SP,
+        hit = sym crate::gc::marks::hit,
+        resume = sym resume_return,
+        suspend = sym beamrt_t2_suspend,
+    );
+}
+
+// Entered directly or as the nonzero helper of beamrt_t2_suspend. No Rust
+// frames survive the suspension. return_to_compiled resets SP and uses ret.
+#[unsafe(naked)]
+pub(crate) unsafe extern "C" fn resume_return() -> ! {
+    #[cfg(target_arch = "x86_64")]
+    core::arch::naked_asm!(
+        "endbr64",
+        "mov qword ptr [r15 + {rf}], 0",
+        "mov r10, [r15 + {marks}]",
+        "mov rax, [r10]",
+        "mov rdx, [r10 + 8]",
+        "mov rcx, [r10 + 16]",
+        "mov rsi, [r10 + 24]",
+        "mov rdi, [r10 + 32]",
+        "mov r8, [r10 + 40]",
+        "jmp {back}",
+        marks = const MARKS,
+        rf = const OFF_RESUME_FN,
+        back = sym return_to_compiled,
+    );
+    #[cfg(target_arch = "aarch64")]
+    core::arch::naked_asm!(
+        "hint #34",
+        "str xzr, [x28, #{rf}]",
+        "ldr x9, [x28, #{marks}]",
+        "ldp x0, x1, [x9]",
+        "ldp x2, x3, [x9, #16]",
+        "ldp x4, x5, [x9, #32]",
+        "ldp x6, x7, [x9, #48]",
+        "b {back}",
+        marks = const MARKS,
+        rf = const OFF_RESUME_FN,
+        back = sym return_to_compiled,
+    );
+}
+
 /// Suspends the beamc-code process whose helper is running on the OS stack (`rdi`/`x0` =
 /// ctx; `Process::yield_reason`, `resume_fn` and `resume_args` already set). Never returns
 /// to the caller: control goes back to the scheduler inside [`beamrt_ctx_switch_in`].

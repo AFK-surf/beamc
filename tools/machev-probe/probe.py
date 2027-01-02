@@ -143,12 +143,13 @@ def rd(addr, n):
     except gdb.MemoryError:
         return None
 
-def snap(fr=None):
+def snap(fr, marks):
     if fr is None:
         fr = gdb.selected_frame()
     r = {k: int(fr.read_register(k)) & MASK for k in REGS}
     ctx = rd(r["r15"], CTX_BYTES)
-    stk = rd(r["rsp"], STACK_BYTES)
+    marks.update(FRAMES.return_marks(r["r15"]))
+    stk = FRAMES.logical_stack(rd(r["rsp"], STACK_BYTES), r["rsp"], marks)
     out = {"regs": r, "ctx": ctx.hex() if ctx else None, "stack": stk.hex() if stk else None}
     # the process's pending exit at every runtime entry and return (check.py's exit clause)
     if LAYOUT is not None and "pending_exit" in LAYOUT:
@@ -982,7 +983,8 @@ class Ret(gdb.Breakpoint):
         if not any(p[2] == r15 and (p[3] == rsp or p[1] in SPEC_ROWS) for p in lst):
             ret_misses[self.addr] += 1
             return False
-        s = snap(fr)
+        marks = {}
+        s = snap(fr, marks)
         for i, (eid, sym, r15, rsp, pre) in enumerate(lst):
             # a Spec row that suspended (BifMul's trap) may come back on another stack position;
             # a process has at most one Spec call in flight, so its ctx alone pairs it
@@ -1007,7 +1009,7 @@ class Ret(gdb.Breakpoint):
                     s[c21 + "_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get(c21 + "_gc", 0)
                     s[c21 + "_heap"] = heap_bounds(s["regs"]["r15"])
                 for c, cq in zip(pre.get("c10") or [], s.get("c10") or []):
-                    ra = FRAMES.arm_restore(eid, sp_pre, c, s["regs"]["r15"], cq["word"])
+                    ra = FRAMES.arm_restore(eid, sp_pre, c, s["regs"]["r15"], cq["word"], marks)
                     if ra is not None and ra not in restore_bps:
                         restore_bps[ra] = Restore(ra)
                 if sym in SPEC_ROWS:
@@ -1072,7 +1074,9 @@ class Ret(gdb.Breakpoint):
                 if sym in ("rt.BsStartMatch", "rt.BsMatch") and s["ctx"]:
                     s["bs"] = bsmatch.thunk_side(s["ctx"], CTXOFF, pre["regs"]["rsi"], rd, gc_hits.get(s["regs"]["r15"], 0), pending_exit_hex(s["regs"]["r15"]))
                 if eid in FRAMES.c18_pre:
-                    s["c18"] = FRAMES.c18_leave(eid, s["regs"]["rsp"])
+                    if marks:
+                        FRAMES.marked_walk(self.addr, sp_pre, fp_word, marks)
+                    s["c18"] = FRAMES.c18_leave(eid, s["regs"]["rsp"], marks)
                 if sym in NC_ROWS and pre.get("c28") is not None:
                     s["c28"] = nc_view(s["regs"]["r15"], s["regs"]["r13"])
                     s["c28_rehash"] = nc_rehash(pre["c28"])
@@ -1177,7 +1181,8 @@ class Entry(gdb.Breakpoint):
             if any(p[2] == r15 and p[3] == rsp + 8 for p in pending.get(ra, [])):
                 FRAMES.purge_restores(rsp, r15)
                 return False
-        s = snap(fr)
+        marks = {}
+        s = snap(fr, marks)
         rsp = s["regs"]["rsp"]
         raw = rd(rsp, 8) if self.callee in SPEC_ROWS else None
         if self.callee in SPEC_ROWS:
@@ -1293,7 +1298,7 @@ class Entry(gdb.Breakpoint):
                 s["c5_heap"] = heap_bounds(s["regs"]["r15"])
                 s["c5_gc"] = gc_hits.get(s["regs"]["r15"], 0)
             sp0 = rsp
-            walk = FRAMES.walk_frame_chain(ra, lambda o: fp_word(sp0 + o), 8, max(FRAMES.FRAME_CAP + 1, FRAMES.C18_DEPTH))
+            walk = FRAMES.marked_walk(ra, sp0, fp_word, marks)
             s.update(FRAMES.roots_enter(walk, sp0, lambda k: s["regs"][CSR_REGS[k]], fp_word, lambda w: fingerprint(w, fp_word, fp_cache)))
             s["c36"] = lists_of(s["regs"]["r15"], fp_word, fp_cache)
             for c21 in [k for k, has in (("c21", "c21" in s or "c21r" in s), ("c10", "c10" in s), ("c36", True)) if has]:
@@ -1304,7 +1309,7 @@ class Entry(gdb.Breakpoint):
             counter[0] -= 1
             return False  # same call reached a second entry symbol (thunk -> helper tail jump)
         if self.callee in COLLECTING and self.callee not in SPEC_ROWS:
-            s["c18"] = FRAMES.c18_enter(eid, rsp, s["regs"]["r15"], walk)
+            s["c18"] = FRAMES.c18_enter(eid, rsp, s["regs"]["r15"], walk, marks)
         if self.callee in NC_ROWS:
             s["c28"] = nc_view(s["regs"]["r15"], s["regs"]["r13"]) if C28_ON else None
             s["c28_gc"] = gc_hits.get(s["regs"]["r15"], 0)
@@ -1421,6 +1426,7 @@ gdb.execute("starti")
 inf = gdb.selected_inferior()
 code_start = int(gdb.parse_and_eval("(unsigned long)&beamc_code_start"))
 CODE_START = FRAMES.CODE_START = code_start
+FRAMES.mark_symbols(gdb)
 try:
     EXE_MAP = exe_mapping()
 except Exception as e:

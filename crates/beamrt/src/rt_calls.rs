@@ -96,6 +96,8 @@ pub(crate) fn own_half(p: &Process) -> Items {
         nif_modules: _, fast_mfa_cache: _,
         #[cfg(not(target_arch = "wasm32"))]
         inet_cache: _,
+        #[cfg(not(target_arch = "wasm32"))]
+        return_marks: _,
         // Of a collection or an exit in progress, and of the persistent terms borrowed.
         roots: _, live_x: _, entry: _, exit_state: _, literal_borrower: _,
         // Resources and time.

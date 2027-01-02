@@ -54,6 +54,75 @@ def _csr_reg_roots_from_frames(frames):
     return sorted(out)
 
 
+# A mark may have been installed during a call. Read the mode in the
+# inferior, including when the probe is using a separate symbol file.
+def mark_symbols(gdb):
+    global certified, stub
+    def address(name):
+        return int(gdb.parse_and_eval("(unsigned long)&'%s'" % name))
+    certified = address("beamrt::certified::ENABLED")
+    stub = address("beamrt::asm_ctx::beamrt_return_mark")
+
+
+def return_marks(ctx):
+    if LAYOUT is None:
+        return {}
+    addr = rd64(ctx + LAYOUT["return_marks"])
+    mode = rd(certified, 1)
+    if mode not in (b"\0", b"\1") or addr is None:
+        raise ValueError("unreadable certified flag or return_marks")
+    if mode == b"\1" and addr:
+        raise ValueError("certified image allocated return_marks")
+    if not addr:
+        return {}
+    lo, hi = rd64(ctx + LAYOUT["stack_lo"]), rd64(ctx + LAYOUT["stack_hi"])
+    data = rd64(addr + LAYOUT["marks_ptr"])
+    n = rd64(addr + LAYOUT["marks_len"])
+    if n > (hi - lo) // 8:
+        raise ValueError("return_marks longer than stack")
+    slots = {}
+    for i in range(n):
+        entry = data + i * LAYOUT["mark_size"]
+        cfa, pc = rd64(entry + LAYOUT["mark_cfa"]), rd64(entry + LAYOUT["mark_pc"])
+        if not lo + 8 <= cfa < hi or cfa % 8 or rd64(cfa - 8) != stub:
+            raise ValueError("invalid return mark order, bounds or slot")
+        if SM is None or pc - CODE_START not in SM:
+            raise ValueError("return mark without a mapped original PC")
+        slots[cfa - 8] = pc
+        hi = cfa
+    return slots
+
+
+def logical_stack(raw, start, marks):
+    if not marks or not raw:
+        return raw
+    out = bytearray(raw)
+    for slot, pc in marks.items():
+        off = slot - start
+        if 0 <= off <= len(raw) - 8:
+            out[off:off + 8] = pc.to_bytes(8, "little")
+    return bytes(out)
+
+
+def marked_walk(ra, sp, word, marks):
+    """Only return address slots may carry a mark. Check both directions
+    even on calls that never change a single word of the stack."""
+    seen = set()
+    def read(off):
+        slot = sp + off
+        pc = word(slot)
+        if pc == stub:
+            if slot not in marks:
+                raise ValueError("unregistered return stub")
+            seen.add(slot)
+            return marks[slot]
+        return pc
+    walk = walk_frame_chain(ra, read, PUSH, max(FRAME_CAP + 1, C18_DEPTH))
+    if seen != marks.keys():
+        raise ValueError("return mark outside the frame chain")
+    return walk
+
+
 def walk_frame_chain(ra, stk_at, base, limit):
     """Walk compiled frames once with SM while stopped; covers C21, C10 and C18 boundaries."""
     if SM is None or CODE_START is None:
@@ -160,7 +229,7 @@ C18_DROP = os.environ.get("MACHEV_PROBE_C18_DROP_ROOT") == "1"
 c18_pre = {}
 
 
-def c18_enter(eid, sp0, ctx, walk):
+def c18_enter(eid, sp0, ctx, walk, marks=None):
     """`sp0`: SP at the thunk's first instruction, which the offsets of `walk` are from."""
     if LAYOUT is None or "stack_hi" not in LAYOUT:
         return {"undecided": "no Process layout"}
@@ -181,6 +250,8 @@ def c18_enter(eid, sp0, ctx, walk):
     allowed = roots | {off for (_k, off, _j, _ra) in _csr_caller_roots_from_frames(c18_frames)}
     if stop is None and not walk["c18_complete"]:
         stop = "CSR save-slot walk incomplete"
+    if marks:
+        raw = logical_stack(raw, base, marks)
     c18_pre[eid] = (base, raw, allowed)
     out = {"base": base, "len": n, "truncated": n < hi - base, "chain": stop is None, "root_slots": len(allowed)}
     if stop is not None:
@@ -188,7 +259,7 @@ def c18_enter(eid, sp0, ctx, walk):
     return out
 
 
-def c18_leave(eid, sp):
+def c18_leave(eid, sp, marks=None):
     """`sp`: SP where the call returned. A changed word's offset is given from the call's SP, plus 8."""
     pre = c18_pre.pop(eid, None)
     if pre is None:
@@ -199,6 +270,8 @@ def c18_leave(eid, sp):
     now = rd(base, len(raw))
     if now is None:
         return {"undecided": "stack unreadable after"}
+    if marks:
+        now = logical_stack(now, base, marks)
     n8 = len(raw) - len(raw) % 8
     if raw == now or (n8 != len(raw) and raw[:n8] == now[:n8]):
         return {"changed_roots": 0, "bad": [], "bad_count": 0}
@@ -309,10 +382,10 @@ def purge_restores(sp0, ctx):
         abandoned[0] += 1
 
 
-def arm_restore(eid, sp0, c, ctx, post_word):
+def arm_restore(eid, sp0, c, ctx, post_word, marks=None):
     """The return address to stop at; None when it is not readable or armed already."""
     ra_addr = sp0 + c["raoff"]
-    ra = rd64(ra_addr)
+    ra = (marks or {}).get(ra_addr, rd64(ra_addr))
     key = (ra, (ra_addr + 8) & ((1 << 64) - 1), c["csr"], ctx)
     if ra is None or key in restores:
         return None

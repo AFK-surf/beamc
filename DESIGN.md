@@ -76,8 +76,13 @@ elimination. The [certified build](#certified-build) uses a narrower pipeline.
   switch to the scheduler's OS stack. Each process has its own heap and
   generational copying collector. Precise `StackMap[pc]` entries identify roots
   including those in unboxed workers. Collecting a process requires no global pause.
-- Every control-flow cycle charges reductions. When `reds_left` reaches zero
-  the process yields. Native code pins the counter in `r14` or `x27`. Wasm
+- Every control-flow cycle charges reductions. V4 checks that every function
+  starts with a positive charge after lowering and checks all entries again
+  when assembling a program. Every call cycle enters such a function, including
+  tail calls, dynamic dispatch and callbacks. Native selection can omit the
+  check on bounded call-free paths. In ordinary images each nested `apply` layer costs one
+  reduction, and `erlang:yield/0` suspends before returning `true`.
+  Native code pins the counter in `r14` or `x27`. Wasm
   uses `ProcessCtx.reds_left`. The design targets 100,000 concurrent processes
   and p99 scheduling latency at or below 20 µs. The [soft real-time
   measurements](#soft-real-time-under-load) below cover message delivery
@@ -382,6 +387,46 @@ and initial counter `reds₀`, [`RedsBackend.quiet_bound`](proofs/BeamcProofs/Si
 bounds a run without a yield by `reds₀ * (R + 1) + R` model steps. Under
 the instruction expansion assumptions of `expand_quiet`, each step takes
 at most two instructions, giving a bound of `2 * (reds₀ * (R + 1) + R)`.
+
+#### Native return chains
+
+An arbitrarily deep stack can unwind without traversing a control-flow
+cycle. **Certified images have no bound on this return chain.** The proof
+model observes the physical stack and cannot express a yield, signal
+delivery or process exit at RET. The certified flag in the program
+descriptor disables marking and return accounting from startup. Certified
+dispatch also retains single-step apply unwrapping and the existing BIF
+gate. No user switch controls marks.
+
+In ordinary images, on dispatch the runtime uses the suspended PC's stack map to mark
+the top frame's return slot when the distance to the next mark or stack
+bottom reaches 32 KiB. Marks are private to a process and keyed by the
+caller's stack pointer (CFA). A tail call reuses that CFA. Both normal
+returns and exception propagation pass through the same slot. The stack
+walker resolves the original PC for collection, inspection and tracebacks.
+
+When a mark fires, the runtime removes it. If the gap below it exceeds
+256 KiB, the runtime follows up to 128 mapped callers, moving the mark
+down unless it reaches the short suffix or the end of compiled code.
+This keeps a helper that yields just before returning from consuming every
+mark above a growing stack. The runtime charges the walk separately. At
+deep dispatch and at a mark it charges only net upward stack movement since
+the last settlement. Shallow dispatch skips settlement and stack-map lookup,
+retaining the previous position. Returns hidden by intervening growth correspond to
+charged calls. A new stack starts with no marks or outstanding distance.
+
+For a slice adding at most Q frames and G bytes, the unmarked stretch is
+bounded by `256 KiB / 16 + 128 + Q + 1` frames and
+`256 KiB + (128 + 1) * F + G` bytes, with F the maximum frame stride.
+These conservative bounds include a walk that ends at the short suffix
+and the top frame. They concern compiled stack progress, not wall time
+spent in GC, native helpers or OS descheduling.
+
+On exhaustion the stub saves all result registers, including unboxed bits,
+and resumes at the original return PC. The caller has yet to move the
+results to mapped locations. A nonzero resume helper therefore defers
+moving GC until the next safe point. The marks live in the runtime and
+are outside the instruction-level reduction contracts above.
 
 #### Running the proof tools
 

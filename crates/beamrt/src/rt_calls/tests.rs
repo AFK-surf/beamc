@@ -1137,6 +1137,7 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("fatal.rs", "ENTERED MARK OVERDUE TRYING", Inside("how far a fail-stop has come: the instance is ending")),
     ("fatal.rs", "FATAL", Inside("Wasm only")),
     ("gc.rs", "CODE_GEN", WORD),
+    ("gc/marks.rs", "MISSED", Inside("test-only unmapped suspension count")),
     ("gc.rs", "CODE", InWorld("gc.rs:CODE_GEN")),
     ("gc.rs", "CODE_SNAPSHOT STACK_MAP_CACHE", CACHE),
     ("gc.rs", "GC_MAJOR GC_MINOR GC_WORDS_COPIED GC_WORDS_RECLAIMED", Inside("statistics(garbage_collection) alone tells")),

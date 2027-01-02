@@ -3726,6 +3726,16 @@ fn elide_float_checks_block(blk: &mut SsaBlock) {
     }
 }
 
+/// Check all call edges at their destination. This stronger local condition
+/// covers even unknown targets, BIF re-entry and tail edges without relying on
+/// a call graph approximation. Unlike CFG cycle coverage it also bounds the
+/// number of new caller frames per slice. Check after all V4 rewrites, both
+/// for independent cache misses and at whole-program assembly.
+fn entry_charges(f: &SsaFunction) -> bool {
+    !f.blocks.is_empty() && !f.blocks[0].instrs.is_empty()
+        && matches!(f.blocks[0].instrs[0], SsaInstr::RedsCheck { cost } if cost > 0)
+}
+
 /// V4 lowering of a function whose wide `Prim`s are already split.
 fn lower_split_function_mode(split: &SsaFunction, mode: u64) -> Result<LowFunction, CompileError> {
     verify_function_shape(split)?;
@@ -3742,6 +3752,9 @@ fn lower_split_function_mode(split: &SsaFunction, mode: u64) -> Result<LowFuncti
         literal_placement::sink(&mut with_heap);
     }
     verify_cycle_reductions(&with_heap)?;
+    if !entry_charges(&with_heap) {
+        return Err(err("missing positive reduction check at function entry"));
+    }
     let lv = compute_liveness(&with_heap);
     let webs = bs_webs_lv(&with_heap, &lv);
     verify_heap_checks_w(&with_heap, &webs)?;
@@ -3770,12 +3783,23 @@ pub fn low_program_from(
     if functions.len() != prog.functions.len() {
         return Err(err("lowered function count does not match the program"));
     }
+    let mut ids = true;
+    let mut charged = true;
     let mut i = 0;
     while i < prog.functions.len() {
         if prog.functions[i].id.0 as usize != i {
-            return Err(err("function id does not match its index"));
+            ids = false;
+        }
+        if !entry_charges(&functions[i].ssa) {
+            charged = false;
         }
         i += 1;
+    }
+    if !ids {
+        return Err(err("function id does not match its index"));
+    }
+    if !charged {
+        return Err(err("missing positive reduction check at function entry"));
     }
     Ok(LowProgram {
         atom_table: prog.atom_table.clone(),
@@ -3986,6 +4010,39 @@ mod tests {
             assert!(!has_wide_ops(&certified.ssa));
             let production = lower_function_with_atom(&f, 0).expect("production splits it");
             assert!(!has_wide_ops(&production.ssa));
+        }
+    }
+
+    #[test]
+    fn reject_missing_entry_charge_on_a_call_and_tail_call_cycle() {
+        let mut a = wide_fn(1, 1, SsaInstr::CallDirect {
+            dsts: alloc::vec![ValId(1)],
+            callee: FuncId(1),
+            args: alloc::vec![ValId(0)],
+            exc: None,
+        }, 1);
+        a.id = FuncId(0);
+        let mut b = a.clone();
+        b.id = FuncId(1);
+        b.blocks[0].instrs.clear();
+        b.val_types = alloc::vec![ValType::Term];
+        b.blocks[0].term = SsaTerm::TailCallDirect {
+            callee: FuncId(0),
+            args: alloc::vec![ValId(0)],
+        };
+        let prog = SsaProgram { functions: alloc::vec![a, b], ..Default::default() };
+        let lower = || prog.functions.iter().map(|f| lower_function_with_atom(f, 0).unwrap())
+            .collect::<Vec<_>>();
+        low_program_from(&prog, lower()).unwrap();
+        for i in 0..2 {
+            let mut bad = lower();
+            let block = &mut bad[i].ssa.blocks[0];
+            block.instrs = block.instrs[1..].to_vec();
+            verify_cycle_reductions(&bad[i].ssa).unwrap();
+            assert!(low_program_from(&prog, bad).is_err());
+            let mut free = lower();
+            free[i].ssa.blocks[0].instrs[0] = SsaInstr::RedsCheck { cost: 0 };
+            assert!(low_program_from(&prog, free).is_err());
         }
     }
 

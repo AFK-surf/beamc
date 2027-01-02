@@ -100,6 +100,46 @@ def other_content():
         frames.ALTERED.clear()
 
 
+def marks(mem, sp0, call, walk):
+    """A marked caller still contributes its roots. Try a different mapped
+    PC, a missing record and an extra stub in another return slot."""
+    frames.certified, frames.stub = 0x300, 0x12345678
+    frames.LAYOUT.update(return_marks=16, marks_ptr=0, marks_len=8, mark_size=16, mark_cfa=0, mark_pc=8)
+    slots = [sp0 + off + r[1] + frames.PUSH - 8 for r, off, _ in walk["frames"]]
+    slot, other = slots[:2]
+    pc, other_pc = mem[slot], mem[other]
+    rd = frames.rd
+    mem[frames.certified] = 0
+    frames.rd = lambda a, k: rd(a, k)[:k]
+    mem.update({CTX + 16: 0x400, 0x400: 0x500, 0x408: 1, 0x500: slot + 8, 0x508: pc})
+    def read():
+        return frames.marked_walk(CODE + 0x10, sp0, mem.get, frames.return_marks(CTX))
+    def reject():
+        try:
+            read()
+        except ValueError:
+            return
+        raise AssertionError("bad mark was accepted")
+    try:
+        frames.c18_enter(2, sp0, CTX, walk)
+        mem[slot] = frames.stub
+        assert read() == walk
+        assert not frames.c18_leave(2, call, frames.return_marks(CTX))["bad_count"]
+        frames.c18_enter(3, sp0, CTX, read(), frames.return_marks(CTX))
+        mem[0x508] = other_pc
+        assert frames.c18_leave(3, call, frames.return_marks(CTX))["bad_count"] == 1
+        mem[0x508], mem[0x408] = pc, 0
+        reject()
+        mem[0x408], mem[other] = 1, frames.stub
+        reject()
+        mem[other], mem[frames.certified] = other_pc, 1
+        reject()
+        mem[slot], mem[CTX + 16] = pc, 0
+        assert read() == walk
+    finally:
+        frames.rd = rd
+
+
 def main():
     other_content()
     n = m = 0
@@ -128,6 +168,7 @@ def main():
         assert walk["c18_complete"] and pre["chain"] and pre["len"] == size and pre["root_slots"] == len(roots), pre
         assert {k for k, _ in frames._csr_reg_roots_from_frames(walk["frames"])} == regs
         assert frames.c18_leave(1, call) == {"changed_roots": 0, "bad": [], "bad_count": 0}
+        marks(mem, sp0, call, walk)
         for o in range(0, size, 8):
             enter()
             mem[call + o] ^= 1 << 40

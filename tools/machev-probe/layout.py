@@ -249,6 +249,19 @@ def monitor_tag():
     (at, kinds), = tells.items()
     return at, {k: v for k, v in kinds.items() if v}
 extra["monitor_tag"], extra["monitor_kinds"] = monitor_tag()
+# Option<Box<Marks>> is one nullable pointer. Read the Vec and Mark offsets
+# from this build's DWARF, not from a guessed Rust layout.
+extra["return_marks"], opt = path(P, ["return_marks"])
+if opt.sizeof != 8:
+    raise SystemExit("layout: return_marks is not a nullable pointer")
+ms = gdb.lookup_type("beamrt::gc::marks::Marks")
+mark = gdb.lookup_type("beamrt::gc::marks::Mark")
+vec, vt = path(ms, ["stack"])
+extra["marks_ptr"] = vec + find_path(vt, is_ptr)[1]
+extra["marks_len"] = vec + vec_len_off(vt)
+extra["mark_size"] = mark.sizeof
+for k in ("cfa", "pc"):
+    extra["mark_" + k], _ = path(mark, [k])
 out.update(extra)
 json.dump(out, open(os.environ.get("LAYOUT_OUT", "layout.json"), "w"))
 print("LAYOUT+", extra)

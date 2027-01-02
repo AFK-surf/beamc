@@ -29,6 +29,8 @@
    - `beamc-core` MUST NEVER trust any oracle witness or `.beam` `Type` chunk without O(N) verification; invalid witnesses MUST cleanly fall back or return `CompileError`, never miscompile.
 5. **Strict BEAM Soft Real-Time**:
    - Every CFG cycle in compiled code MUST decrement `reds_left` (`r14` on x86-64, `x27` on AArch64) and branch to `beamrt_yield` when `<= 0`.
+   - Check a positive reduction charge at every V4 function entry after rewriting and at whole-program assembly. This includes targets of indirect calls, tail calls and BIF re-entry. Only bounded call-free paths may bypass the charge in native code. In ordinary images charge nested `apply` and suspend on explicit `erlang:yield/0`.
+   - In non-certified images normal and exceptional native returns MUST bound uninterrupted unwinding. Preserve return marks across tail calls and expose original PCs to all stack walkers. Save all ABI results before suspending and defer moving GC until the caller has consumed them. Discard marks with the stack. Certified images MUST keep the physical stack unchanged and cannot suspend at RET or while unwrapping apply.
    - Per-process isolated heaps + per-process generational copying GC driven by `StackMap[pc]` (zero global STW).
    - WebAssembly charges `ProcessCtx.reds_left`. Scheme S uses stackless CPS and per-process stack chunks in linear memory. A single scheduler drives bounded slices through `step`.
    - Native dual-stack execution: BEAM code runs on tiny growable per-process stacks (initial 2 KB); runtime BIF/NIF calls switch to the per-scheduler OS stack.

@@ -919,6 +919,7 @@ pub(crate) const BIF_BIGNUM_PARSE: usize = 36;
 pub(crate) const BIF_RE_RUN: usize = 37;
 pub(crate) const BIF_RE_REPLACE: usize = 38;
 pub(crate) const BIF_RE_SPLIT: usize = 39;
+const BIF_YIELD: usize = 40;
 pub(crate) const BIF_RE_COMPILE: usize = 42;
 pub(crate) const BIF_SYSTEM_CHECK: usize = 43;
 pub(crate) const BIF_WALL_TIME: usize = 44;
@@ -939,7 +940,7 @@ const CONTINUATION_IDS: &[usize] = &[
     BIF_CRYPTO_RAND, BIF_BINARY_COPY, BIF_IOLIST_SIZE, BIF_BITLIST, BIF_COMMON_AFFIX,
     32, // BIF_HOST_PORT_WAIT (bare Wasm only)
     BIF_HASH, BIF_BIGNUM_ARITHMETIC, BIF_BIGNUM_TO_LIST, BIF_BIGNUM_PARSE, BIF_RE_RUN,
-    BIF_RE_REPLACE, BIF_RE_SPLIT, BIF_RE_COMPILE, BIF_SYSTEM_CHECK,
+    BIF_RE_REPLACE, BIF_RE_SPLIT, BIF_YIELD, BIF_RE_COMPILE, BIF_SYSTEM_CHECK,
     BIF_WALL_TIME, BIF_GROUP_LEADER, BIF_CRYPTO_EXOR, BIF_CRYPTO_MLDSA,
     BIF_MATCH_SPEC_RUN, BIF_CONVERT_TIME_UNIT,
 ];
@@ -3104,10 +3105,19 @@ fn request_gc(p: &mut Process, major: bool) -> BifResult {
     Ok(Eterm::TRUE)
 }
 fn b_yield(p: &mut Process, _: &[Eterm]) -> BifResult {
-    // The switch comes at the next reduction check, after a message `p` may send itself first.
+    // There is no certified suspending builtin row for yield/0.
+    if crate::certified::enabled() {
+        scheduler::send_late_downs(p);
+        p.ctx.reds_left = 0;
+        return Ok(Eterm::TRUE);
+    }
+    // The BIF trampoline retries a trap on the next slice. A unit continuation
+    // distinguishes that retry from another yield/0, without allocating.
+    if take_trap::<()>(p, BIF_YIELD).is_some() {
+        return Ok(Eterm::TRUE);
+    }
     scheduler::send_late_downs(p);
-    p.ctx.reds_left = 0;
-    Ok(Eterm::TRUE)
+    Err(set_trap(p, BIF_YIELD, ()))
 }
 // ---- process dictionary ----
 

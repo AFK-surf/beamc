@@ -802,16 +802,15 @@ mod fake_compiled {
     #[cfg(target_arch = "aarch64")]
     pub const FRAME: u16 = 48;
 
-    /// Called once by `build_list` with the address right after its `beamrt_gc_alloc` call:
-    /// registers the stack map `{frame_size, roots = [StackSlot 0: TaggedTerm]}` there.
-    pub extern "C" fn register_site(_ctx: *mut ProcessCtx, ret_addr: usize, fn_start: usize) {
+    /// The same list root is live across both allocation and suspension.
+    pub extern "C" fn register_site(_ctx: *mut ProcessCtx, ret_addr: usize, fn_start: usize, yield_addr: usize) {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
             gc::register_code_module(CodeModule {
                 name: beamrt::atom::atom("fake_gc"),
                 base: fn_start,
-                len: ret_addr - fn_start + 256,
-                stack_maps: vec![StackMapEntry {
+                len: yield_addr - fn_start + 1,
+                stack_maps: [ret_addr, yield_addr].into_iter().map(|ret_addr| StackMapEntry {
                     pc_offset: (ret_addr - fn_start) as u32,
                     frame_size: FRAME,
                     roots: vec![StackMapRoot {
@@ -819,7 +818,7 @@ mod fake_compiled {
                         root_kind: GcRootKind::TaggedTerm,
                         reg_or_slot: 0,
                     }],
-                }],
+                }).collect(),
                 pcln: vec![],
             })
         });
@@ -843,6 +842,7 @@ mod fake_compiled {
             "mov rdi, r12",
             "lea rsi, [rip + 3f]",
             "lea rdx, [rip + 0b]",
+            "lea rcx, [rip + 4f]",
             "call {register}",
             "mov rbx, [r12 + {x1}]",
             "sar rbx, 4",
@@ -897,6 +897,7 @@ mod fake_compiled {
             "str x9, [sp]",
             "adr x1, 3f",
             "adr x2, 0b",
+            "adr x3, 4f",
             "bl {register}",
             "ldr x20, [x19, #{x1}]",
             "asr x20, x20, #4",

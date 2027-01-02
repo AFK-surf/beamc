@@ -6,6 +6,15 @@ satisfies the row. This tool checks that premise against the real runtime, one t
 time, so that a row the runtime does not satisfy is found by running code rather than by reading
 definitions.
 
+The probe reads `beamrt::certified::ENABLED` in the running image. In certified
+images it requires a null `Process.return_marks` and compares the physical stack.
+In ordinary images a suspended process may acquire a return mark. Both probes
+check the order and bounds of the CFAs, the PC mappings and the correspondence
+between marked return slots and records. They use the original PC for frame
+walks, C10 restore breakpoints, and stack snapshots including C18. Every other
+word keeps its usual checks. `test_frames.py` tests an altered original PC, a
+missing record and a stray stub on both architectures.
+
 - `probe.py` (gdb): breakpoints on the entries of the five modelled rows
   (`beamrt_yield`/`beamrt_yield_thunk`, `beamrt_raise`/`beamrt_raise_thunk`,
   `beamrt_call_bif_direct`, `beamrt_apply_mfa_packed_thunk`, `beamrt_grow_stack_thunk`) and on each

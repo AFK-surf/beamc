@@ -2666,6 +2666,9 @@ fn check_stack_overflow(p: &Process) {
 /// Discard unused credit and carry an overrun across scheduling turns.
 fn refill_reductions(p: &mut Process, quantum: i64) -> i64 {
     p.ctx.reds_left = p.ctx.reds_left.min(0) + quantum;
+    // Includes solo continuations and Runner::step. Debt-only turns never run.
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::gc::marks::on_resume(p);
     p.ctx.reds_left
 }
 
@@ -2819,6 +2822,7 @@ fn reset_hibernating_process(p: &mut Process) {
     };
     #[cfg(not(target_arch = "wasm32"))]
     {
+        p.return_marks = None;
         let ctx = p.ctx_ptr();
         let before = p.stack_pages();
         if let Some(stack) = &p.stack {
@@ -5355,6 +5359,8 @@ fn finish_exit(pr: ProcRef, reason: OwnedTerm) {
     // SAFETY: the process has switched out for good.
     #[cfg(not(target_arch = "wasm32"))]
     unsafe { p.release_deep_stack() };
+    #[cfg(not(target_arch = "wasm32"))]
+    { p.return_marks = None; }
     account::process_ended(p.stack_pages());
     if let Some(s) = p.stack.take() {
         asm_ctx::free_stack(s);
@@ -6699,20 +6705,21 @@ mod tests {
                     let _ = c.receive(|_| true, Some(std::time::Duration::from_secs(30)));
                 });
                 let me = proc.pid();
-                let released_by = |proc: &mut Proc, call: &dyn Fn(&mut Process)| {
+                let released_by = |proc: &mut Proc, call: &dyn Fn(&mut Proc)| {
                     let mref = monitor(proc.process(), gone).word(0);
-                    call(proc.process());
+                    call(proc);
                     fetch_signals(proc.process());
                     let released = !has_monitor(proc.process(), mref);
                     demonitor_id(proc.process(), mref);
                     released
                 };
-                let bif = |p: &mut Process, name: &str, args: &[Eterm]| {
-                    let idx = crate::bif::lookup(crate::atom!("erlang"), crate::atom::atom(name), args.len());
-                    crate::bif::call(p, idx.expect("a builtin"), args).expect("the call succeeds");
+                let bif = |proc: &mut Proc, name: &str, args: &[Eterm]| {
+                    proc.call_bif("erlang", name, args).expect("the call succeeds");
                 };
                 let process = crate::atom!("process");
+                let switches = proc.process().context_switches;
                 assert!(released_by(proc, &|p| bif(p, "yield", &[])));
+                assert!(proc.process().context_switches > switches);
                 assert!(released_by(proc, &|p| bif(p, "monitor", &[process, other])));
                 assert!(released_by(proc, &|p| bif(p, "monitor", &[process, gone])));
                 assert!(!released_by(proc, &|_| {}));

@@ -791,19 +791,15 @@ fn frame_in_bounds(sp: usize, frame_size: usize, lo: usize, hi: usize) -> bool {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod marks;
+
 #[inline]
 #[cfg(not(target_arch = "wasm32"))]
-fn next_frame(sp: usize, frame_size: usize) -> (usize, usize) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        let ret = unsafe { *((sp + frame_size) as *const usize) };
-        (ret, sp + frame_size + 8)
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        let ret = unsafe { *((sp + frame_size - 8) as *const usize) };
-        (ret, sp + frame_size)
-    }
+fn next_frame(p: &Process, sp: usize, frame_size: usize) -> (usize, usize) {
+    let cfa = marks::caller_sp(sp, frame_size);
+    let ret = unsafe { *((cfa - 8) as *const usize) };
+    (marks::original_pc(p, cfa, ret), cfa)
 }
 
 /// Visits every compiled frame of `p` from its walk anchor: `f(entry, sp, is_top)`.
@@ -837,7 +833,7 @@ fn walk_frame_views_while(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usiz
                 if !f(e, sp, top) {
                     break;
                 }
-                let (r, s) = next_frame(sp, frame_size);
+                let (r, s) = next_frame(p, sp, frame_size);
                 pc = r;
                 sp = s;
                 top = false;
@@ -2320,7 +2316,7 @@ fn capture_trace_into(p: &Process, limit: usize, v: &mut Vec<usize>) {
             if v.len() >= limit {
                 return false;
             }
-            let (ret, _) = next_frame(sp, e.frame_size());
+            let (ret, _) = next_frame(p, sp, e.frame_size());
             v.push(ret);
             true
         });
@@ -3915,16 +3911,22 @@ mod mailbox_collection_tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn csr_direct_beamrt_yield_suspend_gc_resume_forwards_live_register() {
-        use crate::process::{Entry, Process, Y_EXIT, Y_YIELD};
+    fn csr_direct_beamrt_yield_suspend_gc_resume_forwards_live_register_and_exception() {
+        use crate::process::{Y_EXIT, Y_YIELD};
+        use crate::scheduler::{fetch_signals, send_exit, TestProcGuard};
 
-        let mut p = Process::new(
-            105,
-            Entry::Rust(None),
-            233,
-            crate::asm_ctx::alloc_stack(65536),
-        );
-        let term = heap::make_tuple(&mut p, &[Eterm::small(900), Eterm::small(901)]).0;
+        let caller = TestProcGuard::register(997_851);
+        let peer = TestProcGuard::register(997_852);
+        // The test owns the running process and drives its context switches.
+        let p = unsafe { caller.cell.proc_mut() };
+        p.trap_exit = true;
+        p.ctx.exc_class = abi::EXC_ERROR;
+        let reason = heap::make_tuple(p, &[Eterm::small(30), Eterm::small(31)]);
+        let frame = heap::make_tuple(p, &[Eterm::small(40), Eterm::small(41)]);
+        let trace = heap::make_cons(p, frame, Eterm::NIL);
+        p.ctx.exc_reason = reason.0;
+        p.ctx.exc_trace = trace.0;
+        let term = heap::make_tuple(p, &[Eterm::small(900), Eterm::small(901)]).0;
         p.ctx.x_regs[0] = term;
         p.started = true;
 
@@ -3963,7 +3965,13 @@ mod mailbox_collection_tests {
         p.ctx.x_regs[0] = Eterm::NIL.0;
         p.live_x = 0;
 
-        assert!(collect_at_suspend(&mut p, true));
+        // A peer sends an exit while the exception is pending at a real
+        // reduction yield. Force a moving collection before resuming.
+        send_exit(peer.pid(), caller.pid(), Eterm::BADARG, false);
+        assert!(collect_at_suspend(p, true));
+        fetch_signals(p);
+        assert_eq!(p.mbox.peek().unwrap().tuple_elems(), &[crate::atom!("EXIT"), peer.pid(), Eterm::BADARG]);
+        assert!(p.pending_exit.is_none());
         let forwarded = p.cs_regs[0];
         assert_ne!(forwarded, term, "GC must evacuate term in cs_regs[0]");
         assert_pair_tuple(Eterm(forwarded), 900, 901);
@@ -3976,6 +3984,17 @@ mod mailbox_collection_tests {
             "resumed caller must observe GC-forwarded pointer in rbx/x19"
         );
         assert_pair_tuple(Eterm(p.ret_val), 900, 901);
+        assert_eq!(p.ctx.exc_class, abi::EXC_ERROR);
+        assert_ne!(p.ctx.exc_reason, reason.0);
+        assert_ne!(p.ctx.exc_trace, trace.0);
+        assert_pair_tuple(Eterm(p.ctx.exc_reason), 30, 31);
+        assert_pair_tuple(Eterm(p.ctx.exc_trace).head(), 40, 41);
+        assert_eq!(Eterm(p.ctx.exc_trace).tail(), Eterm::NIL);
+
+        p.trap_exit = false;
+        send_exit(peer.pid(), caller.pid(), Eterm::BADARG, false);
+        fetch_signals(p);
+        assert!(p.pending_exit.is_some());
     }
 
     #[cfg(not(target_arch = "wasm32"))]

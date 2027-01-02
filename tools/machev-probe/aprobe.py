@@ -127,8 +127,9 @@ def lists_of(ctx, by):
 def before(e, s, sp):
     """What the clauses on a collection read before the call: C5's terms, C18's stack, C3's roots, C21's, C10's and C36's."""
     ctx, (word, by) = e["ctx"], terms_of(s)
-    walk = frames.walk_frame_chain(e["ra"], lambda off: word(sp + off), frames.PUSH, max(frames.FRAME_CAP + 1, frames.C18_DEPTH))
-    s.update(c5=ctx_terms(e, s, word), c5_heap=frames.heap_bounds(ctx), c36=lists_of(ctx, by), c18=frames.c18_enter(e["id"], sp, ctx, walk))
+    marks = frames.return_marks(ctx)
+    walk = frames.marked_walk(e["ra"], sp, word, marks)
+    s.update(c5=ctx_terms(e, s, word), c5_heap=frames.heap_bounds(ctx), c36=lists_of(ctx, by), c18=frames.c18_enter(e["id"], sp, ctx, walk, marks))
     s.update(frames.roots_enter(walk, sp, *by))
     resolving(e, s, by)
     if walk["frames"] is not None:
@@ -139,15 +140,18 @@ def before(e, s, sp):
 
 
 def after(e, s, sp):
+    marks = frames.return_marks(e["ctx"])
     pre, (word, by) = e["pre"], terms_of(s)
-    s.update(c5=ctx_terms(e, s, word), c5_heap=frames.heap_bounds(e["ctx"]), c18=frames.c18_leave(e["id"], sp),
+    if marks and sp == pre["sp"]:
+        frames.marked_walk(e["ra"], sp, word, marks)
+    s.update(c5=ctx_terms(e, s, word), c5_heap=frames.heap_bounds(e["ctx"]), c18=frames.c18_leave(e["id"], sp, marks),
              c36=procroots.stale(pre["c36"], lists_of(e["ctx"], by)), c5_collected=collections_of[e["ctx"]] > e["collections"])
     resolving(e, s, by)
     if sp != pre["sp"]:
         return  # C1's to judge: the roots are not at these places from here
     s.update(frames.roots_leave(pre, sp, *by))
     for c, now in zip(pre.get("c10") or [], s.get("c10") or []):
-        ra = frames.arm_restore(e["id"], sp, c, e["ctx"], now["word"])
+        ra = frames.arm_restore(e["id"], sp, c, e["ctx"], now["word"], marks)
         if ra is not None:
             if ra not in restores:
                 restores[ra] = Restore("*%d" % ra, internal=True)
@@ -241,6 +245,7 @@ inf = gdb.selected_inferior()
 frames.rd, frames.rd64, frames.LAYOUT, frames.PUSH, frames.HEAP_TOP = rd, rd64, LAYOUT, ROWS["arch"]["raPush"], CTXOFF["heapTop"]
 frames.SM = {r[0]: r for r in json.load(open(os.environ["APROBE_SM"]))["rows"]}
 termfp.rd, termfp.rd64, termfp.DEC_LIMIT = rd, rd64, int(os.environ.get("APROBE_DECODE_LIMIT", "20000"))
+frames.mark_symbols(gdb)
 frames.CODE_START = int(gdb.parse_and_eval("(unsigned long)&beamc_code_start")) & MASK
 funcells.rd, funcells.rd64, funcells.where, funcells.LAYOUT, funcells.CTXOFF, funcells.DEC_LIMIT = rd, rd64, where, LAYOUT, CTXOFF, termfp.DEC_LIMIT
 funcells.APPLY = funcells.apply_atoms(os.environ.get("APROBE_GLOBALS"))

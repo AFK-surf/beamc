@@ -213,6 +213,15 @@ mod tests {
     }
 
     #[test]
+    fn deep_returns_keep_the_certified_physical_stack() {
+        let out = in_child("certified::tests::deep_returns_keep_the_certified_physical_stack", || {
+            crate::gc::marks::tests::certified_chain();
+            std::process::exit(0)
+        });
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
     fn an_admitted_builtin_runs_in_a_certified_instance() {
         let out = in_child("certified::tests::an_admitted_builtin_runs_in_a_certified_instance", || {
             let guard = crate::scheduler::TestProcGuard::register(990_902);

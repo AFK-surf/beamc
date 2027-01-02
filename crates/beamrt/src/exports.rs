@@ -1058,6 +1058,17 @@ pub unsafe fn call_xentry(ctx: *mut ProcessCtx, entry: usize) -> u64 {
     unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, entry) }
 }
 
+// Only boot and stdio can suspend in Rust after an x-entry returns. Its
+// last compiled anchor is then stale. Spawned processes exit immediately.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn discard_entry(p: &mut Process) {
+    if !crate::certified::enabled() {
+        p.ctx.set_saved_sp(0);
+        p.ctx.set_saved_pc(0);
+        p.return_marks = None;
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 crate::os_thunk!(
     /// `beamrt_grow_stack(ctx, need_bytes) -> new stack_limit` (O(1): the reservation is
@@ -1670,6 +1681,19 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64, by_name
             if by_name {
                 crate::certified::gate_unlinked_apply(m, f, arity);
             }
+            // One bounded argument walk per reduction. Stop *before* opening the
+            // next layer: the MFA is immediate and every argument is still in X,
+            // exactly the same roots as for a suspended dynamic BIF.
+            // ApplyUnwrapRow treats unwrapping as part of the call. A
+            // certified dispatch thunk cannot suspend between these layers.
+            if !crate::certified::enabled() {
+                if p.ctx.reds_left <= 0 {
+                    p.apply_resume = Some((m, f, arity));
+                    p.yield_reason = Y_YIELD;
+                    return BLOCK;
+                }
+                p.ctx.reds_left -= 1;
+            }
             let (call, args) = if arity == 3 {
                 (CallTarget::Mfa(p.x(0), p.x(1)), p.x(2))
             } else {
@@ -1678,9 +1702,7 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64, by_name
             // As OTP 29.1.2 (`beam_common.c` `apply`, `apply_fun`): `M` / `F` first (`badarg`),
             // then the list is walked into at most `MAX_REG - 1` x registers (`system_limit` at
             // the 1024th cell, before the tail is seen), then an improper tail is `badarg`, and a
-            // list longer than any function's arity (`MAX_ARG`, 255) finds no function. An apply
-            // layer costs no reduction of its own, as in OTP: the call into it was charged
-            // (APPLY-OTP-DIVERGENCE D1, D2).
+            // list longer than any function's arity (`MAX_ARG`, 255) finds no function.
             let mut n = 0usize;
             let mut tail = args;
             while tail.is_cons() && n < APPLY_MAX_REGS {
@@ -3030,6 +3052,7 @@ extern "C" fn boot_entry(ctx: *mut ProcessCtx) -> u64 {
         match boot.advance(unsafe { from_ctx(ctx) }, result) {
             BootAction::Call(entry) => {
                 result = unsafe { call_xentry(ctx, entry) };
+                discard_entry(unsafe { from_ctx(ctx) });
             }
             BootAction::Return(result) => return result,
         }
@@ -3508,6 +3531,34 @@ mod resolve_call_tests {
         assert_eq!(fs[0], fun);
         assert_eq!(fs[1].list_iter().collect::<Vec<_>>(), vec![Eterm::small(1)]);
         assert_eq!(fs[2], Eterm::NIL);
+    }
+
+    #[test]
+    fn nested_apply_and_yield_resume_once_per_slice() {
+        let mut p = test_proc();
+        let m = crate::atom!("erlang");
+        let f = crate::atom!("apply");
+        let mut args = heap::make_list(&mut p, &[m, crate::atom!("yield"), Eterm::NIL]);
+        for _ in 0..2 {
+            args = heap::make_list(&mut p, &[m, f, args]);
+        }
+        p.set_x(0, m);
+        p.set_x(1, f);
+        p.set_x(2, args);
+        for remaining in (0..4).rev() {
+            p.ctx.reds_left = 1;
+            assert_eq!(resolve_call(&mut p, CallTarget::Mfa(m, f), 3, false), BLOCK);
+            // The last slice also enters the yield BIF (one more reduction).
+            assert_eq!(p.ctx.reds_left, -i64::from(remaining == 0));
+            assert_eq!(p.yield_reason, Y_YIELD);
+            let target = if remaining == 0 { (m, crate::atom!("yield"), 0) } else { (m, f, 3) };
+            assert_eq!(p.apply_resume, Some(target));
+        }
+        p.ctx.reds_left = 5;
+        assert_ne!(resolve_call(&mut p, CallTarget::Mfa(m, f), 3, false), BLOCK);
+        assert_eq!(p.x(0), Eterm::TRUE);
+        assert_eq!(p.apply_resume, None);
+        assert!(p.trap.is_none());
     }
 
     #[test]
@@ -4161,6 +4212,7 @@ mod restart_sp_tests {
         let p = unsafe { from_ctx(ctx) };
         SEEN[3].store(p.stack_lo(), Ordering::Release);
         SEEN[4].store(p.stack_hi(), Ordering::Release);
+        p.return_marks = Some(Box::default());
         let name = crate::atom!("restart_sp");
         let _ = hibernate(p, &[name, name, Eterm::NIL]);
         // `apply_entry` with the resolution replaced by the probe.
@@ -4171,6 +4223,7 @@ mod restart_sp_tests {
     }
 
     extern "C" fn resume(ctx: *mut ProcessCtx) -> u64 {
+        assert!(unsafe { from_ctx(ctx) }.return_marks.is_none());
         unsafe { call_xentry(ctx, probe as *const () as usize) };
         let p = unsafe { from_ctx(ctx) };
         for (seen, x) in SEEN.iter().zip(&mut p.ctx.x_regs[1..4]) {

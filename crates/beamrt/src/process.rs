@@ -816,6 +816,10 @@ pub struct Process {
     pub(crate) async_dist: bool,
     /// `process_flag(sensitive, true)`: `process_info` hides what the process holds.
     pub(crate) sensitive: bool,
+    // Pack flags together so the mark pointer fits before the next
+    // cache line. Shared follows Process at a 64-byte boundary.
+    pub(crate) literal_borrower: bool,
+    pub(crate) literal_sweep_requested: bool,
     /// The monitors this process set on pids already gone: their `'DOWN'` signals reach it once
     /// it is scheduled out, yields or monitors another local process (`scheduler::send_late_downs`).
     pub(crate) late_downs: Vec<(u64, bool)>,
@@ -859,8 +863,9 @@ pub struct Process {
     pub nif_call: Option<Box<crate::nif::NifCall>>,
     pub(crate) seq_trace: Option<Box<crate::trace::SeqTrace>>,
     pub(crate) long_message_queue: Option<u64>,
-    pub(crate) literal_borrower: bool,
-    pub(crate) literal_sweep_requested: bool,
+    // Only processes reaching a deep stack allocate a return register save area.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) return_marks: Option<Box<crate::gc::marks::Marks>>,
     /// Two-slot MRU cache of `(port_id, Arc<Driver>)` for steady-state socket I/O,
     /// invalidated lock-free via `Driver::is_port_removed()` when a port leaves `PortTable`.
     #[cfg(not(target_os = "wasi"))]
@@ -1033,6 +1038,8 @@ impl Process {
             resume_args: [0; 3],
             #[cfg(not(target_arch = "wasm32"))]
             fast_mfa_cache: abi_slot::pack(core::ptr::null_mut()),
+            #[cfg(not(target_arch = "wasm32"))]
+            return_marks: None,
             apply_resume: None,
             id,
             scope,
@@ -1266,7 +1273,8 @@ impl Process {
             + heap.overflow.allocated_bytes()
             + heap.survivors.iter().map(HeapFrag::allocated_bytes).sum::<usize>();
         #[cfg(not(target_arch = "wasm32"))]
-        let stack_bytes = self.stack_window();
+        let stack_bytes = self.stack_window()
+            + self.return_marks.as_ref().map_or(0, |marks| marks.allocated_bytes());
         #[cfg(target_arch = "wasm32")]
         let stack_bytes = self.stack.as_ref().map_or(0, Stack::allocated_bytes)
             + self.wasm_x_extra.as_ref().map_or(0, |regs| size_of_val(regs.as_ref()));
