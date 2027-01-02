@@ -13634,4 +13634,709 @@ theorem fullBeam_exec_stuck_drain
       rw [ha] at hstuck; rw [haD]; dsimp only at hstuck ⊢
       exact returnValues_stuck_drain (pending := pending) (w' := w') hstuck
 
+/-- `FullMachine.apply` returning `.done` is preserved identically under `drainState`
+whenever any resolved `.builtin` `callBif` commutes with `drainProc`. -/
+theorem apply_done_drain_of_bif
+    {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
+    {s : FullMachine.State World} {modVal funVal : FullVal}
+    {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace} {final : Final}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hbif : ∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+      (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+      s1.currentModule = s.currentModule →
+      s1.process.pid = s.process.pid →
+      s1.process.world = s.process.world →
+      s1.process.mailbox = s.process.mailbox →
+      exports m f xs.length = .builtin →
+      runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+      runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+        (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr))
+    (hdone : FullMachine.apply runtime exports funs s modVal funVal args mode = .done ev final) :
+    FullMachine.apply runtime exports funs (drainState s pending w')
+      modVal funVal args mode = .done ev final := by
+  have hcd1 : ((drainState s pending w').charge runtime 1).1 = (s.charge runtime 1).1 := rfl
+  have hcd2 : ((drainState s pending w').charge runtime 1).2 =
+      drainState (s.charge runtime 1).2 pending w' := by
+    simp [FullMachine.State.charge, drainState, drainProc]
+  unfold FullMachine.apply at hdone ⊢
+  dsimp only at hdone ⊢
+  rw [hcd1, hcd2]
+  cases modVal with
+  | atom modAtom =>
+    cases funVal with
+    | atom funAtom =>
+      cases hi : FullMachine.invokeExport runtime exports funs (s.charge runtime 1).2
+          modAtom funAtom args mode with
+      | next _ _ => simp [hi, TracedStep.prepend] at hdone
+      | blocked _ _ => simp [hi, TracedStep.prepend] at hdone
+      | stuck => simp [hi, TracedStep.prepend] at hdone
+      | done ev' fin' =>
+        rw [hi] at hdone
+        have hiD := invokeExport_done_drain_of_bif
+          (fun s1 m f xs out proc tr hmod hpid hworld hmb hexp hc =>
+            hbif s1 m f xs out proc tr
+              (hmod.trans (by simp [FullMachine.State.charge]))
+              (hpid.trans (by simp [FullMachine.State.charge]))
+              (hworld.trans (by simp [FullMachine.State.charge]))
+              (hmb.trans (by simp [FullMachine.State.charge]))
+              hexp hc) hi
+        rw [hiD]
+        exact hdone
+    | _ =>
+      cases ht : TracedStep.prepend (s.charge runtime 1).1
+          ((s.charge runtime 1).2.raise FullMachine.badarg) with
+      | next _ _ => rw [ht] at hdone; cases hdone
+      | blocked _ _ => rw [ht] at hdone; cases hdone
+      | stuck => rw [ht] at hdone; cases hdone
+      | done _ _ =>
+        simp only [FullMachine.State.raise] at hdone ⊢
+        cases hu : FullMachine.unwind (s.charge runtime 1).2.process FullMachine.badarg
+            (s.charge runtime 1).2.frame (s.charge runtime 1).2.stack with
+        | next _ _ => simp [hu, TracedStep.prepend] at hdone
+        | blocked _ _ => simp [hu, TracedStep.prepend] at hdone
+        | stuck => simp [hu, TracedStep.prepend] at hdone
+        | done e f =>
+          simp only [hu, TracedStep.prepend, TracedStep.done.injEq] at hdone
+          obtain ⟨rfl, rfl⟩ := hdone
+          have huD := unwind_done_drain (pending := pending) (w' := w') hu
+          rw [show (drainState (s.charge runtime 1).2 pending w').frame = (s.charge runtime 1).2.frame from rfl,
+              show (drainState (s.charge runtime 1).2 pending w').stack = (s.charge runtime 1).2.stack from rfl]
+          simpa only [drainState, drainProc, TracedStep.prepend] using
+            congrArg (TracedStep.prepend (s.charge runtime 1).1) huD
+  | _ =>
+    simp only [FullMachine.State.raise] at hdone ⊢
+    cases hu : FullMachine.unwind (s.charge runtime 1).2.process FullMachine.badarg
+        (s.charge runtime 1).2.frame (s.charge runtime 1).2.stack with
+    | next _ _ => simp [hu, TracedStep.prepend] at hdone
+    | blocked _ _ => simp [hu, TracedStep.prepend] at hdone
+    | stuck => simp [hu, TracedStep.prepend] at hdone
+    | done e f =>
+      simp only [hu, TracedStep.prepend, TracedStep.done.injEq] at hdone
+      obtain ⟨rfl, rfl⟩ := hdone
+      have huD := unwind_done_drain (pending := pending) (w' := w') hu
+      rw [show (drainState (s.charge runtime 1).2 pending w').frame = (s.charge runtime 1).2.frame from rfl,
+          show (drainState (s.charge runtime 1).2 pending w').stack = (s.charge runtime 1).2.stack from rfl]
+      simpa only [drainState, drainProc, TracedStep.prepend] using
+        congrArg (TracedStep.prepend (s.charge runtime 1).1) huD
+
+/-- `FullMachine.apply` returning `.stuck` is preserved identically under `drainState`
+whenever any resolved `.builtin` `callBif` commutes with `drainProc`. -/
+theorem apply_stuck_drain_of_bif
+    {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
+    {s : FullMachine.State World} {modVal funVal : FullVal}
+    {args : List FullVal} {mode : FullMachine.CallMode}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hbif : ∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+      (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+      s1.currentModule = s.currentModule →
+      s1.process.pid = s.process.pid →
+      s1.process.world = s.process.world →
+      s1.process.mailbox = s.process.mailbox →
+      exports m f xs.length = .builtin →
+      runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+      runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+        (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr))
+    (hstuck : FullMachine.apply runtime exports funs s modVal funVal args mode = .stuck) :
+    FullMachine.apply runtime exports funs (drainState s pending w')
+      modVal funVal args mode = .stuck := by
+  have hcd1 : ((drainState s pending w').charge runtime 1).1 = (s.charge runtime 1).1 := rfl
+  have hcd2 : ((drainState s pending w').charge runtime 1).2 =
+      drainState (s.charge runtime 1).2 pending w' := by
+    simp [FullMachine.State.charge, drainState, drainProc]
+  unfold FullMachine.apply at hstuck ⊢
+  dsimp only at hstuck ⊢
+  rw [hcd1, hcd2]
+  cases modVal with
+  | atom modAtom =>
+    cases funVal with
+    | atom funAtom =>
+      cases hi : FullMachine.invokeExport runtime exports funs (s.charge runtime 1).2
+          modAtom funAtom args mode with
+      | next _ _ => simp [hi, TracedStep.prepend] at hstuck
+      | blocked _ _ => simp [hi, TracedStep.prepend] at hstuck
+      | done _ _ => simp [hi, TracedStep.prepend] at hstuck
+      | stuck =>
+        rw [hi] at hstuck
+        have hiD := invokeExport_stuck_drain_of_bif
+          (fun s1 m f xs out proc tr hmod hpid hworld hmb hexp hc =>
+            hbif s1 m f xs out proc tr
+              (hmod.trans (by simp [FullMachine.State.charge]))
+              (hpid.trans (by simp [FullMachine.State.charge]))
+              (hworld.trans (by simp [FullMachine.State.charge]))
+              (hmb.trans (by simp [FullMachine.State.charge]))
+              hexp hc) hi
+        rw [hiD]
+        exact hstuck
+    | _ =>
+      simp only [FullMachine.State.raise] at hstuck ⊢
+      cases hu : FullMachine.unwind (s.charge runtime 1).2.process FullMachine.badarg
+          (s.charge runtime 1).2.frame (s.charge runtime 1).2.stack with
+      | next _ _ => simp [hu, TracedStep.prepend] at hstuck
+      | blocked _ _ => simp [hu, TracedStep.prepend] at hstuck
+      | done _ _ => simp [hu, TracedStep.prepend] at hstuck
+      | stuck =>
+        have huD := unwind_stuck_drain (pending := pending) (w' := w') hu
+        rw [show (drainState (s.charge runtime 1).2 pending w').frame = (s.charge runtime 1).2.frame from rfl,
+            show (drainState (s.charge runtime 1).2 pending w').stack = (s.charge runtime 1).2.stack from rfl]
+        simpa only [drainState, drainProc, TracedStep.prepend] using
+          congrArg (TracedStep.prepend (s.charge runtime 1).1) huD
+  | _ =>
+    simp only [FullMachine.State.raise] at hstuck ⊢
+    cases hu : FullMachine.unwind (s.charge runtime 1).2.process FullMachine.badarg
+        (s.charge runtime 1).2.frame (s.charge runtime 1).2.stack with
+    | next _ _ => simp [hu, TracedStep.prepend] at hstuck
+    | blocked _ _ => simp [hu, TracedStep.prepend] at hstuck
+    | done _ _ => simp [hu, TracedStep.prepend] at hstuck
+    | stuck =>
+      have huD := unwind_stuck_drain (pending := pending) (w' := w') hu
+      rw [show (drainState (s.charge runtime 1).2 pending w').frame = (s.charge runtime 1).2.frame from rfl,
+          show (drainState (s.charge runtime 1).2 pending w').stack = (s.charge runtime 1).2.stack from rfl]
+      simpa only [drainState, drainProc, TracedStep.prepend] using
+        congrArg (TracedStep.prepend (s.charge runtime 1).1) huD
+
+/-- `FullMachine.callFun` returning `.done` is preserved identically under `drainState`
+whenever any resolved `.builtin` `callBif` commutes with `drainProc`. -/
+theorem callFun_done_drain_of_bif
+    {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
+    {s : FullMachine.State World} {funVal : FullVal}
+    {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace} {final : Final}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hbif : ∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+      (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+      s1.currentModule = s.currentModule →
+      s1.process.pid = s.process.pid →
+      s1.process.world = s.process.world →
+      s1.process.mailbox = s.process.mailbox →
+      exports m f xs.length = .builtin →
+      runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+      runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+        (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr))
+    (hdone : FullMachine.callFun runtime exports funs s funVal args mode = .done ev final) :
+    FullMachine.callFun runtime exports funs (drainState s pending w')
+      funVal args mode = .done ev final := by
+  have hcd1 : ((drainState s pending w').charge runtime 1).1 = (s.charge runtime 1).1 := rfl
+  have hcd2 : ((drainState s pending w').charge runtime 1).2 =
+      drainState (s.charge runtime 1).2 pending w' := by
+    simp [FullMachine.State.charge, drainState, drainProc]
+  unfold FullMachine.callFun at hdone ⊢
+  dsimp only at hdone ⊢
+  rw [hcd1, hcd2]
+  cases funVal with
+  | fn target captures =>
+    cases target with
+    | «local» modAtom index arity =>
+      by_cases har : args.length ≠ arity
+      · simp only [har, ↓reduceIte, FullMachine.State.raise] at hdone ⊢
+        cases hu : FullMachine.unwind (s.charge runtime 1).2.process _
+            (s.charge runtime 1).2.frame (s.charge runtime 1).2.stack with
+        | next _ _ => simp [hu, TracedStep.prepend] at hdone
+        | blocked _ _ => simp [hu, TracedStep.prepend] at hdone
+        | stuck => simp [hu, TracedStep.prepend] at hdone
+        | done e f =>
+          simp only [hu, TracedStep.prepend, TracedStep.done.injEq] at hdone
+          obtain ⟨rfl, rfl⟩ := hdone
+          have huD := unwind_done_drain (pending := pending) (w' := w') hu
+          rw [show (drainState (s.charge runtime 1).2 pending w').frame = (s.charge runtime 1).2.frame from rfl,
+              show (drainState (s.charge runtime 1).2 pending w').stack = (s.charge runtime 1).2.stack from rfl]
+          simpa only [drainState, drainProc, TracedStep.prepend] using
+            congrArg (TracedStep.prepend (s.charge runtime 1).1)
+              (congrArg (TracedStep.prepend [.evFunCall (.local modAtom index arity) args]) huD)
+      · simp only [har, ↓reduceIte] at hdone ⊢
+        cases hfe : funs modAtom index with
+        | none =>
+          simp only [hfe, FullMachine.State.raise] at hdone ⊢
+          cases hu : FullMachine.unwind (s.charge runtime 1).2.process _
+              (s.charge runtime 1).2.frame (s.charge runtime 1).2.stack with
+          | next _ _ => simp [hu, TracedStep.prepend] at hdone
+          | blocked _ _ => simp [hu, TracedStep.prepend] at hdone
+          | stuck => simp [hu, TracedStep.prepend] at hdone
+          | done e f =>
+            simp only [hu, TracedStep.prepend, TracedStep.done.injEq] at hdone
+            obtain ⟨rfl, rfl⟩ := hdone
+            have huD := unwind_done_drain (pending := pending) (w' := w') hu
+            rw [show (drainState (s.charge runtime 1).2 pending w').frame = (s.charge runtime 1).2.frame from rfl,
+                show (drainState (s.charge runtime 1).2 pending w').stack = (s.charge runtime 1).2.stack from rfl]
+            simpa only [drainState, drainProc, TracedStep.prepend] using
+              congrArg (TracedStep.prepend (s.charge runtime 1).1)
+                (congrArg (TracedStep.prepend [.evFunCall (.local modAtom index arity) args]) huD)
+        | some entry =>
+          by_cases hsig : entry.signature = ⟨arity, captures.length⟩
+          · simp only [hfe, hsig, ↓reduceIte, FullMachine.enterCall] at hdone
+            cases mode <;> simp [TracedStep.prepend] at hdone
+          · simp only [hfe, hsig, ↓reduceIte, FullMachine.State.raise] at hdone ⊢
+            cases hu : FullMachine.unwind (s.charge runtime 1).2.process _
+                (s.charge runtime 1).2.frame (s.charge runtime 1).2.stack with
+            | next _ _ => simp [hu, TracedStep.prepend] at hdone
+            | blocked _ _ => simp [hu, TracedStep.prepend] at hdone
+            | stuck => simp [hu, TracedStep.prepend] at hdone
+            | done e f =>
+              simp only [hu, TracedStep.prepend, TracedStep.done.injEq] at hdone
+              obtain ⟨rfl, rfl⟩ := hdone
+              have huD := unwind_done_drain (pending := pending) (w' := w') hu
+              rw [show (drainState (s.charge runtime 1).2 pending w').frame = (s.charge runtime 1).2.frame from rfl,
+                  show (drainState (s.charge runtime 1).2 pending w').stack = (s.charge runtime 1).2.stack from rfl]
+              simpa only [drainState, drainProc, TracedStep.prepend] using
+                congrArg (TracedStep.prepend (s.charge runtime 1).1)
+                  (congrArg (TracedStep.prepend [.evFunCall (.local modAtom index arity) args]) huD)
+    | exported modAtom funAtom arity =>
+      by_cases har : args.length = arity
+      · simp only [har, ↓reduceIte] at hdone ⊢
+        cases hi : FullMachine.invokeExport runtime exports funs (s.charge runtime 1).2
+            modAtom funAtom args mode with
+        | next _ _ => simp [hi, TracedStep.prepend] at hdone
+        | blocked _ _ => simp [hi, TracedStep.prepend] at hdone
+        | stuck => simp [hi, TracedStep.prepend] at hdone
+        | done ev' fin' =>
+          rw [hi] at hdone
+          have hiD := invokeExport_done_drain_of_bif
+            (fun s1 m f xs out proc tr hmod hpid hworld hmb hexp hc =>
+              hbif s1 m f xs out proc tr
+                (hmod.trans (by simp [FullMachine.State.charge]))
+                (hpid.trans (by simp [FullMachine.State.charge]))
+                (hworld.trans (by simp [FullMachine.State.charge]))
+                (hmb.trans (by simp [FullMachine.State.charge]))
+                hexp hc) hi
+          rw [hiD]
+          exact hdone
+      · simp only [har, ↓reduceIte, FullMachine.State.raise] at hdone ⊢
+        cases hu : FullMachine.unwind (s.charge runtime 1).2.process _
+            (s.charge runtime 1).2.frame (s.charge runtime 1).2.stack with
+        | next _ _ => simp [hu, TracedStep.prepend] at hdone
+        | blocked _ _ => simp [hu, TracedStep.prepend] at hdone
+        | stuck => simp [hu, TracedStep.prepend] at hdone
+        | done e f =>
+          simp only [hu, TracedStep.prepend, TracedStep.done.injEq] at hdone
+          obtain ⟨rfl, rfl⟩ := hdone
+          have huD := unwind_done_drain (pending := pending) (w' := w') hu
+          rw [show (drainState (s.charge runtime 1).2 pending w').frame = (s.charge runtime 1).2.frame from rfl,
+              show (drainState (s.charge runtime 1).2 pending w').stack = (s.charge runtime 1).2.stack from rfl]
+          simpa only [drainState, drainProc, TracedStep.prepend] using
+            congrArg (TracedStep.prepend (s.charge runtime 1).1)
+              (congrArg (TracedStep.prepend [.evFunCall (.exported modAtom funAtom arity) args]) huD)
+    | legacy _ =>
+      simp only [FullMachine.State.raise] at hdone ⊢
+      cases hu : FullMachine.unwind (s.charge runtime 1).2.process _
+          (s.charge runtime 1).2.frame (s.charge runtime 1).2.stack with
+      | next _ _ => simp [hu, TracedStep.prepend] at hdone
+      | blocked _ _ => simp [hu, TracedStep.prepend] at hdone
+      | stuck => simp [hu, TracedStep.prepend] at hdone
+      | done e f =>
+        simp only [hu, TracedStep.prepend, TracedStep.done.injEq] at hdone
+        obtain ⟨rfl, rfl⟩ := hdone
+        have huD := unwind_done_drain (pending := pending) (w' := w') hu
+        rw [show (drainState (s.charge runtime 1).2 pending w').frame = (s.charge runtime 1).2.frame from rfl,
+            show (drainState (s.charge runtime 1).2 pending w').stack = (s.charge runtime 1).2.stack from rfl]
+        simpa only [drainState, drainProc, TracedStep.prepend] using
+          congrArg (TracedStep.prepend (s.charge runtime 1).1)
+            (congrArg (TracedStep.prepend [.evFunCall _ args]) huD)
+  | _ =>
+    simp only [FullMachine.State.raise] at hdone ⊢
+    cases hu : FullMachine.unwind (s.charge runtime 1).2.process _
+        (s.charge runtime 1).2.frame (s.charge runtime 1).2.stack with
+    | next _ _ => simp [hu, TracedStep.prepend] at hdone
+    | blocked _ _ => simp [hu, TracedStep.prepend] at hdone
+    | stuck => simp [hu, TracedStep.prepend] at hdone
+    | done e f =>
+      simp only [hu, TracedStep.prepend, TracedStep.done.injEq] at hdone
+      obtain ⟨rfl, rfl⟩ := hdone
+      have huD := unwind_done_drain (pending := pending) (w' := w') hu
+      rw [show (drainState (s.charge runtime 1).2 pending w').frame = (s.charge runtime 1).2.frame from rfl,
+          show (drainState (s.charge runtime 1).2 pending w').stack = (s.charge runtime 1).2.stack from rfl]
+      simpa only [drainState, drainProc, TracedStep.prepend] using
+        congrArg (TracedStep.prepend (s.charge runtime 1).1) huD
+
+/-- `FullMachine.callFun` returning `.stuck` is preserved identically under `drainState`
+whenever any resolved `.builtin` `callBif` commutes with `drainProc`. -/
+theorem callFun_stuck_drain_of_bif
+    {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
+    {s : FullMachine.State World} {funVal : FullVal}
+    {args : List FullVal} {mode : FullMachine.CallMode}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hbif : ∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+      (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+      s1.currentModule = s.currentModule →
+      s1.process.pid = s.process.pid →
+      s1.process.world = s.process.world →
+      s1.process.mailbox = s.process.mailbox →
+      exports m f xs.length = .builtin →
+      runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+      runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+        (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr))
+    (hstuck : FullMachine.callFun runtime exports funs s funVal args mode = .stuck) :
+    FullMachine.callFun runtime exports funs (drainState s pending w')
+      funVal args mode = .stuck := by
+  have hcd1 : ((drainState s pending w').charge runtime 1).1 = (s.charge runtime 1).1 := rfl
+  have hcd2 : ((drainState s pending w').charge runtime 1).2 =
+      drainState (s.charge runtime 1).2 pending w' := by
+    simp [FullMachine.State.charge, drainState, drainProc]
+  unfold FullMachine.callFun at hstuck ⊢
+  dsimp only at hstuck ⊢
+  rw [hcd1, hcd2]
+  cases funVal with
+  | fn target captures =>
+    cases target with
+    | «local» modAtom index arity =>
+      by_cases har : args.length ≠ arity
+      · simp only [har, ↓reduceIte, FullMachine.State.raise] at hstuck ⊢
+        cases hu : FullMachine.unwind (s.charge runtime 1).2.process _
+            (s.charge runtime 1).2.frame (s.charge runtime 1).2.stack with
+        | next _ _ => simp [hu, TracedStep.prepend] at hstuck
+        | blocked _ _ => simp [hu, TracedStep.prepend] at hstuck
+        | done _ _ => simp [hu, TracedStep.prepend] at hstuck
+        | stuck =>
+          have huD := unwind_stuck_drain (pending := pending) (w' := w') hu
+          rw [show (drainState (s.charge runtime 1).2 pending w').frame = (s.charge runtime 1).2.frame from rfl,
+              show (drainState (s.charge runtime 1).2 pending w').stack = (s.charge runtime 1).2.stack from rfl]
+          simpa only [drainState, drainProc, TracedStep.prepend] using
+            congrArg (TracedStep.prepend (s.charge runtime 1).1)
+              (congrArg (TracedStep.prepend [.evFunCall (.local modAtom index arity) args]) huD)
+      · simp only [har, ↓reduceIte] at hstuck ⊢
+        cases hfe : funs modAtom index with
+        | none =>
+          simp only [hfe, FullMachine.State.raise] at hstuck ⊢
+          cases hu : FullMachine.unwind (s.charge runtime 1).2.process _
+              (s.charge runtime 1).2.frame (s.charge runtime 1).2.stack with
+          | next _ _ => simp [hu, TracedStep.prepend] at hstuck
+          | blocked _ _ => simp [hu, TracedStep.prepend] at hstuck
+          | done _ _ => simp [hu, TracedStep.prepend] at hstuck
+          | stuck =>
+            have huD := unwind_stuck_drain (pending := pending) (w' := w') hu
+            rw [show (drainState (s.charge runtime 1).2 pending w').frame = (s.charge runtime 1).2.frame from rfl,
+                show (drainState (s.charge runtime 1).2 pending w').stack = (s.charge runtime 1).2.stack from rfl]
+            simpa only [drainState, drainProc, TracedStep.prepend] using
+              congrArg (TracedStep.prepend (s.charge runtime 1).1)
+                (congrArg (TracedStep.prepend [.evFunCall (.local modAtom index arity) args]) huD)
+        | some entry =>
+          by_cases hsig : entry.signature = ⟨arity, captures.length⟩
+          · simp only [hfe, hsig, ↓reduceIte, FullMachine.enterCall] at hstuck
+            cases mode <;> simp [TracedStep.prepend] at hstuck
+          · simp only [hfe, hsig, ↓reduceIte, FullMachine.State.raise] at hstuck ⊢
+            cases hu : FullMachine.unwind (s.charge runtime 1).2.process _
+                (s.charge runtime 1).2.frame (s.charge runtime 1).2.stack with
+            | next _ _ => simp [hu, TracedStep.prepend] at hstuck
+            | blocked _ _ => simp [hu, TracedStep.prepend] at hstuck
+            | done _ _ => simp [hu, TracedStep.prepend] at hstuck
+            | stuck =>
+              have huD := unwind_stuck_drain (pending := pending) (w' := w') hu
+              rw [show (drainState (s.charge runtime 1).2 pending w').frame = (s.charge runtime 1).2.frame from rfl,
+                  show (drainState (s.charge runtime 1).2 pending w').stack = (s.charge runtime 1).2.stack from rfl]
+              simpa only [drainState, drainProc, TracedStep.prepend] using
+                congrArg (TracedStep.prepend (s.charge runtime 1).1)
+                  (congrArg (TracedStep.prepend [.evFunCall (.local modAtom index arity) args]) huD)
+    | exported modAtom funAtom arity =>
+      by_cases har : args.length = arity
+      · simp only [har, ↓reduceIte] at hstuck ⊢
+        cases hi : FullMachine.invokeExport runtime exports funs (s.charge runtime 1).2
+            modAtom funAtom args mode with
+        | next _ _ => simp [hi, TracedStep.prepend] at hstuck
+        | blocked _ _ => simp [hi, TracedStep.prepend] at hstuck
+        | done _ _ => simp [hi, TracedStep.prepend] at hstuck
+        | stuck =>
+          rw [hi] at hstuck
+          have hiD := invokeExport_stuck_drain_of_bif
+            (fun s1 m f xs out proc tr hmod hpid hworld hmb hexp hc =>
+              hbif s1 m f xs out proc tr
+                (hmod.trans (by simp [FullMachine.State.charge]))
+                (hpid.trans (by simp [FullMachine.State.charge]))
+                (hworld.trans (by simp [FullMachine.State.charge]))
+                (hmb.trans (by simp [FullMachine.State.charge]))
+                hexp hc) hi
+          rw [hiD]
+          exact hstuck
+      · simp only [har, ↓reduceIte, FullMachine.State.raise] at hstuck ⊢
+        cases hu : FullMachine.unwind (s.charge runtime 1).2.process _
+            (s.charge runtime 1).2.frame (s.charge runtime 1).2.stack with
+        | next _ _ => simp [hu, TracedStep.prepend] at hstuck
+        | blocked _ _ => simp [hu, TracedStep.prepend] at hstuck
+        | done _ _ => simp [hu, TracedStep.prepend] at hstuck
+        | stuck =>
+          have huD := unwind_stuck_drain (pending := pending) (w' := w') hu
+          rw [show (drainState (s.charge runtime 1).2 pending w').frame = (s.charge runtime 1).2.frame from rfl,
+              show (drainState (s.charge runtime 1).2 pending w').stack = (s.charge runtime 1).2.stack from rfl]
+          simpa only [drainState, drainProc, TracedStep.prepend] using
+            congrArg (TracedStep.prepend (s.charge runtime 1).1)
+              (congrArg (TracedStep.prepend [.evFunCall (.exported modAtom funAtom arity) args]) huD)
+    | legacy _ =>
+      simp only [FullMachine.State.raise] at hstuck ⊢
+      cases hu : FullMachine.unwind (s.charge runtime 1).2.process _
+          (s.charge runtime 1).2.frame (s.charge runtime 1).2.stack with
+      | next _ _ => simp [hu, TracedStep.prepend] at hstuck
+      | blocked _ _ => simp [hu, TracedStep.prepend] at hstuck
+      | done _ _ => simp [hu, TracedStep.prepend] at hstuck
+      | stuck =>
+        have huD := unwind_stuck_drain (pending := pending) (w' := w') hu
+        rw [show (drainState (s.charge runtime 1).2 pending w').frame = (s.charge runtime 1).2.frame from rfl,
+            show (drainState (s.charge runtime 1).2 pending w').stack = (s.charge runtime 1).2.stack from rfl]
+        simpa only [drainState, drainProc, TracedStep.prepend] using
+          congrArg (TracedStep.prepend (s.charge runtime 1).1)
+            (congrArg (TracedStep.prepend [.evFunCall _ args]) huD)
+  | _ =>
+    simp only [FullMachine.State.raise] at hstuck ⊢
+    cases hu : FullMachine.unwind (s.charge runtime 1).2.process _
+        (s.charge runtime 1).2.frame (s.charge runtime 1).2.stack with
+    | next _ _ => simp [hu, TracedStep.prepend] at hstuck
+    | blocked _ _ => simp [hu, TracedStep.prepend] at hstuck
+    | done _ _ => simp [hu, TracedStep.prepend] at hstuck
+    | stuck =>
+      have huD := unwind_stuck_drain (pending := pending) (w' := w') hu
+      rw [show (drainState (s.charge runtime 1).2 pending w').frame = (s.charge runtime 1).2.frame from rfl,
+          show (drainState (s.charge runtime 1).2 pending w').stack = (s.charge runtime 1).2.stack from rfl]
+      simpa only [drainState, drainProc, TracedStep.prepend] using
+        congrArg (TracedStep.prepend (s.charge runtime 1).1) huD
+
+/-- **`LiftGuard.sourceStep` returning `.done` is preserved identically under `drainState`**
+across both `.reference` and `.extended` programs (all non-wait/non-NIF instructions). -/
+theorem liftGuard_sourceStep_done_drain
+    {runtime : Runtime World} {p : LiftGuard.SourceProgram}
+    {s : FullMachine.State World} {ev : Trace} {final : Final}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hstep : match p with
+      | .reference code =>
+        ∃ ins, (code.code s.currentModule)[s.frame.point.pc]? = some ins ∧
+          (match ins with | .waitTimeout _ _ | .wait _ | .nifStart _ _ _ => False | _ => True) ∧
+          (match ins with
+            | .exec op _ _ _ => ∀ vs,
+              match op.eval runtime s.currentModule s.process vs with
+              | .values defs proc tr =>
+                op.eval runtime s.currentModule (drainState s pending w').process vs =
+                  .values defs (drainProc proc pending w') tr
+              | .failed exc proc tr =>
+                op.eval runtime s.currentModule (drainState s pending w').process vs =
+                  .failed exc (drainProc proc pending w') tr
+              | .malformed =>
+                op.eval runtime s.currentModule (drainState s pending w').process vs = .malformed
+            | _ => True) ∧
+          (∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+            (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+            s1.currentModule = s.currentModule →
+            s1.process.pid = s.process.pid →
+            s1.process.world = s.process.world →
+            s1.process.mailbox = s.process.mailbox →
+            code.exports m f xs.length = .builtin →
+            runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+            runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+              (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr))
+      | .extended tables code =>
+        ∃ si, (code s.currentModule)[s.frame.point.pc]? = some si ∧
+          (match si with
+            | .reference ins =>
+              (match ins with | .waitTimeout _ _ | .wait _ | .nifStart _ _ _ => False | _ => True) ∧
+              (match ins with
+                | .exec op _ _ _ => ∀ vs,
+                  match op.eval runtime s.currentModule s.process vs with
+                  | .values defs proc tr =>
+                    op.eval runtime s.currentModule (drainState s pending w').process vs =
+                      .values defs (drainProc proc pending w') tr
+                  | .failed exc proc tr =>
+                    op.eval runtime s.currentModule (drainState s pending w').process vs =
+                      .failed exc (drainProc proc pending w') tr
+                  | .malformed =>
+                    op.eval runtime s.currentModule (drainState s pending w').process vs = .malformed
+                | _ => True)
+            | _ => True) ∧
+          (∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+            (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+            s1.currentModule = s.currentModule →
+            s1.process.pid = s.process.pid →
+            s1.process.world = s.process.world →
+            s1.process.mailbox = s.process.mailbox →
+            tables.exports m f xs.length = .builtin →
+            runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+            runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+              (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr)))
+    (hdone : LiftGuard.sourceStep runtime p s = .done ev final) :
+    LiftGuard.sourceStep runtime p (drainState s pending w') = .done ev final := by
+  cases p with
+  | reference code =>
+    obtain ⟨ins, hfetch, hnw, heval, hbif⟩ := hstep
+    dsimp only [LiftGuard.sourceStep, FullBeam.step] at hdone ⊢
+    rw [hfetch] at hdone
+    rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+        show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hfetch]
+    exact fullBeam_exec_done_drain hnw heval
+      (fun m f xs mode hd => callExt_done_drain_of_bif hbif hd)
+      (fun fn xs mode hd => callFun_done_drain_of_bif hbif hd)
+      (fun m f xs mode hd => apply_done_drain_of_bif hbif hd)
+      hdone
+  | extended tables code =>
+    obtain ⟨si, hfetch, hsi, hbif⟩ := hstep
+    dsimp only [LiftGuard.sourceStep] at hdone ⊢
+    rw [hfetch] at hdone
+    rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+        show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hfetch]
+    cases si with
+    | reference ins =>
+      exact fullBeam_exec_done_drain hsi.1 hsi.2
+        (fun m f xs mode hd => callExt_done_drain_of_bif hbif hd)
+        (fun fn xs mode hd => callFun_done_drain_of_bif hbif hd)
+        (fun m f xs mode hd => apply_done_drain_of_bif hbif hd)
+        hdone
+    | guard g =>
+      dsimp only [LiftGuard.SourceGuard.step] at hdone
+      cases hs : g.subject.read s.frame.regs with
+      | none => simp [hs] at hdone
+      | some v =>
+        simp only [hs] at hdone
+        split at hdone
+        · split at hdone
+          · cases hdone
+          · unfold FullMachine.jump at hdone; split at hdone <;> cases hdone
+        · cases hdone
+    | data d =>
+      dsimp only [LiftGuard.SourceData.step] at hdone
+      cases hdo : (do
+          let operands ← d.args.mapM (FullBeam.Src.read s.frame.regs)
+          let results ← d.op.eval operands
+          s.frame.regs.writeMany d.writes results) <;> simp [hdo] at hdone
+    | select sel =>
+      dsimp only [LiftGuard.SourceSelect.step] at hdone
+      cases sel.operand.read s.frame.regs <;> cases sel.readCases s.frame.regs <;>
+        simp [FullMachine.jump] at hdone
+      split at hdone <;> cases hdone
+    | raise r =>
+      dsimp only [LiftGuard.SourceRaise.step] at hdone ⊢
+      cases hr : r.reason s.frame.regs with
+      | none => simp [hr] at hdone
+      | some reason =>
+        have hrD : r.reason (drainState s pending w').frame.regs = some reason := hr
+        rw [hr] at hdone; rw [hrD]; dsimp only at hdone ⊢
+        exact unwind_done_drain (pending := pending) (w' := w') hdone
+    | tailClosure fn args =>
+      exact fullBeam_exec_done_drain trivial trivial
+        (fun m f xs mode hd => callExt_done_drain_of_bif hbif hd)
+        (fun fn' xs mode hd => callFun_done_drain_of_bif hbif hd)
+        (fun m f xs mode hd => apply_done_drain_of_bif hbif hd)
+        hdone
+    | trim _ => dsimp only [LiftGuard.SourceTrim.step] at hdone; cases hdone
+    | missingClosure => cases hdone
+
+/-- **`LiftGuard.sourceStep` returning `.stuck` is preserved identically under `drainState`**
+across both `.reference` and `.extended` programs (all non-wait/non-NIF instructions). -/
+theorem liftGuard_sourceStep_stuck_drain
+    {runtime : Runtime World} {p : LiftGuard.SourceProgram}
+    {s : FullMachine.State World}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hstep : match p with
+      | .reference code =>
+        ∃ ins, (code.code s.currentModule)[s.frame.point.pc]? = some ins ∧
+          (match ins with | .waitTimeout _ _ | .wait _ | .nifStart _ _ _ => False | _ => True) ∧
+          (match ins with
+            | .exec op _ _ _ => ∀ vs,
+              match op.eval runtime s.currentModule s.process vs with
+              | .values defs proc tr =>
+                op.eval runtime s.currentModule (drainState s pending w').process vs =
+                  .values defs (drainProc proc pending w') tr
+              | .failed exc proc tr =>
+                op.eval runtime s.currentModule (drainState s pending w').process vs =
+                  .failed exc (drainProc proc pending w') tr
+              | .malformed =>
+                op.eval runtime s.currentModule (drainState s pending w').process vs = .malformed
+            | _ => True) ∧
+          (∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+            (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+            s1.currentModule = s.currentModule →
+            s1.process.pid = s.process.pid →
+            s1.process.world = s.process.world →
+            s1.process.mailbox = s.process.mailbox →
+            code.exports m f xs.length = .builtin →
+            runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+            runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+              (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr))
+      | .extended tables code =>
+        ∃ si, (code s.currentModule)[s.frame.point.pc]? = some si ∧
+          (match si with
+            | .reference ins =>
+              (match ins with | .waitTimeout _ _ | .wait _ | .nifStart _ _ _ => False | _ => True) ∧
+              (match ins with
+                | .exec op _ _ _ => ∀ vs,
+                  match op.eval runtime s.currentModule s.process vs with
+                  | .values defs proc tr =>
+                    op.eval runtime s.currentModule (drainState s pending w').process vs =
+                      .values defs (drainProc proc pending w') tr
+                  | .failed exc proc tr =>
+                    op.eval runtime s.currentModule (drainState s pending w').process vs =
+                      .failed exc (drainProc proc pending w') tr
+                  | .malformed =>
+                    op.eval runtime s.currentModule (drainState s pending w').process vs = .malformed
+                | _ => True)
+            | _ => True) ∧
+          (∀ (s1 : FullMachine.State World) (m f : Nat) (xs : List FullVal)
+            (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+            s1.currentModule = s.currentModule →
+            s1.process.pid = s.process.pid →
+            s1.process.world = s.process.world →
+            s1.process.mailbox = s.process.mailbox →
+            tables.exports m f xs.length = .builtin →
+            runtime.callBif s1.process s1.currentModule m f xs = (out, proc, tr) →
+            runtime.callBif (drainState s1 pending w').process s1.currentModule m f xs =
+              (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr)))
+    (hstuck : LiftGuard.sourceStep runtime p s = .stuck) :
+    LiftGuard.sourceStep runtime p (drainState s pending w') = .stuck := by
+  cases p with
+  | reference code =>
+    obtain ⟨ins, hfetch, hnw, heval, hbif⟩ := hstep
+    dsimp only [LiftGuard.sourceStep, FullBeam.step] at hstuck ⊢
+    rw [hfetch] at hstuck
+    rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+        show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hfetch]
+    exact fullBeam_exec_stuck_drain hnw heval
+      (fun m f xs mode hs => callExt_stuck_drain_of_bif hbif hs)
+      (fun fn xs mode hs => callFun_stuck_drain_of_bif hbif hs)
+      (fun m f xs mode hs => apply_stuck_drain_of_bif hbif hs)
+      hstuck
+  | extended tables code =>
+    obtain ⟨si, hfetch, hsi, hbif⟩ := hstep
+    dsimp only [LiftGuard.sourceStep] at hstuck ⊢
+    rw [hfetch] at hstuck
+    rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+        show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hfetch]
+    cases si with
+    | reference ins =>
+      exact fullBeam_exec_stuck_drain hsi.1 hsi.2
+        (fun m f xs mode hs => callExt_stuck_drain_of_bif hbif hs)
+        (fun fn xs mode hs => callFun_stuck_drain_of_bif hbif hs)
+        (fun m f xs mode hs => apply_stuck_drain_of_bif hbif hs)
+        hstuck
+    | guard g =>
+      dsimp only [LiftGuard.SourceGuard.step] at hstuck ⊢
+      rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl]
+      cases hs : g.subject.read s.frame.regs with
+      | none => rfl
+      | some v =>
+        simp only [hs] at hstuck ⊢
+        split at hstuck
+        · split at hstuck
+          · cases hstuck
+          · unfold FullMachine.jump at hstuck; split at hstuck <;> cases hstuck
+        · simp_all
+    | data d =>
+      dsimp only [LiftGuard.SourceData.step] at hstuck ⊢
+      rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl]
+      cases hdo : (do
+          let operands ← d.args.mapM (FullBeam.Src.read s.frame.regs)
+          let results ← d.op.eval operands
+          s.frame.regs.writeMany d.writes results) <;> simp [hdo] at hstuck ⊢
+    | select sel =>
+      dsimp only [LiftGuard.SourceSelect.step] at hstuck ⊢
+      rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl]
+      cases sel.operand.read s.frame.regs <;> cases sel.readCases s.frame.regs <;>
+        simp [FullMachine.jump] at hstuck ⊢
+      split at hstuck <;> cases hstuck
+    | raise r =>
+      dsimp only [LiftGuard.SourceRaise.step] at hstuck ⊢
+      rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl]
+      cases hr : r.reason s.frame.regs with
+      | none => rfl
+      | some reason =>
+        rw [hr] at hstuck; dsimp only at hstuck ⊢
+        exact unwind_stuck_drain (pending := pending) (w' := w') hstuck
+    | tailClosure fn args =>
+      exact fullBeam_exec_stuck_drain trivial trivial
+        (fun m f xs mode hs => callExt_stuck_drain_of_bif hbif hs)
+        (fun fn' xs mode hs => callFun_stuck_drain_of_bif hbif hs)
+        (fun m f xs mode hs => apply_stuck_drain_of_bif hbif hs)
+        hstuck
+    | trim _ => dsimp only [LiftGuard.SourceTrim.step] at hstuck; cases hstuck
+    | missingClosure => rfl
+
 end BeamcProofs.Top.CutEndToEndSync
