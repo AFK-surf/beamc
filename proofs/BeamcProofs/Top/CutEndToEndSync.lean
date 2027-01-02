@@ -10693,11 +10693,11 @@ noncomputable def quietCloseHop {S T : Type} {target : Opt.FullPassSound.StepFn 
           | some q => exact ihp q hb
       trans := fun {a b c} hab hbc => by
         cases a <;> cases b <;> cases c <;> simp_all
-        · rcases hab with h1 | ⟨rfl, h1⟩ <;> rcases hbc with h2 | ⟨rfl, h2⟩
+        · rcases hab with h1 | ⟨heq1, h1⟩ <;> rcases hbc with h2 | ⟨heq2, h2⟩
           · exact Or.inl (Nat.lt_trans h1 h2)
-          · exact Or.inl h1
-          · exact Or.inl h2
-          · exact Or.inr ⟨rfl, hop.sim.trans h1 h2⟩
+          · exact Or.inl (heq2 ▸ h1)
+          · exact Or.inl (heq1.symm ▸ h2)
+          · exact Or.inr ⟨heq1.trans heq2, hop.sim.trans h1 h2⟩
       total := fun a b => by
         cases a <;> cases b
         · exact Or.inr (Or.inl rfl)
@@ -10726,8 +10726,10 @@ noncomputable def quietCloseHop {S T : Type} {target : Opt.FullPassSound.StepFn 
         | zero =>
           have hseg0 : Opt.FullPassSound.Segment (resumeStep target) t 0 raw (endAt t s hrel) := by
             rwa [hr] at hseg
-          cases hseg0
-          have htRel : hop.sim.related t s := hrel'
+          have htEq : endAt t s hrel = t := by
+            generalize he : endAt t s hrel = e at hseg0
+            cases hseg0; rfl
+          have htRel : hop.sim.related t s := htEq ▸ hrel'
           obtain ⟨k, tr, s', hsrcSeg, hsRel, htrEq, hlt⟩ := hop.sim.continuing htRel hedge
           refine ⟨k, tr, s', hsrcSeg, quietCloseRel_of_rel hsRel, htrEq, fun hk0 => ?_⟩
           have hr1 : R t1 s' := quietCloseRel_of_rel hsRel
@@ -10740,6 +10742,7 @@ noncomputable def quietCloseHop {S T : Type} {target : Opt.FullPassSound.StepFn 
             obtain ⟨rw1, hsg1, _, _⟩ := hs1
             have : Opt.FullPassSound.Segment (resumeStep target) t1 0 rw1 (endAt t1 s' hr1) := by
               rwa [hmin1] at hsg1
+            generalize he1 : endAt t1 s' hr1 = e1 at this
             cases this; rfl
           simp only [hrel, hr1, ↓reduceDIte, hmin1, hr, hend1]
           exact Or.inr ⟨rfl, hlt hk0⟩
