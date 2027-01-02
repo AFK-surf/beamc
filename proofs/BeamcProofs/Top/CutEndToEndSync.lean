@@ -11396,7 +11396,8 @@ theorem nativeRefinesCut_of_followed_prog_quietClose
         real.folded lifted srcStart landed
         (fun a b => @LiftMixed.StatesAgree World st.core real.progOf lifted a b ∨
           @LiftReceiveWait.WaitPair World model.runtime
-            (LiftIndirect.foldClosureTails real.tailSites real.canonical) lifted st.core real.progOf a b)),
+            (LiftIndirect.foldClosureTails real.tailSites real.canonical) lifted st.core real.progOf a b))
+      (agreement : @LiftMixed.StatesAgree World st.core real.progOf lifted srcStart landed),
       Nonempty (ResumableHopSyncAt model.runtime (CutStmtSync.commutesOf model.link.names) drainPrefix
         canSyncLifted (fun _ => True)
         (LiftSsaExt.step model.runtime lifted) (LiftGuard.sourceStep model.runtime real.folded)
@@ -11450,7 +11451,7 @@ theorem nativeRefinesCut_of_followed_prog_quietClose
     obtain ⟨_, exported, rfl⟩ := boot
     exact LiftCleanEntry.tabledEntry_boot real exported
   have covered := joinedCoveredSync_of_entry setting shape bifs clean exported safeFold safeCutFold agreement
-  obtain ⟨mid⟩ := hmid prefixEvents landed prefixSteps quiet covered
+  obtain ⟨mid⟩ := hmid prefixEvents landed prefixSteps quiet covered agreement
   exact nativeRefinesCut_source_closed_hdiv prod raw target witness st img drainPrefix
     run real.tailSites real.canonical linked' inLinks' hopt lowLinks call process s t
     valid runtimeLinked hs ht harch hprogP htbl hruntime hcode hf0Adm srcStart outer howedNil rel0
@@ -13110,7 +13111,6 @@ theorem nativeRefinesCut_of_followed_prog_quiet_pw_bif
             (LiftIndirect.foldClosureTails real.tailSites real.canonical) lifted st.core real.progOf a b)),
       letI : LiftMixed.ProgOf st.core := real.progOf
       let rc := resumableSyncOf prefixSteps quiet covered
-      LiftMixed.StatesAgree st.core lifted srcStart landed ∧
       (∀ {a b}, LiftResumable.Pair rc a b →
         ¬ LiftReceiveWait.WaitPair model.runtime real.folded lifted st.core a b) ∧
       (∀ {a b}, LiftResumable.Pair rc a b →
@@ -13218,12 +13218,12 @@ theorem nativeRefinesCut_of_followed_prog_quiet_pw_bif
     valid runtimeLinked hs ht harch hprogP htbl hruntime hcode hf0Adm hstat ulens hne hX hcert
     srcStart boot bP O safeCutW ap live outer howedNil rel0 hguard hprog safeLow safe safeCanon
     safeCutFold hcsProj
-    (fun prefixEvents landed prefixSteps quiet covered => by
+    (fun prefixEvents landed prefixSteps quiet covered agreement => by
       letI : LiftMixed.ProgOf st.core := real.progOf
-      obtain ⟨hinitAgree, hnoWait, hnoBoot, htgtBlock, htgtNotBlk, hsrcBlock, hnqArgs, hstop⟩ :=
+      obtain ⟨hnoWait, hnoBoot, htgtBlock, htgtNotBlk, hsrcBlock, hnqArgs, hstop⟩ :=
         hmidArgs prefixEvents landed prefixSteps quiet covered
       exact ⟨midHopSyncAt_of_quietClose_quiet_pw prefixSteps quiet covered
-        hinitAgree (fun _ _ => trivial) hnoWait hnoBoot
+        agreement (fun _ _ => trivial) hnoWait hnoBoot
         htgtBlock htgtNotBlk hsrcBlock
         (fun hnext hneEv => by
           obtain ⟨hs, hc, hb⟩ := hnqArgs hnext hneEv
