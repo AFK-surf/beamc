@@ -2319,7 +2319,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
         refine tgtPc_resolver_of F.table hs0 tpc0 sT0 (F.fwd ci0' hs0)
           (by rw [(I0.lp _ _ H0.call).2.ri, eA]; exact F.ri.1)
           (by rw [(I0.lp _ _ H0.call).2.ri, eA]; exact F.ri.2) ho hr fun _ _ => ?_
-        have h := BeamcProofs.CertCheck.OpenTgt.back_call (X := P.X g) (abi := abiReal) (row := row) (σ := R.T.st k.1)
+        have h := BeamcProofs.CertCheck.OpenTgt.back_call (X := P.X g) (abi := abiReal) (row := P.tbl.row (.rt .ApplyMfa)) (σ := R.T.st k.1)
           (σ' := movePc (R.T.st k'.1) (cl.pos.val + 1)) (q := cl.pos.val) (d := cl.sp) (by rw [eA, eP]; exact cbV6)
           (by rw [eA, eP, fk]; exact fr0)
         exact ⟨h.func, hpc_k', h.sp, h.ctx, h.entered, h.fresh⟩
@@ -2375,7 +2375,7 @@ private theorem out_callApply_caught (R0 : Reads) (S : ProgStat P abiReal row si
           rw [hkj6]
           have hfl_eq : MachEv.frameLoc P.arch P.prog (movePc (R.T.st (j + 6)) (cl.pos.val + 1)) 0 0 (.reg r') =
               MachEv.frameLoc P.arch P.prog (R.T.st (j + 1)) 0 0 (.reg r') := by
-            simp only [MachEv.frameLoc, movePc, MState.goto, hfr6, hfn6, hsp6', hlo6]
+            simp only [MachEv.frameLoc, MachEv.youngerFrames, movePc, MState.goto, hfr6, hfn6, hsp6', hlo6]
           rw [hfl_eq]
           cases hfl : MachEv.frameLoc P.arch P.prog (R.T.st (j + 1)) 0 0 (.reg r') with
           | reg r0 =>
