@@ -252,9 +252,9 @@ theorem at_moves_seg {S World : Type} {edge : S → Trace → S → Prop}
     · simpa only [Nat.add_zero, List.append_nil] using hat''
     · have hpref : BeamcProofs.Opt.FullPassSound.eraseInternalEvents o <+:
           BeamcProofs.Opt.FullPassSound.eraseInternalEvents o' := by
-        have := congrArg (List.take (BeamcProofs.Opt.FullPassSound.eraseInternalEvents o).length) e'
-        rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, List.nil_append] at e'
-        exact ⟨_, (by rw [← e', BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append])⟩
+        rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
+          List.nil_append] at e'
+        exact ⟨_, e'.symm⟩
       have hne' : BeamcProofs.Opt.FullPassSound.eraseInternalEvents o' ≠ [] := by
         intro hz; rw [hz] at hpref; exact hne (List.eq_nil_of_prefix_nil hpref)
       exact hpref.trans (hfl' hne')
