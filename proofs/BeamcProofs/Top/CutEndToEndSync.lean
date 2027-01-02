@@ -9344,7 +9344,14 @@ theorem fullSsa_step_drain_of_quiet
         | finishCatch slot =>
           simp only [FullSsa.execTerm, FullMachine.catchEnd] at hnext
           cases hc : s.frame.caught with
-          | none => simp [hc] at hnext
+          | none =>
+            simp only [hc, FullMachine.popHandler] at hnext
+            cases hh : s.frame.handlers with
+            | nil => simp [hh] at hnext
+            | cons h hs =>
+              simp only [hh] at hnext
+              split at hnext <;> simp at hnext
+              obtain ⟨-, rfl⟩ := hnext; rfl
           | some p =>
             simp only [hc] at hnext
             split at hnext <;> simp at hnext
@@ -9353,6 +9360,22 @@ theorem fullSsa_step_drain_of_quiet
           simp only [FullSsa.execTerm, FullMachine.State.charge, FullMachine.State.advance,
             TracedStep.next.injEq] at hnext
           obtain ⟨-, rfl⟩ := hnext; rfl
+        | condBr condition yes no =>
+          simp only [FullSsa.execTerm] at hnext
+          cases hcond : condition.read s.frame.regs with
+          | none => simp [hcond] at hnext
+          | some v =>
+            cases v <;> simp [hcond] at hnext
+            unfold FullSsa.execEdge at hnext
+            cases hm : (if _ then yes else no).moves.mapM (fun (dst, src) => do
+              let value ← src.read s.frame.regs
+              pure (dst, value)) with
+            | none => simp [hm] at hnext
+            | some pairs =>
+              simp only [hm, FullMachine.jump, FullMachine.State.charge,
+                FullMachine.State.atPc, FullMachine.State.withRegs] at hnext
+              split at hnext <;> simp [TracedStep.prepend] at hnext <;>
+                (obtain ⟨-, rfl⟩ := hnext; rfl)
         | _ =>
           simp only [FullSsa.execTerm] at hnext
           try simp only [FullMachine.State.charge, FullMachine.jump, FullMachine.State.atPc,
