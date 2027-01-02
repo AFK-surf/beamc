@@ -3324,7 +3324,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
       · obtain ⟨ops, pcs, h1', h2', h3', h4', h5', h6'⟩ := AL.codePacked g hg _ _ cl A.call f n hcop hf op imm xs roots ws hr hexp
         exact ⟨ops, pcs, ⟨h1', by rw [ft]; exact h2', by rw [ft]; exact h3',
           by rw [show (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val from rfl]; exact h4',
-          stack.1.2, callers k.1 cl.pos.val (.thunk .applyMfaPacked) hin (by rw [fk]; exact hcal) (by nofun)⟩,
+          stack.1.2, fun fr hfr => .inr (callers k.1 cl.pos.val (.thunk .applyMfaPacked) hin (by rw [fk]; exact hcal) (by nofun) fr hfr)⟩,
           h5', by rw [show (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val from rfl]; exact h6'⟩
       obtain rfl : cal = .thunk .applyMfaPacked := Option.some.inj (h'.symm.trans hcalS)
       refine ⟨by rw [Ks.sem]; nofun, fun tr σt' sat' => ?_⟩

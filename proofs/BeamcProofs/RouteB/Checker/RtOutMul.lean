@@ -928,7 +928,7 @@ theorem out_arith_mul (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
           by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact F.table.code,
           by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact hrcP, hpcs0, hnj, hcar⟩,
         stack.1.2,
-        callers k.1 cl.pos.val (.rt .BifMul) hin (by rw [fk]; exact hcal) (fun h => h),
+        fun fr hfr => .inr (callers k.1 cl.pos.val (.rt .BifMul) hin (by rw [fk]; exact hcal) (fun h => h) fr hfr),
         by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact not_localCheck_of_arithWindow hw hprop'⟩
       exact rowThrows_arith sem hva hvb hval ⟨σ1, hlast⟩
     · have hup : dep (R.T.st k'.1).func (R.T.st k'.1).m.pc = true ∨
