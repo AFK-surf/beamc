@@ -1760,7 +1760,7 @@ theorem notCut_macro
   · have hk'6 : k' = j + 6 := by
       have hge : j + 6 ≤ k' := by
         by_contra hlt6
-        exact nhnd ⟨j, by omega, hlt6, hnh.1, hnh.2⟩
+        exact nhnd ⟨j, by omega, by omega, hnh.1, hnh.2⟩
       by_contra hne6
       exact (nB (j + 6) (by omega) (by omega) (b_of_handlerChk hnh.1 hnh.2)).elim
     rw [hk'6] at hcut
@@ -1776,9 +1776,14 @@ theorem notCut_macro
     have hfg6 : (τ.st j).func = (τ.st (j + 6)).func := (hfn6.trans hfn1).symm
     have hpc_eq : cutPc (P.X (τ.st (j + 6)).func) e6 = q1.val + 4 := by
       rw [← hpc6', hpc6, hq1]
-    have his : IsCut (P.W (τ.st (j + 6)).func).p0 l_chk :=
-      (CL _ hg6 e6 hlt6).2 l_chk (by rw [hpc_eq, ← hfg6]; exact hlbl_chk)
-    rw [← hfg6] at his
+    have hg_eq : (τ.st (j + 6)).func = g := by
+      rw [← hfg6, hfj]
+    have his : IsCut (P.W g).p0 l_chk :=
+      (CL e6 (by rwa [hg_eq] at hlt6)).2 l_chk (by
+        have hpc_eq' : cutPc (P.X g) e6 = q1.val + 4 := by rwa [hg_eq] at hpc_eq
+        rw [hpc_eq', ← hfj, ← hfg6]
+        exact hlbl_chk)
+    rw [← hg_eq, ← hfg6] at his
     simp [IsCut, hno_cut] at his
   have hk' : k' = j + 1 := by
     rcases Nat.lt_or_ge (j + 1) k' with h | h
@@ -1790,23 +1795,12 @@ theorem notCut_macro
             exact nhnd ⟨i0, by omega, by omega, hr, hz⟩
           by_contra hne6
           exact (nB (i0 + 6) (by omega) (by omega) (b_of_handlerChk hr hz)).elim
-        rw [hk'6] at hcut
-        obtain ⟨⟨c1, hcal1, hcr1⟩, q1, hq1, hsh1⟩ := hr
-        obtain ⟨hpc6, hfn6, -⟩ := MacroWindow.handler_chk hP (hin.le (by omega)) ⟨⟨c1, hcal1, hcr1⟩, q1, hq1, hsh1⟩ hz
-        obtain ⟨-, hres1⟩ := BeamcProofs.Sim.F0.step_call' hcal1 (τ.step i0 (hin.le (by omega)))
-        obtain ⟨hres1', -, -⟩ := hres1
-        rw [hP.next c1 hcr1] at hres1'
-        have hfn1 := hres1'.2.1
-        obtain ⟨_, l_chk, -, hlbl_chk, -, -, hno_cut⟩ :=
-          BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_not_cut_stub hsh1
-        obtain ⟨⟨hg6, e6, hlt6, hpc6'⟩, -⟩ := hcut
-        have hfg6 : (τ.st i0).func = (τ.st (i0 + 6)).func := (hfn6.trans hfn1).symm
-        have hpc_eq : cutPc (P.X (τ.st (i0 + 6)).func) e6 = q1.val + 4 := by
-          rw [← hpc6', hpc6, hq1]
-        have his : IsCut (P.W (τ.st (i0 + 6)).func).p0 l_chk :=
-          (CL _ hg6 e6 hlt6).2 l_chk (by rw [hpc_eq, ← hfg6]; exact hlbl_chk)
-        rw [← hfg6] at his
-        simp [IsCut, hno_cut] at his
+        by_cases heq_j : j = i0
+        · subst heq_j; exact hnh ⟨hr, hz⟩
+        · have hnone := (MacroWindow.handler_state hP (hin.le (by omega)) (by omega : i0 < j) (by omega : j < i0 + 9) hr hz).2.1
+          obtain ⟨_, _, _, _, c_j, -, hc_j, -⟩ := hpr
+          rw [show P.tbl.calleeAt P.prog (τ.st j).func (τ.st j).m.pc = none from hnone] at hc_j
+          simp at hc_j
       · exact (nB _ (by omega) h (b_of_produced hpr hst hw hnh hinh)).elim
     · omega
   subst hk'
