@@ -26,7 +26,7 @@ def extPureEval : Prim → List FullVal → PureOutcome
   | .boxI64, [.i64 value] => .values [.int value.toInt]
   | .floatBox, [.f64 bits] => .values [.floatBits bits]
   | .floatUnbox, [.floatBits bits] => .values [.f64 bits]
-  | .floatUnbox, [_] => .failed ⟨.error, .atom atomBadarg, .nil⟩
+  | .floatUnbox, [_] => .failed ⟨.error, .atom atomBadarith, .nil⟩
   | _, _ => .malformed
 
 theorem eval_makeTuple (runtime : Runtime World) (caller : Nat) (process : Process World)

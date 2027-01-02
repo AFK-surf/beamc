@@ -888,7 +888,7 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
   | .unboxI64, [_] => .failed badarg process
   | .floatBox, [.f64 bits] => .values [.floatBits bits] process
   | .floatUnbox, [.floatBits bits] => .values [.f64 bits] process
-  | .floatUnbox, [_] => .failed badarg process
+  | .floatUnbox, [_] => .failed ⟨.error, .atom atomBadarith, .nil⟩ process
   | .floatFromTerm, [.floatBits bits] => .values [.f64 bits] process
   | .floatFromTerm, [.int value] =>
     match integerFloatBits value with

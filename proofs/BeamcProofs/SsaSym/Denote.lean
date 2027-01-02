@@ -87,7 +87,7 @@ def pureEval : Prim → List FullVal → PureOutcome
   | .isFloat boxed, [.floatBits _] => .values [FullVal.ofBool boxed true]
   | .isFloat boxed, [_] => .values [FullVal.ofBool boxed false]
   | .floatUnbox, [.floatBits bits] => .values [.f64 bits]
-  | .floatUnbox, [_] => .failed ⟨.error, .atom atomBadarg, .nil⟩
+  | .floatUnbox, [_] => .failed ⟨.error, .atom atomBadarith, .nil⟩
   | .floatFromTerm, [.floatBits bits] => .values [.f64 bits]
   | .floatFromTerm, [.int value] =>
     match integerFloatBits value with
