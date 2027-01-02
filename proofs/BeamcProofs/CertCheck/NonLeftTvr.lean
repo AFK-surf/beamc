@@ -2055,7 +2055,7 @@ theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : A
           subst hji
           rw [List.getElem?_eq_getElem lt_p] at hp0
           cases hp0
-          rw [hget_p] at hat hsrd ⊢
+          rw [← hget_p] at hat hsrd ⊢
           exact hq hat hsrd
       split at step
       · rename_i hne_at
@@ -2101,7 +2101,7 @@ theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : A
                         unfold BeamcProofs.SsaSym.Ext.envOf
                         rw [← huv]
                         rw [List.getElem?_map, List.getElem?_eq_getElem lt_e, ← hget_e]
-                        rfl,
+                        simp [BeamcProofs.SsaSym.NONE, ssa_sym.sym.NONE]; decide,
                       by
                         rw [← huv, List.getElem?_eq_getElem lt_r, hget_r]⟩) i6 hi6 heq
                   · cases Result.ok_injective step
@@ -2118,7 +2118,7 @@ theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : A
             have hlt := (List.getElem?_eq_some_iff.mp hsrd).1
             have : (Aeneas.Std.Slice.len start_rd).val = start_rd.val.length := rfl
             rw [← huv] at hlt
-            simp only [ge_iff_le, UScalar.lt_equiv, not_lt] at hge
+            simp only [ge_iff_le, UScalar.lt_equiv, _root_.not_lt] at hge
             omega) i3 hi3 heq
       · rename_i heq_at
         have hat_eq : p.at = ssa_sym.sym.NONE := UScalar.eq_of_val_eq (by simpa using heq_at)
