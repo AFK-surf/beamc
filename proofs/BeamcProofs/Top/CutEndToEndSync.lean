@@ -8587,4 +8587,95 @@ theorem callFun_drain_of_quiet
     simp only [TracedStep.prepend, TracedStep.next.injEq] at hnext
     exact ⟨by simp [TracedStep.prepend, hnext.1], hpid, hworld⟩
 
+/-- **Any quiet `FullSsa.execTerm` step on a non-receive terminator commutes unconditionally with
+`drainState`** (zero `hbif` premise). -/
+theorem fullSsa_execTerm_drain_of_quiet
+    {runtime : Runtime World} {p : FullSsa.Program}
+    {s s' : FullMachine.State World} {term : FullSsa.Term} {ev : Trace}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hnw : match term with
+      | .recvWait _ _ | .recvWaitForever _ => False
+      | _ => True)
+    (hq : eraseInternalEvents ev = [])
+    (hnext : FullSsa.execTerm runtime p s term = .next ev s') :
+    FullSsa.execTerm runtime p (drainState s pending w') term =
+      .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  cases term with
+  | recvWait _ _ | recvWaitForever _ => exact hnw.elim
+  | callImport modAtom funAtom args mode =>
+    simp only [FullSsa.execTerm] at hnext ⊢
+    cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+    | none => simp [hargs] at hnext
+    | some vals =>
+      simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hargs] at hnext ⊢
+      exact callExt_drain_of_quiet hq hnext
+  | callClosure fn args mode =>
+    simp only [FullSsa.execTerm] at hnext ⊢
+    cases hf : fn.read s.frame.regs with
+    | none => simp [hf] at hnext
+    | some fval =>
+      cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+      | none => simp [hf, hargs] at hnext
+      | some vals =>
+        simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl,
+          hf, hargs] at hnext ⊢
+        exact callFun_drain_of_quiet hq hnext
+  | callApply m f args mode =>
+    simp only [FullSsa.execTerm] at hnext ⊢
+    cases hm : m.read s.frame.regs with
+    | none => simp [hm] at hnext
+    | some mval =>
+      cases hf : f.read s.frame.regs with
+      | none => simp [hm, hf] at hnext
+      | some fval =>
+        cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+        | none => simp [hm, hf, hargs] at hnext
+        | some vals =>
+          simp only [show (drainState s pending w').frame.regs = s.frame.regs from rfl,
+            hm, hf, hargs] at hnext ⊢
+          exact apply_drain_of_quiet hq hnext
+  | _ => exact fullSsa_execTerm_nonext_drain trivial hnext
+
+/-- **Any quiet `FullSsa.execExt` `.caughtCall` step on a non-receive call term commutes
+unconditionally with `drainState`** (zero `hbif` premise). -/
+theorem fullSsa_caughtCall_drain_of_quiet
+    {runtime : Runtime World} {p : FullSsa.Program}
+    {s s' : FullMachine.State World} {call : FullSsa.Term} {handler : FullSsa.ExceptionTarget}
+    {ev : Trace} {pending : List (Bool × FullVal)} {w' : World}
+    (hnw : match call with
+      | .recvWait _ _ | .recvWaitForever _ => False
+      | _ => True)
+    (hq : eraseInternalEvents ev = [])
+    (hnext : FullSsa.execExt runtime p s (.caughtCall call handler) = .next ev s') :
+    FullSsa.execExt runtime p (drainState s pending w') (.caughtCall call handler) =
+      .next ev (drainState s' pending w') ∧
+    s'.process.pid = s.process.pid ∧
+    s'.process.world = s.process.world := by
+  unfold FullSsa.execExt at hnext ⊢
+  by_cases hcond : (!s.frame.handlers.isEmpty || !call.protectable) = true
+  · simp [hcond] at hnext
+  · simp only [show (drainState s pending w').frame.handlers = s.frame.handlers from rfl,
+      hcond, Bool.false_eq_true, ↓reduceIte] at hnext ⊢
+    let sInst : FullMachine.State World :=
+      { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] }
+    have hinstD :
+        { drainState s pending w' with
+          frame := { (drainState s pending w').frame with handlers := [handler.handler] },
+          stack := [] } = drainState sInst pending w' := rfl
+    rw [hinstD]
+    cases ht : FullSsa.execTerm runtime p sInst call with
+    | next tev ts =>
+      rw [ht] at hnext
+      simp only [FullSsa.finishCaughtCall, TracedStep.next.injEq] at hnext
+      obtain ⟨rfl, rfl⟩ := hnext
+      have ⟨htD, hpid, hworld⟩ := fullSsa_execTerm_drain_of_quiet (s := sInst)
+        (pending := pending) (w' := w') hnw hq ht
+      rw [htD]
+      exact ⟨rfl, hpid, hworld⟩
+    | done _ _ => rw [ht] at hnext; simp [FullSsa.finishCaughtCall] at hnext
+    | blocked _ _ => rw [ht] at hnext; simp [FullSsa.finishCaughtCall] at hnext
+    | stuck => rw [ht] at hnext; simp [FullSsa.finishCaughtCall] at hnext
+
 end BeamcProofs.Top.CutEndToEndSync
