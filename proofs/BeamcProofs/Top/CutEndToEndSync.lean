@@ -6059,13 +6059,12 @@ theorem liftHopSyncAt_of_shape_weak
     {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
     (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
     (real : RealLift core) (lifted : LiftSsaExt.Program)
-    {external : Exports} {funIndex : Option CoreToFullSsa.FunIndexTable}
     {input : FullSsa.Program}
-    (linked : LiftSsaExt.program core external funIndex = some lifted)
+    (linked : LiftSsaExt.program core (linkExternal real.link) real.funTable = some lifted)
     (atoms : real.link.names = core.atom_table.val)
     (shape : LiftFamilySites.ProgramShape real.beam)
     (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names)
-    (full : CoreToFullSsa.programExt core external funIndex = some input)
+    (full : CoreToFullSsa.programExt core (linkExternal real.link) real.funTable = some input)
     (call : Opt.FullPassSound.ExportedCall) (process : Process World)
     (start : FullMachine.State World) (s : Point)
     (boot : SourceBoot real.canonical call process start)
