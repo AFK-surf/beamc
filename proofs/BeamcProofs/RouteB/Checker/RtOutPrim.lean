@@ -853,7 +853,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     · have hqp : q.val + 4 = cl.pos.val := by
         have hpc : (movePc (R.T.st k.1) cl.pos.val).m.pc = cl.pos.val := rfl
         omega
-      obtain ⟨-, -, -, -, -, -, -, -, hlbl, -, -, -, -⟩ :=
+      obtain ⟨-, -, -, -, -, -, -, -, -, hlbl, -, -, -, -⟩ :=
         BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hres
       rw [hqp, cl.atOp, hcop] at hlbl
       cases hlbl
