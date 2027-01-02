@@ -674,7 +674,8 @@ theorem send_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
   | true => exact hb1
   | false =>
     unfold mach_verify.segprod.own_checked mach_verify.segprod.arith_checked at h
-    simp [hats, mach_verify.segprod.is_bif_direct, mach_verify.segprod.is_arith_call] at h
+    simp [hats, mach_verify.segprod.is_bif_direct, mach_verify.segprod.is_arith_call,
+      mach_verify.segprod.is_compiled_call] at h
     exact absurd h (not_handlerChecked_of (by rw [deref_val]; exact hop) (by rintro _ ⟨⟩) (by rintro _ _ ⟨⟩))
 
 /-- From op `a` the function leaves with the return register as it is. -/
