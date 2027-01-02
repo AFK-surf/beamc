@@ -1236,7 +1236,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       simp [List.getElem?_eq_getElem H'.hs, ha0]
     exact hopE.trans (hcb a0 barOp0 _ _ _ hstep hk0)
   have hcb0 : op0 = mach_verify.segprod.B_CALL_BIF := hcb_of H
-  obtain ⟨a, immB, xs, ro, σ1', tr1', m, fn, nr, vs, own, ha, BS, run', stop', md, safe, bifRow, htrT, htrF, -, key, adm, hadm_ok, h16, same⟩ :=
+  obtain ⟨a, immB, xs, ro, σ1', tr1', m, fn, nr, vs, own, ha, BS, run', stop', md, safe, bifRow, htrT, htrF, -, -, key, adm, hadm_ok, h16, same⟩ :=
     resolver_pair R0 S hg G K H hcop hf al8 hnc hcb0 key1 hbif
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
   rw [eσ] at md safe bifRow
@@ -2028,7 +2028,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   obtain ⟨land, own1, ent, tgt⟩ := back_resolver R0 S r x86 hg G B hmf frame cs epo pwo here hop trav ep hI hp hx hl hk
     arm stack A he ra hereS hcal next coll ⟨by nofun, by nofun⟩ (.inl ⟨f, hcop⟩) named (cs.run.depth.callFunc _ _ _ _ hopP) V nf ⟨v, hv⟩
     (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H' => by
-      obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -, resTy, -⟩ :=
+      obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -, -, resTy, -⟩ :=
         resolver_pair R0 S hg G K H' hcop hf al8 hnc (hcb_of H') key1 hbif
       exact ⟨a, _, immB, xs, ro, ha, BS,
         by unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_PRIM; decide, resTy⟩)
