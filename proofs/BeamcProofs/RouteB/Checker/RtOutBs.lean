@@ -952,7 +952,7 @@ theorem bsStart_src_step_of_row {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
 the non-collecting `.inr` disjunct of `BarTgt`). -/
 theorem bsStart_barTgt {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
     {eC eC' : Nat → BitVec 64} {pin : BeamcProofs.CertCheck.CutWalk.EntryPin} {c : Nat}
-    {W : BeamcProofs.CertCheck.CutWalk.SegCalls X}
+    {W : BeamcProofs.CertCheck.CutWalk.SegCalls}
     {ma : BeamcProofs.SsaSym.W.Openings} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
     {σs : BeamcProofs.Spec.FullMachine.State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Usize}
