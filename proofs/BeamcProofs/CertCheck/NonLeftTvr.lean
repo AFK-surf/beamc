@@ -1961,11 +1961,14 @@ theorem clear_defs_env_readable_frame {ps ps' : certcheck_mach.path_check.P}
       obtain ⟨⟨z, back⟩, hm, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       have hne : u.val ≠ v := by
         rw [huv]
-        obtain ⟨lt, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
-        exact hnot (vi, vx) (by
-          have hmem : (vi, vx) ∈ (({ slice := defs } : alloc.vec.Vec _).val) := by
-            rw [hget]; exact List.getElem_mem lt
-          simpa using hmem)
+        have hmem : (vi, vx) ∈ defs.val := by
+          unfold Slice.index_usize at hvi
+          split at hvi
+          · have heq := Result.ok_injective hvi
+            rw [← heq]
+            exact List.getElem_mem _
+          · cases hvi
+        exact hnot (vi, vx) hmem
       have henv_s := BeamcProofs.SsaSym.Ext.env_set_none hm
       obtain ⟨⟨ve, vr⟩, hif, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
