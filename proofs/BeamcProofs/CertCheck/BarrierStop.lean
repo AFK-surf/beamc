@@ -174,7 +174,7 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     obtain ⟨blk, ins, uses, argsv, ara, hb, hins, huses, hsy, nov1, hnn, hbr⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (fun e => by rw [e] at hq; omega)
     rcases hbr with ⟨hedge, s3, arb, hsym, nov2, hbn⟩ |
-      ⟨dst, m, fn, bargs, exc, b2, handler, hins', hb2, hop, he, hcall⟩
+      ⟨dst, m, fn, bargs, exc, b2, handler, hins', hb2, hop, he, -, hcall⟩
     · rw [hbu, hsb] at hb
       cases hb
       rcases hbn with ⟨-, key, ps1, ar3, r, w1, ps2, ar4, hkey, hpb, -⟩ |

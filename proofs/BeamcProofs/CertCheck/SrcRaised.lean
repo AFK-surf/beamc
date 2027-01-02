@@ -479,7 +479,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     simp only at hq hn at1 logZ curZ preZ okZ'
     obtain ⟨blk, ins, uses, argsv, ara, hb, hins, huses, hsy, nov1, hnn, hbr⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (fun e => by rw [e] at hq; omega)
-    rcases hbr with ⟨hedge, s3, arb, hsym, nov2, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, handler, hins', hb2, hop, he, hcall⟩
+    rcases hbr with ⟨hedge, s3, arb, hsym, nov2, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, handler, hins', hb2, hop, he, -, hcall⟩
     swap
     · rw [h2.hbu, h2.hsb] at hb
       cases hb

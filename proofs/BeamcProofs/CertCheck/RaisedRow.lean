@@ -52,6 +52,7 @@ theorem raisedAt_exc {x : WSt} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu :
           b2.op = certcheck_mach.path_check.B_CALL_APPLY ∧
           certcheck_mach.path_check.exit_block exc = ok t ∧
           t ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧
+          (∃ i1 : Std.Usize, i1.val = t.val ∧ certcheck_mach.path_check.handler_at f i1 = ok true) ∧
           certcheck_mach.path_check.call_bif_apply_row ar1 f px z.2.1 dst m fn
             bargs.deref args.deref ins t true z.2.2.1 = ok (.Left t a, ar', ps', w'))) ∧ a.val = [] := by
   obtain ⟨z', t, a, hstep, hl, hq⟩ := h

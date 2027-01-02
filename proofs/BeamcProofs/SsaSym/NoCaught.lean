@@ -271,6 +271,96 @@ theorem handlerAt_none {f : ssa.SsaFunction} {edge : Usize} {e : ssa.BlockId}
             cases hh
         | _ => rw [ht] at hh; cases hh
 
+/-- `lands_on` is true: `afterReductionHeader` starts with `GetException` (or `CatchValue` when `catch = true`). -/
+private theorem lands_on_true {body : Slice ssa.SsaInstr} {c : Bool}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.lands_on body c = ok true) :
+    (∃ d a rest, afterReductionHeader body.val = .Prim d .GetException a none :: rest) ∨
+    (c = true ∧ ∃ d a rest, afterReductionHeader body.val = .Prim d .CatchValue a none :: rest) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.lands_on at h
+  obtain ⟨o, ho, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have sp := header_spec ho
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+  | some i =>
+    obtain ⟨hi, sp⟩ := sp
+    obtain ⟨si, hsi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨hlt, esi⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hsi
+    have hhd : ∃ rest, afterReductionHeader body.val = si :: rest := by
+      cases hh : afterReductionHeader body.val with
+      | nil => rw [hh] at sp; cases sp
+      | cons x rest =>
+        rw [hh, List.head?_cons, Option.some.injEq] at sp
+        exact ⟨rest, by rw [sp, esi]⟩
+    obtain ⟨rest, hrest⟩ := hhd
+    cases si with
+    | Prim d po a o1 =>
+      cases po with
+      | GetException =>
+        cases o1 with
+        | none => exact .inl ⟨d, a, rest, hrest⟩
+        | some _ => cases Result.ok_injective h
+      | CatchValue =>
+        cases o1 with
+        | none =>
+          have hc : c = true := Result.ok_injective h
+          exact .inr ⟨hc, d, a, rest, hrest⟩
+        | some _ => cases Result.ok_injective h
+      | _ => cases Result.ok_injective h
+    | _ => cases Result.ok_injective h
+
+/-- `handler_at` is true: the lowering finds a handler at the edge. -/
+theorem handlerAt_some {f : ssa.SsaFunction} {edge : Usize} {e : ssa.BlockId}
+    (ee : edge.val = e.val)
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.handler_at f edge = ok true) :
+    (handlerAt f e).isSome = true := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.handler_at at h
+  by_cases hge : edge ≥ alloc.vec.Vec.len f.blocks
+  · replace h := ite_pos_ok hge h
+    cases Result.ok_injective h
+  · replace h := ite_neg_ok hge h
+    obtain ⟨row, hrow, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨hi, er⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hrow
+    have get : f.blocks.val[e.val]? = some row := by
+      rw [← ee, List.getElem?_eq_getElem hi, er]
+    obtain ⟨o, ho, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have sp := header_spec ho
+    rw [BeamcProofs.Ssa.deref_val] at sp
+    unfold handlerAt
+    rw [get]
+    simp only [Option.bind_eq_bind, Option.bind_some]
+    cases o with
+    | some i =>
+      dsimp only at h
+      rcases lands_on_true h with ⟨d, a, rest, hrest⟩ | ⟨-, d, a, rest, hrest⟩
+      · rw [BeamcProofs.Ssa.deref_val] at hrest; rw [hrest]; rfl
+      · rw [BeamcProofs.Ssa.deref_val] at hrest; rw [hrest]; rfl
+    | none =>
+      have sp' : afterReductionHeader row.instrs.val = [] := sp
+      rw [sp']
+      dsimp only at h
+      cases ht : row.term with
+      | Jump target args =>
+        rw [ht] at h
+        dsimp only
+        obtain ⟨d, hd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have ed : d.val = target.val := by
+          rw [← Result.ok_injective hd]
+          exact BeamcProofs.Ssa.cast_usize target
+        by_cases hlt' : d < alloc.vec.Vec.len f.blocks
+        · replace h := ite_pos_ok hlt' h
+          obtain ⟨sb, hsb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨hi2, esb⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+          have get2 : f.blocks.val[target.val]? = some sb := by
+            rw [← ed, List.getElem?_eq_getElem hi2, esb]
+          rw [get2]
+          rcases lands_on_true h with ⟨d', a', rest', hrest'⟩ | ⟨hc, -⟩
+          · rw [BeamcProofs.Ssa.deref_val] at hrest'; rw [hrest']; rfl
+          · cases hc
+        · replace h := ite_neg_ok hlt' h
+          cases Result.ok_injective h
+      | _ => rw [ht] at h; cases Result.ok_injective h
+
 /-- **NO-CAUGHT-EDGE**: a row `edge_into_handler` lets through has no failure edge into a
 handler. -/
 theorem noCaught_of_edge {f : ssa.SsaFunction} {base : Nat} {ins : ssa.SsaInstr}

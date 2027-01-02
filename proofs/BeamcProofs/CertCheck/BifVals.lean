@@ -921,6 +921,7 @@ structure CallBifApplyTrampRow {World : Type} (X : CutCtx World) (σ : State Wor
   code : RowsAt X.names X.code X.m X.f X.base X.entry X.link b
   hb : X.f.blocks.val[b]? = some sb
   hk : sb.instrs.val[k]? = some (.CallBif dst m fn bargs (some xt))
+  het : ∃ xh, BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget X.f X.base xt = some xh
   pc : σ.frame.point.pc = blockPc X.f X.base b + k
   args : (bargs.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some vs
   ty : X.f.val_types.val[dst.val]? = some .Term
@@ -2428,7 +2429,7 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
     obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, hbr⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (fun e => by rw [e] at hq; omega)
     rcases hbr with ⟨hedge, s3, a2, hsym, nov2, hbn⟩ |
-      ⟨dst, m_at, f_at, bargs, exc, b2, handler, rfl, hb2, hb2op, hexc0, hcb⟩
+      ⟨dst, m_at, f_at, bargs, exc, b2, handler, rfl, hb2, hb2op, hexc0, hhat0, hcb⟩
     swap
     · -- `CallBif` paired with a packed export `B_CALL_APPLY` barrier (`call_bif_apply_row`)
       rw [hbu, hsb] at hbk
@@ -2817,12 +2818,25 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
             rw [hf_id]; simp [UInt64.toNat_ofNat]; omega
           exact ⟨hm_bv ▸ BeamcProofs.Sim.fullRepr_atom m_at.hmax,
             hf_bv ▸ BeamcProofs.Sim.fullRepr_atom f_at.hmax⟩
+        have het_c : ∃ xh, BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget X.f X.base xt = some xh := by
+          obtain ⟨i1, hi1_v, hi1_h⟩ := hhat0 hnone
+          have he_val : handler.val = xt.val := by
+            rw [hxt_eq] at hexc0
+            unfold certcheck_mach.path_check.exit_block at hexc0
+            have := Result.ok_injective hexc0
+            rw [← this]
+          have hsome := BeamcProofs.SsaSym.Ext.handlerAt_some (hi1_v.trans he_val) hi1_h
+          cases hh : BeamcProofs.Opt.Extracted.CoreToFullSsa.handlerAt X.f xt with
+          | none => simp [hh] at hsome
+          | some kind =>
+            exact ⟨⟨blockPc X.f X.base xt.val, kind⟩, by
+              simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget, hh]⟩
         have rows_c := S.rows b' (List.getElem?_eq_some_iff.mp hsb).1
         have ty_c := SameArgs.callBif_types wf hsb hins
         exact ⟨σ1, tr1, st1, er1, pk, at1.md,
           ⟨b', sb, hsb, .inl ⟨k.val, _, key0, hins, at1.pc, hkey0, rfl, rfl⟩⟩,
           at1.safe, .inr (.inr (.inr (.inr ⟨hb2op', .inr ⟨hb2imm1, b', k.val, sb, dst, m_at, f_at, bargs, xt, vs_c,
-            hlen_c, ⟨rows_c, hsb, hxt_eq ▸ hins, at1.pc, hreads_c, ty_c.1⟩,
+            hlen_c, ⟨rows_c, hsb, hxt_eq ▸ hins, het_c, at1.pc, hreads_c, ty_c.1⟩,
             hrepr_c, hmf_repr_c.1, hmf_repr_c.2⟩⟩)))⟩
       obtain ⟨har'_eq, hndec'⟩ := hnone' hnone
       have hb2imm0 : imm.val = [] := by
@@ -3610,7 +3624,7 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
     obtain ⟨t2, a2', ar2', ps2', w2', ins, uses, argsv, a1, -, hrow2, hins, huses, hsy, -, -, htk,
       hnil⟩ := raisedAt_exc h2 hrais
     rcases htk with ⟨hedge, a2, s3, hsym, nov2, tk⟩ |
-      ⟨dst0, m0, f0, bargs0, exc0, b20, hins0, hb20, hb2op0, hexc0, hne0, hcb0⟩
+      ⟨dst0, m0, f0, bargs0, exc0, b20, hins0, hb20, hb2op0, hexc0, hne0, hhat0, hcb0⟩
     swap
     · rw [hbz] at hb20; cases hb20
       obtain ⟨hb2imm1, hlen_b, ar1m, ar2m, ar3m, w1m, s3m, ar4m, hm_imm, hf_imm, hloop, hsym', hfr4_a⟩ :
@@ -4032,10 +4046,23 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
           rw [hf_id]; simp [UInt64.toNat_ofNat]; omega
         exact ⟨hm_bv ▸ BeamcProofs.Sim.fullRepr_atom m0.hmax,
           hf_bv ▸ BeamcProofs.Sim.fullRepr_atom f0.hmax⟩
+      have het_0 : ∃ xh, BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget X.f X.base xt0 = some xh := by
+        obtain ⟨i1, hi1_v, hi1_h⟩ := hhat0
+        have he_val : t2.val = xt0.val := by
+          rw [hxt0] at hexc0
+          unfold certcheck_mach.path_check.exit_block at hexc0
+          have := Result.ok_injective hexc0
+          rw [← this]
+        have hsome := BeamcProofs.SsaSym.Ext.handlerAt_some (hi1_v.trans he_val) hi1_h
+        cases hh : BeamcProofs.Opt.Extracted.CoreToFullSsa.handlerAt X.f xt0 with
+        | none => simp [hh] at hsome
+        | some kind =>
+          exact ⟨⟨blockPc X.f X.base xt0.val, kind⟩, by
+            simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget, hh]⟩
       exact ⟨σ1, tr1, st1, er1, pk, at1.md,
         ⟨b', sb, h2.hsb, .inl ⟨z.2.2.2.1.val, _, key0, hins, at1.pc, hkey0, rfl, rfl⟩⟩,
         at1.safe, .inr (.inr (.inr (.inr ⟨hb2op0, .inr ⟨hb2imm1, b', z.2.2.2.1.val, sb, dst0, m0, f0, bargs0, xt0, vs_c,
-          hlen_b, ⟨rows, h2.hsb, hxt0 ▸ hins, at1.pc, reads_c, ty.1⟩, hrepr_c, hmf_repr_0.1, hmf_repr_0.2⟩⟩)))⟩
+          hlen_b, ⟨rows, h2.hsb, hxt0 ▸ hins, het_0, at1.pc, reads_c, ty.1⟩, hrepr_c, hmf_repr_0.1, hmf_repr_0.2⟩⟩)))⟩
     rw [hrow] at hrow2
     have er := Result.ok_injective hrow2
     simp only [Prod.mk.injEq, certcheck_mach.path_check.RowOut.Left.injEq] at er

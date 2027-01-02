@@ -210,7 +210,13 @@ theorem gt_src_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcC
         obtain ⟨handler, hi1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         by_cases hhd : (handler != BeamcCore.CertCheck.ssa_sym.sym.NONE) = true
         · rw [if_pos hhd] at h
-          exact g1.trans (gt_call_bif_apply_row _ h)
+          obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨b3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          cases hb3 : b3
+          · rw [if_neg (by simp [hb3])] at h
+            have e := Result.ok_injective h; subst e; exact g1
+          · rw [if_pos (by simp [hb3])] at h
+            exact g1.trans (gt_call_bif_apply_row _ h)
         · rw [if_neg hhd] at h
           cases takes
           · rw [if_neg (by decide)] at h

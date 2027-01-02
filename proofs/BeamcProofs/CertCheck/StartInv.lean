@@ -617,7 +617,7 @@ theorem walk_paired_bars {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt
                 BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (fun e => by rw [e] at c1; omega)
               have hpair : ∃ bar, pm.bars.val[pm.next_bar.val]? = some bar ∧
                   px.pairs.val[pm.next_pair.val]? = some (bar.step, pm.step) := by
-                rcases hbr' with ⟨-, _, _, _, -, hbar⟩ | ⟨_, _, _, _, _, _, _, -, -, -, -, hcb⟩
+                rcases hbr' with ⟨-, _, _, _, -, hbar⟩ | ⟨_, _, _, _, _, _, _, -, -, -, -, -, hcb⟩
                 · rcases hbar with hbn | hbo
                   · obtain ⟨-, _, _, _, _, _, _, _, _, hpb, -⟩ := hbn
                     obtain ⟨bar, hb, hq, -⟩ := pair_barrier_pairs hpb; exact ⟨bar, hb, hq⟩
@@ -644,7 +644,7 @@ theorem walk_paired_bars {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt
                 BeamcProofs.SsaSym.Ext.src_row_taken hrow
               have hpair : ∃ bar, pm.bars.val[pm.next_bar.val]? = some bar ∧
                   px.pairs.val[pm.next_pair.val]? = some (bar.step, pm.step) := by
-                rcases htk' with ⟨-, _, _, _, _, tk'⟩ | ⟨_, _, _, _, _, _, _, -, -, -, -, hcb⟩
+                rcases htk' with ⟨-, _, _, _, _, tk'⟩ | ⟨_, _, _, _, _, _, _, -, -, -, -, -, hcb⟩
                 · rcases tk' with tk' | tk' | tk'
                   · obtain ⟨-, _, _, _, _, -, hnd, -, -, -, _, -, rfl⟩ := tk'
                     obtain ⟨_, rfl⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd; dsimp only at c1; omega

@@ -471,6 +471,8 @@ theorem src_row_barrier_or_bifApply {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFun
         ps.bars.val[ps.next_bar.val]? = some b2 ∧
         b2.op = BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_APPLY ∧
         BeamcCore.CertCheck.certcheck_mach.path_check.exit_block exc = ok handler ∧
+        (handler ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE →
+          ∃ i1 : Usize, i1.val = handler.val ∧ BeamcCore.CertCheck.certcheck_mach.path_check.handler_at f i1 = ok true) ∧
         BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row ar1 f px ps dst m fn
           bargs.deref args.deref ins handler false w = ok (.Next, ar', ps', w'))) := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row at h
@@ -502,12 +504,21 @@ theorem src_row_barrier_or_bifApply {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFun
         obtain ⟨ltb, hb2'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb2
         by_cases hhd : (handler != BeamcCore.CertCheck.ssa_sym.sym.NONE) = true
         · rw [if_pos hhd] at h9
-          exact Or.inr ⟨x0, x1, x2, x3, x4, b2, handler, rfl,
-            by rw [hb2']; exact List.getElem?_eq_getElem ltb, hop, hi1, h9⟩
+          obtain ⟨i1, hi1_c, h9⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h9
+          obtain ⟨b3, hb3_c, h9⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h9
+          cases hb3 : b3
+          · exact absurd (iteB_f hb3 h9) bad_ne
+          · have hi1_v : i1.val = handler.val := by
+              rw [← Result.ok_injective hi1_c]
+              exact BeamcProofs.Ssa.cast_usize handler
+            exact Or.inr ⟨x0, x1, x2, x3, x4, b2, handler, rfl,
+              by rw [hb2']; exact List.getElem?_eq_getElem ltb, hop, hi1,
+              fun _ => ⟨i1, hi1_v, hb3 ▸ hb3_c⟩, iteB_t hb3 h9⟩
         · rw [if_neg hhd] at h9
           rw [if_neg (by decide)] at h9
           exact Or.inr ⟨x0, x1, x2, x3, x4, b2, handler, rfl,
-            by rw [hb2']; exact List.getElem?_eq_getElem ltb, hop, hi1, h9⟩
+            by rw [hb2']; exact List.getElem?_eq_getElem ltb, hop, hi1,
+            fun hne => absurd (by simpa [bne_iff_ne] using hne) hhd, h9⟩
       · rw [if_neg hop] at h8
         obtain ⟨hk, hhk, h10⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h8
         cases hkb : hk

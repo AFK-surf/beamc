@@ -997,7 +997,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         obtain ⟨blk, ins, uses, argsv, ara, hb, hins, huses, hsy, nova, -, hbr⟩ :=
           BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (fun e => by rw [e] at hq; omega)
         rcases hbr with ⟨-, s3, arb, hsym, novb, hbn⟩ |
-          ⟨dst, m, fn, bargs, exc, b2, handler, hins', -, -, he, -⟩
+          ⟨dst, m, fn, bargs, exc, b2, handler, hins', -, -, he, -, -⟩
         swap
         · exfalso
           rw [h2.hbu, h2.hsb] at hb; cases hb

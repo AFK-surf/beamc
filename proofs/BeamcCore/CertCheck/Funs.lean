@@ -90479,10 +90479,17 @@ def certcheck_mach.path_check.src_row
             let handler ← certcheck_mach.path_check.exit_block exc
             if handler != ssa_sym.sym.NONE
             then
-              let s2 := alloc.vec.Vec.deref bargs
-              let s3 := alloc.vec.Vec.deref args
-              certcheck_mach.path_check.call_bif_apply_row ar1 f px ps dst
-                mod_atom fun_atom s2 s3 ins handler takes work
+              let i1 ← lift (UScalar.cast .Usize handler)
+              let b3 ← certcheck_mach.path_check.handler_at f i1
+              if b3
+              then
+                let s2 := alloc.vec.Vec.deref bargs
+                let s3 := alloc.vec.Vec.deref args
+                certcheck_mach.path_check.call_bif_apply_row ar1 f px ps dst
+                  mod_atom fun_atom s2 s3 ins handler takes work
+              else
+                ok (certcheck_mach.path_check.RowOut.Bad certcheck.CC_SYNC,
+                  ar1, ps, work)
             else
               if takes
               then

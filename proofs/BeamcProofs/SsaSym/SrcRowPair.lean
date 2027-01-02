@@ -758,8 +758,12 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         bindv h as handler with htmp20
         by_cases hhd : (handler != BeamcCore.CertCheck.ssa_sym.sym.NONE) = true
         · rw [if_pos hhd] at h
-          exact Or.inr ⟨_, _, _, _, _, args, ar1, handler,
-            Or.inr (by simpa [bne_iff_ne] using hhd), h⟩
+          bindv h as i1 with hi1_c
+          bindv h as b3 with hb3_c
+          cases hb3 : b3
+          · exact absurd (iteB_f hb3 h) bad_ne
+          · exact Or.inr ⟨_, _, _, _, _, args, ar1, handler,
+              Or.inr (by simpa [bne_iff_ne] using hhd), iteB_t hb3 h⟩
         · rw [if_neg hhd] at h
           cases takes
           · rw [if_neg (by decide)] at h

@@ -277,7 +277,11 @@ theorem src_row_tail_left {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         bindv h as handler with hhd_b
         by_cases hhd : (handler != BeamcCore.CertCheck.ssa_sym.sym.NONE) = true
         · rw [if_pos hhd] at h
-          exact absurd h (call_bif_apply_row_ne_left (Or.inr rfl))
+          bindv h as i1 with hi1_c
+          bindv h as b3 with hb3_c
+          cases hb3 : b3
+          · exact absurd (iteB_f hb3 h) (fun e => by have e' := Result.ok_injective e; simp at e')
+          · exact absurd (iteB_t hb3 h) (call_bif_apply_row_ne_left (Or.inr rfl))
         · rw [if_neg hhd] at h
           rw [if_neg (by decide)] at h
           exact absurd h (call_bif_apply_row_ne_left (Or.inr rfl))

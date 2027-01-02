@@ -1728,7 +1728,7 @@ private theorem src_taken_not_prim_query_val {ar ar' arE : BeamcCore.Opt.ssa_sym
     (hvE : arE.nodes.val[cond.val]? = some (.Val v)) : False := by
   obtain ⟨blk, ins, uses, args, ar1, -, -, -, -, -, -, htk⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_taken h
-  rcases htk with ⟨-, s3, ar2, hin, -, tk⟩ | ⟨dst, m, fn, bargs, exc, b2, rfl, hb2, hb2op, -, -, hcb⟩
+  rcases htk with ⟨-, s3, ar2, hin, -, tk⟩ | ⟨dst, m, fn, bargs, exc, b2, rfl, hb2, hb2op, -, -, -, hcb⟩
   swap
   · -- `call_bif_apply_row` checks `all_fresh ar4 res`, which contradicts `arE.nodes[cond] = .Val v`
     have hfr_fresh : ∃ ar4 b', ps.bars.val[ps.next_bar.val]? = some b' ∧

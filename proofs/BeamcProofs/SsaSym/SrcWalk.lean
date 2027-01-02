@@ -3099,7 +3099,11 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         obtain ⟨handler, -, h7⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
         by_cases hhd : (handler != BeamcCore.CertCheck.ssa_sym.sym.NONE) = true
         · rw [if_pos hhd] at h7
-          exact absurd noPair (call_bif_apply_row_next_pair h7)
+          obtain ⟨i1, -, h7⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
+          obtain ⟨b3, -, h7⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
+          cases hb3 : b3
+          · exact absurd (iteB_f hb3 h7) (fun e => by have e' := Result.ok_injective e; simp at e')
+          · exact absurd noPair (call_bif_apply_row_next_pair (iteB_t hb3 h7))
         · rw [if_neg hhd] at h7
           rw [if_neg (by decide)] at h7
           exact absurd noPair (call_bif_apply_row_next_pair h7)
@@ -3390,6 +3394,7 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         b2.op = BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_APPLY ∧
         BeamcCore.CertCheck.certcheck_mach.path_check.exit_block exc = ok t ∧
         t ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧
+        (∃ i1 : Usize, i1.val = t.val ∧ BeamcCore.CertCheck.certcheck_mach.path_check.handler_at f i1 = ok true) ∧
         BeamcCore.CertCheck.certcheck_mach.path_check.call_bif_apply_row ar1 f px ps dst m fn
           bargs.deref args.deref ins t true w = ok (.Left t a, ar', ps', w'))) ∧ a.val = [] := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row at h
@@ -3419,10 +3424,19 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         obtain ⟨handler, hi1, h9⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h8
         by_cases hhd : (handler != BeamcCore.CertCheck.ssa_sym.sym.NONE) = true
         · rw [if_pos hhd] at h9
-          obtain ⟨rfl, ea, hne, -⟩ := call_bif_apply_row_left_meta h9
-          obtain ⟨ltb, hb2'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb2
-          exact ⟨.inr ⟨x0, x1, x2, x3, x4, b2, rfl,
-            by rw [hb2']; exact List.getElem?_eq_getElem ltb, hop, hi1, hne, h9⟩, ea⟩
+          obtain ⟨i1, hi1_c, h9⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h9
+          obtain ⟨b3, hb3_c, h9⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h9
+          cases hb3 : b3
+          · exact absurd (iteB_f hb3 h9) (fun e => by have e' := Result.ok_injective e; simp at e')
+          · have h9' := iteB_t hb3 h9
+            obtain ⟨rfl, ea, hne, -⟩ := call_bif_apply_row_left_meta h9'
+            obtain ⟨ltb, hb2'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb2
+            have hi1_v : i1.val = handler.val := by
+              rw [← Result.ok_injective hi1_c]
+              exact BeamcProofs.Ssa.cast_usize handler
+            exact ⟨.inr ⟨x0, x1, x2, x3, x4, b2, rfl,
+              by rw [hb2']; exact List.getElem?_eq_getElem ltb, hop, hi1, hne,
+              ⟨i1, hi1_v, hb3 ▸ hb3_c⟩, h9'⟩, ea⟩
         · rw [if_neg hhd] at h9
           obtain ⟨hk, -, h10⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp (by simpa only [↓reduceIte] using h9)
           cases hkb : hk
@@ -5204,7 +5218,7 @@ theorem src_taken_quiet {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     src_row_taken row
   rcases hbr with ⟨-, s3, ar2, hq, nov2, tk⟩ | hcb
   swap
-  · obtain ⟨_, _, _, _, _, _, -, -, -, -, -, hcb⟩ := hcb
+  · obtain ⟨_, _, _, _, _, _, -, -, -, -, -, -, hcb⟩ := hcb
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, hcnp⟩ := call_bif_apply_row_left_meta hcb
     have := congrArg (·.val) noPair; omega
   replace tk := tk.resolve_right (by
@@ -7042,7 +7056,7 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
     src_row_taken row
   rcases hbr with ⟨hec, s3, ar2, hq, nov2, tk⟩ | hcb
   swap
-  · obtain ⟨_, _, _, _, _, _, -, -, -, -, -, hcb⟩ := hcb
+  · obtain ⟨_, _, _, _, _, _, -, -, -, -, -, -, hcb⟩ := hcb
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, hcnp⟩ := call_bif_apply_row_left_meta hcb
     have := congrArg (·.val) noPair; omega
   replace tk := tk.resolve_right (by

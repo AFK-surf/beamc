@@ -715,7 +715,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply hrow (fun e => by rw [e] at hq; omega)
   rcases hbar_or with
     ⟨-, s3, arb, hsym, novb, hbn⟩ |
-    ⟨dst, m, fn, bargs, exc, b2, handler, hins_eq, hb2, hop, hexc, hcb⟩
+    ⟨dst, m, fn, bargs, exc, b2, handler, hins_eq, hb2, hop, hexc, -, hcb⟩
   · -- ordinary paired barrier row (`pair_barrier`)
     rcases hbn with ⟨hkind, key, psp, arp, rr, w1p, psq, arc, hkey, hpb, novp, hlen, hexc, hbd, hbA, dst1⟩ |
       ⟨hkind, key, psp, arp, rr, w1p, handler, hkey, hpb, _, hexit, hpbo, hbo_row⟩

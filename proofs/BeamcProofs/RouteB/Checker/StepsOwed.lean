@@ -546,9 +546,11 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
                 (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk
                 arm stack A he ra run stop pk e er1 hs.2.1 hs.2.2
                 (fun f hf' fn pc r => regions_run rfl b S0 G cs x86 frame stub so hin' hf' fn pc r)
-                fun pc r n h => by
-                  obtain ⟨_, ⟨q, l, hq, hck⟩, -⟩ := CS.ind g pc r n h
-                  rw [← hq]; exact BeamcProofs.RouteB.Checker.OwnCheck.not_localCheck_of_checkAt hck
+                fun r n h => by
+                  rcases CS.ind g (cl.pos.val + 3) r n h with ⟨-, f', n', h0, -⟩ | ⟨_, ⟨q, l, hq, hck⟩, -⟩
+                  · rw [show cl.pos.val + 3 - 3 = cl.pos.val by omega] at h0
+                    rw [hopP] at h0; cases h0
+                  · rw [← hq]; exact BeamcProofs.RouteB.Checker.OwnCheck.not_localCheck_of_checkAt hck
             · exact RtOutExc.out_prim R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) (CS.next g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) PO1 init0 callers here1 hop trav ep hI hp hx hl hk arm stack
                 hs.2.1 hs.2.2 A he ra run stop pk e hnfa hnns
@@ -563,9 +565,11 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
                 (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk
                 arm stack A he ra run stop pk e er1 hs.2.1 hs.2.2
                 (fun f hf' fn pc r => regions_run rfl b S0 G cs x86 frame stub so hin' hf' fn pc r)
-                fun pc r n h => by
-                  obtain ⟨_, ⟨q, l, hq, hck⟩, -⟩ := CS.ind g pc r n h
-                  rw [← hq]; exact BeamcProofs.RouteB.Checker.OwnCheck.not_localCheck_of_checkAt hck
+                fun r n h => by
+                  rcases CS.ind g (cl.pos.val + 3) r n h with ⟨-, f', n', h0, -⟩ | ⟨_, ⟨q, l, hq, hck⟩, -⟩
+                  · rw [show cl.pos.val + 3 - 3 = cl.pos.val by omega] at h0
+                    rw [hopP] at h0; cases h0
+                  · rw [← hq]; exact BeamcProofs.RouteB.Checker.OwnCheck.not_localCheck_of_checkAt hck
           rcases RtOutRun.thunk_of_call S1 hg (G1 g hg) A e with h | h
           · exact RtOutRun.out_direct R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
               (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids BK1 init0 here1 callers hop trav ep hI hp hx hl hk arm
@@ -574,18 +578,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
                 op = mach_verify.segprod.B_CALL_BIF
             · obtain ⟨hs0, a, barOp, imm0, xs, ro, ha, hk_bar, -⟩ := A.bar
               by_cases hcb : barOp = mach_verify.segprod.B_CALL_BIF
-              · have hnoInd : ∀ (pc : Nat) r n l, (P.W g).mf.ops.val[pc]? = some (.CallInd r n) →
-                    (P.W g).mf.ops.val[pc + 1]? ≠ some (.Label l) := by
-                  intro pc r n l hopI
-                  have hopP : P.prog.opAt g pc = some (.CallInd r n) := by
-                    simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
-                    exact hopI
-                  obtain ⟨_, ⟨q, l0, hq, hck⟩, -⟩ := CS.ind g pc r n hopP
-                  obtain ⟨_, _, o1, -⟩ := hck.cmp
-                  rw [hq] at o1
-                  rw [o1]
-                  simp
-                exact RtOutResolver.out_resolver R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
+              · exact RtOutResolver.out_resolver R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
                   (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 init0 here1 callers hop trav ep hI hp hx hl hk arm
                   stack hs.2.1 hs.2.2 A he ra run stop pk e h hbif (by
                     intro a' barOp' imm' xs' ro' hst' hk'
@@ -593,7 +586,6 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
                     rw [← hst', hk_bar] at hk'
                     cases hk'
                     exact hcb)
-                  hnoInd
               · have hopP : P.prog.opAt g cl.pos.val = some (.CallFunc f n) := by
                   simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
                   exact e ▸ cl.atOp
@@ -628,33 +620,40 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
               have AL1 : RtOutApplyMfa.ApplyLink (selfProg τ) exportOf :=
                 ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.applies, AL0.code0, AL0.lambda, AL0.code, AL0.rows,
                   AL0.codeFun, AL0.rowsFun, AL0.codePacked, AL0.rowsPacked⟩
-              have hnoInd : ∀ (pc : Nat) r n l, (P.W g).mf.ops.val[pc]? = some (.CallInd r n) →
-                  (P.W g).mf.ops.val[pc + 1]? ≠ some (.Label l) := by
-                intro pc r n l hopI
-                have hopP : P.prog.opAt g pc = some (.CallInd r n) := by
-                  simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
-                  exact hopI
-                obtain ⟨_, ⟨q, l0, hq, hck⟩, -⟩ := CS.ind g pc r n hopP
-                obtain ⟨_, _, o1, -⟩ := hck.cmp
-                rw [hq] at o1
-                rw [o1]
-                simp
-              have hnoTrampE : imm.val = [] := by
-                have eop := cl.eq
-                rw [hr, e] at eop
-                obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, ⟨tramp, htr, himm⟩, -⟩ :=
-                  BeamcProofs.RouteB.E2.one_op_applyMfaPacked_export_barrier h eop hexp
-                cases tramp with
-                | false => simpa using himm
-                | true => exact absurd htr (RtOutResolver.not_tramp_of_ind hnoInd)
+              have eop := cl.eq
+              rw [hr, e] at eop
+              obtain ⟨_, _, _, _, _, -, -, -, -, -, -, hrc, -, ⟨tramp, htr, himm⟩, -⟩ :=
+                BeamcProofs.RouteB.E2.one_op_applyMfaPacked_export_barrier h eop hexp
+              have hrest := (((S0.fn g hg).table.inv ci A.bar.1).ok _ _ A.call).pb.2.trans (one_op_ext cl.eq).rest
+              have hrc_p0 : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true :=
+                BeamcProofs.RouteB.Checker.AbsorbedOf.resolver_call_at_congr hrest hrc
+              have htr_p0 : mach_verify.segprod.resolver_tramp_at (P.W g).p0 (P.W g).mf cl.pos = ok tramp :=
+                (BeamcProofs.RouteB.Checker.AbsorbedOf.resolver_tramp_at_congr hrest).symm.trans htr
               exact RtOutApplyEnter.out_packedExport R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk
                 arm stack A he ra run stop pk e h hr hexp er1 hs.2.1 hs.2.2
                 (fun f hf' fn pc r => regions_run rfl b S0 G cs x86 frame stub so hin' hf' fn pc r)
-                (fun pc r n h => by
-                  obtain ⟨_, ⟨q, l, hq, hck⟩, -⟩ := CS.ind g pc r n h
-                  rw [← hq]; exact BeamcProofs.RouteB.Checker.OwnCheck.not_localCheck_of_checkAt hck)
-                hnoTrampE }
+                (fun hnoTramp r n hopI => by
+                  have htr_f : tramp = false := by cases tramp <;> simp_all
+                  subst htr_f
+                  rcases CS.ind g (cl.pos.val + 3) r n hopI with ⟨-, -, -, -, l_rerr, hlr, hne_pb⟩ | ⟨_, ⟨q, l, hq, hck⟩, -⟩
+                  · have hj : (P.W g).mf.ops.val[cl.pos.val + 2]? = some (.Jcc .Eq l_rerr) := by
+                      simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some] at hlr
+                      simpa [show cl.pos.val + 3 - 1 = cl.pos.val + 2 by omega] using hlr
+                    rcases BeamcProofs.RouteB.Checker.ResolverTgt.resolver_prop hrc_p0 hj with hpb | htr_t
+                    · exact absurd hpb hne_pb
+                    · exact absurd (htr_p0.symm.trans htr_t) (by decide)
+                  · rw [← hq]; exact BeamcProofs.RouteB.Checker.OwnCheck.not_localCheck_of_checkAt hck)
+                (fun hTramp r n hopI => by
+                  have htr_t : tramp = true := by cases tramp <;> simp_all
+                  subst htr_t
+                  rcases CS.ind g (cl.pos.val + 3) r n hopI with ⟨hlc, -⟩ | ⟨_, ⟨q, l, hq, hck⟩, -⟩
+                  · exact hlc
+                  · obtain ⟨_, l_chk, _, _, _, _, _, o4, -⟩ :=
+                      BeamcProofs.RouteB.Checker.MacroWindow.tramp_ops htr_p0
+                    obtain ⟨_, _, o1, -⟩ := hck.cmp
+                    rw [hq] at o1
+                    rw [o1] at o4; cases o4) }
   · intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI hleft hs hop p hp hx arm
     obtain ⟨_, stack, -⟩ := hs.1
     exact exits g eC pin c π i σs k ev k' ks k0 _ hg trav ep hI stack hop p hp hx arm

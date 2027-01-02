@@ -505,7 +505,7 @@ theorem row_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.op
     exact ⟨eb.trans hb.symm, ek⟩
   have eb : ps'.bars = ps.bars := congrArg (·.1.1.1) hh
   have e0 := hp.1
-  rcases hbr with ⟨-, s3, arb, hsym, -, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, handler, hins_eq, -, -, -, hcall⟩
+  rcases hbr with ⟨-, s3, arb, hsym, -, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, handler, hins_eq, -, -, -, -, hcall⟩
   · obtain ⟨key, psp, arp, rr, w1p, hs3k, hkey, hpb⟩ : ∃ key psp arp rr w1p,
         (s3.kind = .Raising ∨ s3.kind = .Effect) ∧
         certcheck_mach.path_check.barrier_key ins = ok (some key) ∧
@@ -574,7 +574,7 @@ theorem taken_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.
     simp only [Option.some.injEq, Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -⟩ := e
     exact ⟨eb.trans hb.symm, ek⟩
-  rcases htk with ⟨-, s3, arb, hsym, -, tk⟩ | ⟨dst, m, fn, bargs, exc, b2, rfl, hb2, hb2op, -, -, hcb⟩
+  rcases htk with ⟨-, s3, arb, hsym, -, tk⟩ | ⟨dst, m, fn, bargs, exc, b2, rfl, hb2, hb2op, -, -, -, hcb⟩
   swap
   · obtain ⟨-, -, -, ts, ss, bar, hq, hbar, rfl, rfl, hbar_op, -, hbars', hnb', hnp', -⟩ :=
       BeamcProofs.SsaSym.Ext.call_bif_apply_row_left_meta hcb

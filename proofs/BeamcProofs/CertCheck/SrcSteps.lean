@@ -679,7 +679,7 @@ theorem row_paired {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certchec
   have eb : ps'.bars = ps.bars := congrArg (·.1.1.1) hh
   have e0 := hp.1
   rcases hbr with ⟨-, s3, arb, -, -, hbn⟩ |
-    ⟨dst, m, fn, bargs, exc, b2, handler, -, -, -, -, hcall⟩
+    ⟨dst, m, fn, bargs, exc, b2, handler, -, -, -, -, -, hcall⟩
   · obtain ⟨key, psp, arp, rr, w1p, hkey, hpb⟩ :
         ∃ key psp arp rr w1p,
           certcheck_mach.path_check.barrier_key ins = ok (some key) ∧
@@ -713,7 +713,7 @@ theorem taken_count {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certche
     (h : certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t a, ar', ps', w')) :
     ps'.step.val = ps.step.val ∧ (Paired px ps → Paired px ps') := by
   obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, htk⟩ := src_row_taken h
-  rcases htk with ⟨-, s3, arb, -, -, tk⟩ | ⟨dst, m, fn, bargs, exc, b2, rfl, hb2, hb2op, -, -, hcb⟩
+  rcases htk with ⟨-, s3, arb, -, -, tk⟩ | ⟨dst, m, fn, bargs, exc, b2, rfl, hb2, hb2op, -, -, -, hcb⟩
   swap
   · obtain ⟨-, -, -, ts, ss, bar, hq, hbar, rfl, rfl, hbar_op, -, hbars', hnb', hnp', env', rd', hps_eq⟩ :=
       BeamcProofs.SsaSym.Ext.call_bif_apply_row_left_meta hcb

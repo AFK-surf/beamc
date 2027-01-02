@@ -715,7 +715,7 @@ theorem raise_row {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {u y : BState}
         BeamcProofs.SsaSym.Ext.src_row_taken hrow
       obtain rfl : sb = blk := Option.some.inj (hsb.symm.trans hb)
       rw [(htk.mp rfl).2] at hi
-      rcases htk' with ⟨-, s3, arb, hq, -, tk⟩ | ⟨dst, m, fn, bargs, exc, b2, rfl, hb2, hb2op, -, -, hcb⟩
+      rcases htk' with ⟨-, s3, arb, hq, -, tk⟩ | ⟨dst, m, fn, bargs, exc, b2, rfl, hb2, hb2op, -, -, -, hcb⟩
       swap
       · obtain ⟨-, -, -, -, _, _, -, hbar, -, -, -, -, -, -, hnp', -⟩ :=
           BeamcProofs.SsaSym.Ext.call_bif_apply_row_left_meta hcb

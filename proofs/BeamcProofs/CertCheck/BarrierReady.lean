@@ -471,7 +471,7 @@ theorem sil_readableSub {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
     obtain ⟨_, _, _, _, _, -, -, -, -, -, -, htk'⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_taken h
     refine ih.trans ((ReadableSub.of_eq hbp).trans (ReadableSub.of_eq ?_))
-    rcases htk' with ⟨-, _, _, _, _, htk⟩ | ⟨_, _, _, _, _, _, _, -, -, -, -, hcb⟩
+    rcases htk' with ⟨-, _, _, _, _, htk⟩ | ⟨_, _, _, _, _, _, _, -, -, -, -, -, hcb⟩
     swap
     · exact absurd np (fun heq => by
         obtain ⟨-, -, -, -, _, _, -, -, -, -, -, -, -, -, hnp1, -⟩ :=

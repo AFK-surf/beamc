@@ -763,7 +763,7 @@ theorem ok_src_taken {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     Ok S f V ar' ps ∧ (NewDec (absArena ar') V ps ps' → Ok S f V ar' ps') ∧ (absArena ar').WF := by
   obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, htk⟩ :=
     src_row_taken row
-  rcases htk with ⟨-, s3, ar2, hq, nov2, tk⟩ | ⟨dst, m, fn, bargs, exc, b2, rfl, hb2, hb2op, hexc, hne, hcb⟩
+  rcases htk with ⟨-, s3, ar2, hq, nov2, tk⟩ | ⟨dst, m, fn, bargs, exc, b2, rfl, hb2, hb2op, hexc, hne, -, hcb⟩
   swap
   · exact u1b blk dst m fn bargs exc b2 args ar1 hb hk hb2 hb2op hexc hne hcb
   rcases tk with tk | tk | tk

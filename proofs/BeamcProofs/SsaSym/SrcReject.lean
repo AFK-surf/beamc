@@ -145,7 +145,14 @@ theorem src_row_nv {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         obtain ⟨handler, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         by_cases hhd : (handler != BeamcCore.CertCheck.ssa_sym.sym.NONE) = true
         · rw [if_pos hhd] at h
-          exact hcb _ h
+          obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨b3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          cases hb3 : b3
+          · rw [if_neg (by simp [hb3])] at h
+            have e := congrArg (fun x => x.1) (Result.ok_injective h)
+            dsimp only at e; rw [← e]; intro hc; injection hc with hx; exact nv_sync hx
+          · rw [if_pos (by simp [hb3])] at h
+            exact hcb _ h
         · rw [if_neg hhd] at h
           cases takes
           · rw [if_neg (by decide)] at h
