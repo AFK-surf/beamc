@@ -1028,13 +1028,13 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
       BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 y.2.1 vn ∧
       MovedInv X pi ci ar0 w0 vn y.1 y.2.1.moved.val y.2.1.epoch npin
         (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (ma pi ar0 w0) ∧
-      CurPinned psT y.2.1 npin ∧
-      TermValRegs X pi y.1 y.2.1 vn σs) ∧
+      CurPinned psT y.2.1 npin) ∧
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin ∧
     (BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) ∧
       BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch) ∧
-    (SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) y.2.1.epoch.val
-        (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) ∨
+    ((SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) y.2.1.epoch.val
+        (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) ∧
+      TermValRegs X pi y.1 y.2.1 vn σs) ∨
       SrcOff X pi ci ar0 w0 psT y.2.1.epoch.val npin) ∧
     TgtPc X W pin ci σt y
 

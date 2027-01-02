@@ -138,6 +138,20 @@ theorem branch_lits (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Be
     exact ⟨st.epoch, A, (List.append_cancel_left el).symm, hst⟩
 
 /-- **A path has its source where the walk stops** at a barrier, a collection or its end. -/
+theorem not_srcOff_of_stop (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {i : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    {npin : Nat → Option (BitVec 64)} (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor}
+    {ev : certcheck_mach.Ev} (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, ev, false))
+    (hev : (∃ stp e, ev = .End stp e) ∨ (∃ k, ev = .Gc k) ∨ ∃ a b d e, ev = .Barrier a b d e)
+    (h : SrcOff X pi ci ar0 w0 psT y.2.1.epoch.val npin) : False := by
+  obtain ⟨_, _, arS0, psS0, wS0, -, -, -, -, hs, -⟩ := src_walk_of_accepted hA
+  obtain ⟨A, B, stp, cc, r, nv, e, i, tk, _, w, _, hl, -, he, -⟩ := h arS0 psS0 wS0 hs
+  exact (stop_lits R ht hs hpc hsg hi hev hl _ (List.mem_append_right _ List.mem_cons_self) he).elim
+
 theorem srcPart_of_stop (R : Reads) {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
@@ -158,6 +172,60 @@ theorem srcPart_of_stop (R : Reads) {X : CutCtx World} {c : Nat} {σs : State Wo
 
 /-- **A path has its source at a branch the machine takes its way**: `tr`, a valuation of the walk's arena at which the
 branch's literal is true and the pins hold. -/
+theorem not_srcOff_of_branch (R : Reads) (gcG : GcGrows) {X : CutCtx World}
+    {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {i : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    {npin : Nat → Option (BitVec 64)} (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor}
+    {step cc : Std.U32} {taken : Bool} (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .Branch step cc taken, false))
+    (fa : Facts ar) (hlt : cc.val < ar.nodes.val.length)
+    (tr : ∃ E ρ, PathVal (wArena ar) E ρ ∧ LitTrue ρ cc.val taken ∧
+      BeamcProofs.CertCheck.Walk.Pinned npin ar.nodes.val.length ρ)
+    (h : SrcOff X pi ci ar0 w0 psT y.2.1.epoch.val npin) : False := by
+  obtain ⟨_, _, arS0, psS0, wS0, -, -, -, -, hs, -⟩ := src_walk_of_accepted hA
+  obtain ⟨A, B, stp, c1, r, nv, e, i1, tk, sent, w, arF, hl, hA', he, preF, hc, hi1, hnv, hpin, hne⟩ :=
+    h arS0 psS0 wS0 hs
+  -- the literal the path still needs is the branch's
+  obtain ⟨e', l', heq, he'⟩ := branch_lits R ht hs hpc hsg hi hl
+  have hd : (stp, c1, tk, e) = (step, cc, taken, e') := by
+    cases A with
+    | nil => exact (List.cons.inj heq).1
+    | cons a A =>
+      have := (List.cons.inj heq).1
+      exact absurd (by rw [this]; exact he') (hA' a List.mem_cons_self)
+  simp only [Prod.mk.injEq] at hd
+  obtain ⟨-, rfl, rfl, -⟩ := hd
+  -- the walk's arena has its nodes
+  have pre : ar.nodes.val <+: arF.nodes.val := by
+    refine List.IsPrefix.trans ?_ preF
+    obtain ⟨_, _, arE, stE, curE, stp', e2, psE, run, -, preE, -, -⟩ :=
+      tgt_rest R ht (BeamcProofs.RouteB.Checker.Walk.iter_running hi) hs
+    exact (rtg_grow R gcG (rtg_rest (Relation.ReflTransGen.single (.iter hi)) run end_stuck)
+      (.inr fun k hk => by cases hk)).trans preE
+  have back : ∀ {x : Nat} {n}, x < ar.nodes.val.length → arF.nodes.val[x]? = some n →
+      ar.nodes.val[x]? = some n := by
+    intro x n hx hn
+    rw [← hn, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hx),
+      ← List.getElem?_eq_getElem hx]
+  have hcw := w_plain (back hlt hc) (by simp [decodeLeaf])
+  simp only [ofExtracted] at hcw
+  have hk := fa.1 _ _ hcw
+  simp only at hk
+  have hnw := w_plain (back (hk.2.trans hlt) hnv) (by simp [decodeLeaf])
+  simp only [ofExtracted] at hnw
+  -- the literal says whether the pinned word is the non-value
+  obtain ⟨E, ρ, pv, lt, pn⟩ := tr
+  have h1 := pv.setCC _ _ _ _ _ _ hcw (BeamcProofs.CertCheck.SegprodSound.cond_code_ok hi1).1 rfl
+  have h2 : ρ nv.val = BitVec.ofNat 64 sent.val := pv.imm _ _ hnw
+  have h3 : ρ r.val = w := (pn _ _ hpin).2
+  unfold LitTrue at lt
+  have bw : ∀ a b : Bool, BeamcProofs.Sim.boolWord a = BeamcProofs.Sim.boolWord b → a = b := by decide
+  refine hne (bw _ _ (lt.symm.trans (h1.trans ?_)))
+  show BeamcProofs.Sim.boolWord (decide (ρ r.val = ρ nv.val)) = _
+  rw [h2, h3]
+
 theorem srcPart_of_branch (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : State World}
     {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}

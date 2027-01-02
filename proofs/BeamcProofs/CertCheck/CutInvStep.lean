@@ -466,17 +466,7 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     (fun _ hm _ h => ⟨h.1, { h.2 with known := ⟨h.2.known.1.pins hm, h.2.known.2⟩ }⟩)
   refine ⟨Zn, vn, npinC, hcoC, hzi', ⟨hpc.1.trans ((hop Zn).ctxAddr hr').symm, hpc.2.1, sm,
       hpc.2.2.2.1.keep kept pre,
-      (hpc.2.2.2.2.1.keep pre moved he hkeep ((hop Zn).prem hr').choose_spec.2.2.2).pins moreC, hcpC,
-      fun hpc' hnd w v x hw hval hvx hnr => by
-        have hlt : w.val < y.1.nodes.val.length :=
-          hco.2.2.1.2.1 w (by simpa [terms, BeamcProofs.Ssa.deref_val] using hw)
-        have hval0 : y.1.nodes.val[w.val]? = some (.Val v) := by
-          cases hg : y.1.nodes.val[w.val]? with
-          | none => rw [List.getElem?_eq_none_iff] at hg; omega
-          | some n0 =>
-            have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hg
-            rw [hval] at this; cases this; rfl
-        exact hpc.2.2.2.2.2.2 hpc' hnd w v x (by rwa [terms] at hw) hval0 hvx hnr⟩,
+      (hpc.2.2.2.2.1.keep pre moved he hkeep ((hop Zn).prem hr').choose_spec.2.2.2).pins moreC, hcpC⟩,
     hpp.keep pre (fun x hx hnf => by
       obtain ⟨_, w, -, -, hw⟩ := (hpp x hx).resolve_left fun ⟨j, hj⟩ => hnf j hj
       have h1 : npin' x = some w := (hkeep x).trans hw
@@ -484,7 +474,17 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     ⟨pf Zn (hop Zn) hr' hco.1 hfr.1, by rw [he]; exact hfr.2.mono pre⟩,
     ?_, (hop Zn).tgt pin hr' htp⟩
   rw [hep]
-  refine hsrc.imp (fun h => h.mono_rv fun r v h => ?_)
+  refine hsrc.imp (fun ⟨hs, htvr⟩ => ⟨hs.mono_rv fun r v h => ?_,
+    fun hpc' hnd w v x hw hval hvx hnr => by
+      have hlt : w.val < y.1.nodes.val.length :=
+        hco.2.2.1.2.1 w (by simpa [terms, BeamcProofs.Ssa.deref_val] using hw)
+      have hval0 : y.1.nodes.val[w.val]? = some (.Val v) := by
+        cases hg : y.1.nodes.val[w.val]? with
+        | none => rw [List.getElem?_eq_none_iff] at hg; omega
+        | some n0 =>
+          have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hg
+          rw [hval] at this; cases this; rfl
+      exact htvr hpc' hnd w v x (by rwa [terms] at hw) hval0 hvx hnr⟩)
     fun h => h.mono_pin fun x w hx => moreC x w ((hkeep x).trans hx)
   obtain ⟨w, hw, hrep⟩ := h
   obtain ⟨-, -, -, -, vle⟩ := (hop Zn).prem hr'

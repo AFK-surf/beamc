@@ -79,8 +79,9 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (keepMv : ∀ x w, ¬ BeamcProofs.CertCheck.PendPin.Pend ps' x → (¬ ∃ r, RegHolds st2 r x) → npin' x = some w → mv x = some w)
     (forced : ∀ x w, ¬ BeamcProofs.CertCheck.PendPin.Pend ps' x → (∃ r, RegHolds st2 r x) → npin' x = some w →
       Forced Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) (ar2, st2) x w)
-    (src : SrcPart X c σs' pi ci ar0 w0 ps' vn (pw pi ar0 w0) st2.epoch.val
-        (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') npin') ∨
+    (src : (SrcPart X c σs' pi ci ar0 w0 ps' vn (pw pi ar0 w0) st2.epoch.val
+        (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') npin') ∧
+      TermValRegs X pi ar2 st2 vn σs') ∨
       SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin')
     (mvi : CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npin'
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') Zn'
@@ -94,7 +95,6 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (vnl : BeamcProofs.CertCheck.VnLane.VnLane vn) (sm : SlotMem (cm pi ar0 w0) st2 σt')
     (nf : BeamcProofs.CertCheck.FactDefs.NodeFacts ar2 st2 vn)
     (hcp : CurPinned ps' st2 npin')
-    (tvr : TermValRegs X pi ar2 st2 vn σs')
     (tpc : TgtPc X W pin ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
     (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val)
     (liftAsp : ∀ arB stB psMid psAsp,
@@ -125,7 +125,7 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
         · by_cases hr : ∃ r, RegHolds st2 r x
           · exact .inr (forced x w hp hr hx)
           · exact .inl (by simp only [hp, ↓reduceIte]; exact keepMv x w hp hr hx))
-  ⟨Zn', vn, npin', hco', zi, ⟨hpc, vnl, sm, nf, mvi hco', hcp, tvr⟩,
+  ⟨Zn', vn, npin', hco', zi, ⟨hpc, vnl, sm, nf, mvi hco', hcp⟩,
     pp.of_push (tgt_event_grow (fun _ _ _ _ _ _ _ _ _ _ h => finishBarrier_grow bgc h) h).1
       hps.1 hps.2 (fun y hy nF => by
       rcases pp y (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hy) with ⟨j, hj⟩ | ⟨_, w, -, -, hw⟩

@@ -442,7 +442,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     {σs : State World} {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT ps' : certcheck_mach.path_check.P}
-    {lits : certcheck_word.Lits} {i : Nat} (gcG : GcGrows) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    {lits : certcheck_word.Lits} {i : Nat} (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
     {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
     {cur cur2 : certcheck_mach.Cursor} {step cc : Std.U32} {taken : Bool}
@@ -464,7 +464,7 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     (sm : SlotMem (cm pi ar0 w0) st2 σt') :
     InvBody X entryCsr pin c cm ma pw W σs σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' := by
-  obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpx, vnl, -, nf, mvi, hcp, tvr⟩, hpp, ⟨hfr, hal⟩, hsrc, -⟩ := hb
+  obtain ⟨Zn, vn, npin, hco, hzi, ⟨hpx, vnl, -, nf, mvi, hcp⟩, hpp, ⟨hfr, hal⟩, hsrc, -⟩ := hb
   have here := hop.here
   rw [here] at hco
   unfold BranchFactsAt at facts
@@ -493,11 +493,16 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
   have hep : st.epoch = sy.epoch := by rw [est]; exact ss.1.2.2.2.2.1
   have hterms : st1.terms = sy.terms := ss.1.2.2.2.2.2.2.2.1
   -- the machine goes the path's way here, so the path still has its source
-  have hsrc := srcPart_of_branch (Reads.ofState σt.m) gcG ht hpc hsg hi fa
-    (by rw [ea]; exact branchFacts_lt hbf)
-    (cohAtP_branch_true (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) _
+  have htr_br := cohAtP_branch_true (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) _
       hs hne hbf hco fa nnv mt nfl
-      (fun E ρ φ hc hp => (arm stp ch hstp hch Zn E ρ φ hc hp.1).1 cond th el hk)) hsrc
+      (fun E ρ φ hc hp => (arm stp ch hstp hch Zn E ρ φ hc hp.1).1 cond th el hk)
+  obtain ⟨hsrc, tvr⟩ : SrcPart X c σs pi ci ar0 w0 psT vn (pw pi ar0 w0) sy.epoch.val
+      (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) npin) ∧
+      TermValRegs X pi ay sy vn σs :=
+    match hsrc with
+    | .inl h => h
+    | .inr ho => (not_srcOff_of_branch (Reads.ofState σt.m) gcG hA ht hpc hsg hi fa
+        (by rw [ea]; exact branchFacts_lt hbf) htr_br ho).elim
   have factsV := facts cond ar1 st1 hs ar hbf fa Zn vn npin hzi (valOf_of hsrc hpp vnl nf)
   -- the target's valuation
   have co := cohAtP_branch_lit (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) _
@@ -559,28 +564,8 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
       obtain ⟨b, hb⟩ := hcp.2
         (by rw [est] at hpos; rwa [← (BeamcProofs.CertCheck.YoungBelowHeap0.sameAlloc_of_step ss.1).2.1])
         (by rw [est] at hne; rwa [← (BeamcProofs.CertCheck.YoungBelowHeap0.sameAlloc_of_step ss.1).1])
-      exact ⟨b, more _ _ (by rw [est]; rwa [(BeamcProofs.CertCheck.YoungBelowHeap0.sameAlloc_of_step ss.1).1])⟩⟩,
-    fun hpc' hnd w v x hw hval hvx hnr => by
-      have hw1 : w ∈ st1.terms.val := by
-        rw [est] at hw; dsimp only at hw
-        rcases grown with rfl | ⟨gx, hgx, hif, -, -⟩
-        · exact hw
-        · rw [hgx, List.mem_append, List.mem_singleton] at hw
-          rcases hw with hw | rfl
-          · exact hw
-          · exfalso
-            obtain ⟨_, _, _, hld, -⟩ := BeamcProofs.CertCheck.NameField.isField_cases hif
-            rw [← ea, hval] at hld; cases hld
-      have hw0 : w ∈ sy.terms.val := by rwa [hterms] at hw1
-      have hlt : w.val < ay.nodes.val.length :=
-        hco.2.2.1.2.1 w (by simpa [BeamcProofs.Ssa.deref_val] using hw0)
-      have hval0 : ay.nodes.val[w.val]? = some (.Val v) := by
-        cases hg : ay.nodes.val[w.val]? with
-        | none => rw [List.getElem?_eq_none_iff] at hg; omega
-        | some n0 =>
-          have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hg
-          rw [hval] at this; cases this; rfl
-      exact tvr hpc' hnd w v x hw0 hval0 hvx hnr⟩, hpp.keep pre fun x hx nF => by
+      exact ⟨b, more _ _ (by rw [est]; rwa [(BeamcProofs.CertCheck.YoungBelowHeap0.sameAlloc_of_step ss.1).1])⟩⟩⟩,
+    hpp.keep pre fun x hx nF => by
         rcases hpp x hx with ⟨j, hj⟩ | ⟨k, w, -, -, hw⟩
         · exact absurd hj (nF j)
         · exact (more _ _ hw).trans hw.symm,
@@ -610,9 +595,30 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
       ⟨⟨alv, (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha, x, hx, rfl⟩, hvn, hnp⟩
   · simp only
     rw [hep]
-    refine .inl <| srcPart_event hsrc (fun _ _ _ _ _ r v _ _ ⟨e, alv, he, ha, hr⟩ =>
+    refine .inl ⟨srcPart_event hsrc (fun _ _ _ _ _ r v _ _ ⟨e, alv, he, ha, hr⟩ =>
       ⟨⟨e, alv, he, (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha, hr⟩, fun h => ?_⟩)
-      rfl rfl (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
+      rfl rfl (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h),
+      fun hpc' hnd w v x hw hval hvx hnr => by
+        have hw1 : w ∈ st1.terms.val := by
+          rw [est] at hw; dsimp only at hw
+          rcases grown with rfl | ⟨gx, hgx, hif, -, -⟩
+          · exact hw
+          · rw [hgx, List.mem_append, List.mem_singleton] at hw
+            rcases hw with hw | rfl
+            · exact hw
+            · exfalso
+              obtain ⟨_, _, _, hld, -⟩ := BeamcProofs.CertCheck.NameField.isField_cases hif
+              rw [← ea, hval] at hld; cases hld
+        have hw0 : w ∈ sy.terms.val := by rwa [hterms] at hw1
+        have hlt : w.val < ay.nodes.val.length :=
+          hco.2.2.1.2.1 w (by simpa [BeamcProofs.Ssa.deref_val] using hw0)
+        have hval0 : ay.nodes.val[w.val]? = some (.Val v) := by
+          cases hg : ay.nodes.val[w.val]? with
+          | none => rw [List.getElem?_eq_none_iff] at hg; omega
+          | some n0 =>
+            have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hg
+            rw [hval] at this; cases this; rfl
+        exact tvr hpc' hnd w v x hw0 hval0 hvx hnr⟩
       (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
     obtain ⟨w, hw, hrep⟩ := h
     exact ⟨w, more _ _ hw, BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono hop.view hrep⟩
