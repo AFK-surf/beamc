@@ -5409,6 +5409,6 @@ theorem relR_drain_of_commute
     obtain ⟨pD, hpid, hworld⟩ := hpairD pair
     obtain ⟨p'D, _, _⟩ := hpairD pair'
     obtain ⟨hsrcD, _, _⟩ := hsrcComm s s' events hsrc
-    exact ⟨hpid, hworld, 0, relR_erased_drain pD hsrcD hq p'D (hrankD hrank)⟩
+    exact ⟨hpid, hworld, 0, .erased pD hsrcD hq p'D (hrankD hrank)⟩
 
 end BeamcProofs.Top.CutEndToEndSync
