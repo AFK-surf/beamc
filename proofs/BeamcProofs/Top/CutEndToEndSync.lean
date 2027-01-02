@@ -14237,7 +14237,11 @@ theorem liftSsaExt_step_done_drain
   cases p with
   | reference code =>
     obtain ⟨blk, hfetch, hblk, hbif⟩ := hstep
-    exact fullSsa_step_done_drain hfetch (by cases blk <;> first | exact hblk | trivial)
+    exact fullSsa_step_done_drain hfetch
+      (by cases blk with
+        | prim _ => exact hblk
+        | control term => cases term <;> first | exact hblk | trivial
+        | ext _ => exact hblk.elim)
       (fun m f xs mode hd => callExt_done_drain_of_bif hbif hd)
       (fun fn xs mode hd => callFun_done_drain_of_bif hbif hd)
       (fun m f xs mode hd => apply_done_drain_of_bif hbif hd)
@@ -14260,55 +14264,49 @@ theorem liftSsaExt_step_done_drain
         cases term with
         | recvWait _ _ | recvWaitForever _ => exact hblk.elim
         | callImport m f args mode =>
-          dsimp only [LiftSsaExt.exec] at hdone ⊢
-          cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
-          | none => rw [hargs] at hdone; cases hdone
-          | some vs =>
-            have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = some vs := hargs
-            rw [hargs] at hdone; rw [hargsD]; dsimp only at hdone ⊢
-            cases mode with
-            | tail =>
-              rw [finishTailCall_eq_done] at hdone ⊢
+          cases mode <;>
+          · dsimp only [LiftSsaExt.exec, LiftSsaExt.Program.tables, FullSsa.execTerm] at hdone ⊢
+            try rw [finishTailCall_eq_done] at hdone ⊢
+            cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+            | none => rw [hargs] at hdone; cases hdone
+            | some vs =>
+              have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = some vs := hargs
+              rw [hargs] at hdone; rw [hargsD]; dsimp only at hdone ⊢
               exact callExt_done_drain_of_bif hbif hdone
-            | keep _ | keepMany _ => exact callExt_done_drain_of_bif hbif hdone
         | callApply m f args mode =>
-          dsimp only [LiftSsaExt.exec] at hdone ⊢
-          cases hm : m.read s.frame.regs with
-          | none => rw [hm] at hdone; cases hdone
-          | some mv =>
-            cases hf : f.read s.frame.regs with
-            | none => rw [hm, hf] at hdone; cases hdone
+          cases mode <;>
+          · dsimp only [LiftSsaExt.exec, LiftSsaExt.Program.tables, FullSsa.execTerm] at hdone ⊢
+            try rw [finishTailCall_eq_done] at hdone ⊢
+            cases hm : m.read s.frame.regs with
+            | none => rw [hm] at hdone; cases hdone
+            | some mv =>
+              cases hf : f.read s.frame.regs with
+              | none => rw [hm, hf] at hdone; cases hdone
+              | some fv =>
+                cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+                | none => rw [hm, hf, hargs] at hdone; cases hdone
+                | some vs =>
+                  have hmD : m.read (drainState s pending w').frame.regs = some mv := hm
+                  have hfD : f.read (drainState s pending w').frame.regs = some fv := hf
+                  have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = some vs := hargs
+                  rw [hm, hf, hargs] at hdone; rw [hmD, hfD, hargsD]; dsimp only at hdone ⊢
+                  exact apply_done_drain_of_bif hbif hdone
+        | callClosure fn args mode =>
+          cases mode <;>
+          · dsimp only [LiftSsaExt.exec, LiftSsaExt.Program.tables, FullSsa.execTerm] at hdone ⊢
+            try rw [finishTailCall_eq_done] at hdone ⊢
+            cases hf : fn.read s.frame.regs with
+            | none => rw [hf] at hdone; cases hdone
             | some fv =>
               cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
-              | none => rw [hm, hf, hargs] at hdone; cases hdone
+              | none => rw [hf, hargs] at hdone; cases hdone
               | some vs =>
-                have hmD : m.read (drainState s pending w').frame.regs = some mv := hm
-                have hfD : f.read (drainState s pending w').frame.regs = some fv := hf
+                have hfD : fn.read (drainState s pending w').frame.regs = some fv := hf
                 have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = some vs := hargs
-                rw [hm, hf, hargs] at hdone; rw [hmD, hfD, hargsD]; dsimp only at hdone ⊢
-                cases mode with
-                | tail =>
-                  rw [finishTailCall_eq_done] at hdone ⊢
-                  exact apply_done_drain_of_bif hbif hdone
-                | keep _ | keepMany _ => exact apply_done_drain_of_bif hbif hdone
-        | callClosure fn args mode =>
-          dsimp only [LiftSsaExt.exec] at hdone ⊢
-          cases hf : fn.read s.frame.regs with
-          | none => rw [hf] at hdone; cases hdone
-          | some fv =>
-            cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
-            | none => rw [hf, hargs] at hdone; cases hdone
-            | some vs =>
-              have hfD : fn.read (drainState s pending w').frame.regs = some fv := hf
-              have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = some vs := hargs
-              rw [hf, hargs] at hdone; rw [hfD, hargsD]; dsimp only at hdone ⊢
-              cases mode with
-              | tail =>
-                rw [finishTailCall_eq_done] at hdone ⊢
+                rw [hf, hargs] at hdone; rw [hfD, hargsD]; dsimp only at hdone ⊢
                 exact callFun_done_drain_of_bif hbif hdone
-              | keep _ | keepMany _ => exact callFun_done_drain_of_bif hbif hdone
         | ret arg =>
-          dsimp only [LiftSsaExt.exec] at hdone ⊢
+          dsimp only [LiftSsaExt.exec, LiftSsaExt.Program.tables, FullSsa.execTerm] at hdone ⊢
           cases ha : arg.read s.frame.regs with
           | none => rw [ha] at hdone; cases hdone
           | some val =>
@@ -14317,7 +14315,7 @@ theorem liftSsaExt_step_done_drain
             rw [liftSsaExt_returnInput_drain]
             exact returnValues_done_drain (pending := pending) (w' := w') hdone
         | retMany args =>
-          dsimp only [LiftSsaExt.exec] at hdone ⊢
+          dsimp only [LiftSsaExt.exec, LiftSsaExt.Program.tables, FullSsa.execTerm] at hdone ⊢
           cases ha : args.mapM (FullSsa.Operand.read s.frame.regs) with
           | none => rw [ha] at hdone; cases hdone
           | some vs =>
@@ -14326,6 +14324,7 @@ theorem liftSsaExt_step_done_drain
             rw [liftSsaExt_returnInput_drain]
             exact returnValues_done_drain (pending := pending) (w' := w') hdone
         | _ =>
+          dsimp only [LiftSsaExt.exec, LiftSsaExt.Program.tables] at hdone ⊢
           exact fullSsa_execTerm_done_drain trivial
             (fun m f xs mode hd => callExt_done_drain_of_bif hbif hd)
             (fun fn xs mode hd => callFun_done_drain_of_bif hbif hd)
@@ -14480,7 +14479,11 @@ theorem liftSsaExt_step_stuck_drain
   cases p with
   | reference code =>
     obtain ⟨blk, hfetch, hblk, hbif⟩ := hstep
-    exact fullSsa_step_stuck_drain hfetch (by cases blk <;> first | exact hblk | trivial)
+    exact fullSsa_step_stuck_drain hfetch
+      (by cases blk with
+        | prim _ => exact hblk
+        | control term => cases term <;> first | exact hblk | trivial
+        | ext _ => exact hblk.elim)
       (fun m f xs mode hs => callExt_stuck_drain_of_bif hbif hs)
       (fun fn xs mode hs => callFun_stuck_drain_of_bif hbif hs)
       (fun m f xs mode hs => apply_stuck_drain_of_bif hbif hs)
@@ -14503,71 +14506,65 @@ theorem liftSsaExt_step_stuck_drain
         cases term with
         | recvWait _ _ | recvWaitForever _ => exact hblk.elim
         | callImport m f args mode =>
-          dsimp only [LiftSsaExt.exec] at hstuck ⊢
-          cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
-          | none =>
-            have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = none := hargs
-            rw [hargsD]
-          | some vs =>
-            have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = some vs := hargs
-            rw [hargs] at hstuck; rw [hargsD]; dsimp only at hstuck ⊢
-            cases mode with
-            | tail =>
-              rw [finishTailCall_eq_stuck] at hstuck ⊢
-              exact callExt_stuck_drain_of_bif hbif hstuck
-            | keep _ | keepMany _ => exact callExt_stuck_drain_of_bif hbif hstuck
-        | callApply m f args mode =>
-          dsimp only [LiftSsaExt.exec] at hstuck ⊢
-          cases hm : m.read s.frame.regs with
-          | none =>
-            have hmD : m.read (drainState s pending w').frame.regs = none := hm
-            rw [hmD]
-          | some mv =>
-            cases hf : f.read s.frame.regs with
+          cases mode <;>
+          · dsimp only [LiftSsaExt.exec, LiftSsaExt.Program.tables, FullSsa.execTerm] at hstuck ⊢
+            try rw [finishTailCall_eq_stuck] at hstuck ⊢
+            cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
             | none =>
-              have hmD : m.read (drainState s pending w').frame.regs = some mv := hm
-              have hfD : f.read (drainState s pending w').frame.regs = none := hf
-              rw [hmD, hfD]
+              have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = none := hargs
+              rw [hargsD]
+            | some vs =>
+              have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = some vs := hargs
+              rw [hargs] at hstuck; rw [hargsD]; dsimp only at hstuck ⊢
+              exact callExt_stuck_drain_of_bif hbif hstuck
+        | callApply m f args mode =>
+          cases mode <;>
+          · dsimp only [LiftSsaExt.exec, LiftSsaExt.Program.tables, FullSsa.execTerm] at hstuck ⊢
+            try rw [finishTailCall_eq_stuck] at hstuck ⊢
+            cases hm : m.read s.frame.regs with
+            | none =>
+              have hmD : m.read (drainState s pending w').frame.regs = none := hm
+              rw [hmD]
+            | some mv =>
+              cases hf : f.read s.frame.regs with
+              | none =>
+                have hmD : m.read (drainState s pending w').frame.regs = some mv := hm
+                have hfD : f.read (drainState s pending w').frame.regs = none := hf
+                rw [hmD, hfD]
+              | some fv =>
+                cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
+                | none =>
+                  have hmD : m.read (drainState s pending w').frame.regs = some mv := hm
+                  have hfD : f.read (drainState s pending w').frame.regs = some fv := hf
+                  have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = none := hargs
+                  rw [hmD, hfD, hargsD]
+                | some vs =>
+                  have hmD : m.read (drainState s pending w').frame.regs = some mv := hm
+                  have hfD : f.read (drainState s pending w').frame.regs = some fv := hf
+                  have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = some vs := hargs
+                  rw [hm, hf, hargs] at hstuck; rw [hmD, hfD, hargsD]; dsimp only at hstuck ⊢
+                  exact apply_stuck_drain_of_bif hbif hstuck
+        | callClosure fn args mode =>
+          cases mode <;>
+          · dsimp only [LiftSsaExt.exec, LiftSsaExt.Program.tables, FullSsa.execTerm] at hstuck ⊢
+            try rw [finishTailCall_eq_stuck] at hstuck ⊢
+            cases hf : fn.read s.frame.regs with
+            | none =>
+              have hfD : fn.read (drainState s pending w').frame.regs = none := hf
+              rw [hfD]
             | some fv =>
               cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
               | none =>
-                have hmD : m.read (drainState s pending w').frame.regs = some mv := hm
-                have hfD : f.read (drainState s pending w').frame.regs = some fv := hf
+                have hfD : fn.read (drainState s pending w').frame.regs = some fv := hf
                 have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = none := hargs
-                rw [hmD, hfD, hargsD]
+                rw [hfD, hargsD]
               | some vs =>
-                have hmD : m.read (drainState s pending w').frame.regs = some mv := hm
-                have hfD : f.read (drainState s pending w').frame.regs = some fv := hf
+                have hfD : fn.read (drainState s pending w').frame.regs = some fv := hf
                 have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = some vs := hargs
-                rw [hm, hf, hargs] at hstuck; rw [hmD, hfD, hargsD]; dsimp only at hstuck ⊢
-                cases mode with
-                | tail =>
-                  rw [finishTailCall_eq_stuck] at hstuck ⊢
-                  exact apply_stuck_drain_of_bif hbif hstuck
-                | keep _ | keepMany _ => exact apply_stuck_drain_of_bif hbif hstuck
-        | callClosure fn args mode =>
-          dsimp only [LiftSsaExt.exec] at hstuck ⊢
-          cases hf : fn.read s.frame.regs with
-          | none =>
-            have hfD : fn.read (drainState s pending w').frame.regs = none := hf
-            rw [hfD]
-          | some fv =>
-            cases hargs : args.mapM (FullSsa.Operand.read s.frame.regs) with
-            | none =>
-              have hfD : fn.read (drainState s pending w').frame.regs = some fv := hf
-              have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = none := hargs
-              rw [hfD, hargsD]
-            | some vs =>
-              have hfD : fn.read (drainState s pending w').frame.regs = some fv := hf
-              have hargsD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = some vs := hargs
-              rw [hf, hargs] at hstuck; rw [hfD, hargsD]; dsimp only at hstuck ⊢
-              cases mode with
-              | tail =>
-                rw [finishTailCall_eq_stuck] at hstuck ⊢
+                rw [hf, hargs] at hstuck; rw [hfD, hargsD]; dsimp only at hstuck ⊢
                 exact callFun_stuck_drain_of_bif hbif hstuck
-              | keep _ | keepMany _ => exact callFun_stuck_drain_of_bif hbif hstuck
         | ret arg =>
-          dsimp only [LiftSsaExt.exec] at hstuck ⊢
+          dsimp only [LiftSsaExt.exec, LiftSsaExt.Program.tables, FullSsa.execTerm] at hstuck ⊢
           cases ha : arg.read s.frame.regs with
           | none =>
             have haD : arg.read (drainState s pending w').frame.regs = none := ha
@@ -14578,7 +14575,7 @@ theorem liftSsaExt_step_stuck_drain
             rw [liftSsaExt_returnInput_drain]
             exact returnValues_stuck_drain (pending := pending) (w' := w') hstuck
         | retMany args =>
-          dsimp only [LiftSsaExt.exec] at hstuck ⊢
+          dsimp only [LiftSsaExt.exec, LiftSsaExt.Program.tables, FullSsa.execTerm] at hstuck ⊢
           cases ha : args.mapM (FullSsa.Operand.read s.frame.regs) with
           | none =>
             have haD : args.mapM (FullSsa.Operand.read (drainState s pending w').frame.regs) = none := ha
@@ -14589,6 +14586,7 @@ theorem liftSsaExt_step_stuck_drain
             rw [liftSsaExt_returnInput_drain]
             exact returnValues_stuck_drain (pending := pending) (w' := w') hstuck
         | _ =>
+          dsimp only [LiftSsaExt.exec, LiftSsaExt.Program.tables] at hstuck ⊢
           exact fullSsa_execTerm_stuck_drain trivial
             (fun m f xs mode hs => callExt_stuck_drain_of_bif hbif hs)
             (fun fn xs mode hs => callFun_stuck_drain_of_bif hbif hs)
