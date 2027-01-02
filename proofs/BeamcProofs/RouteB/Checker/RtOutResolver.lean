@@ -710,12 +710,11 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiR
   {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor} {step op : U32} {imm : alloc.vec.Vec U64}
   {args : alloc.vec.Vec U32} {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
 
-/-- A `CallInd` whose successor is not a `Label` cannot sit inside a cold trampoline. -/
-theorem not_tramp_of_ind {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Usize}
-    (hno : ∀ (pc : Nat) r n l, mf.ops.val[pc]? = some (.CallInd r n) →
-      mf.ops.val[pc + 1]? ≠ some (.Label l)) :
-    mach_verify.segprod.resolver_tramp_at p mf pos ≠ ok true := by
-  intro htr
+/-- A cold trampoline has a `CallInd` at `pos + 3` followed by a `Label` at `pos + 4`. -/
+theorem tramp_callInd_at {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Usize}
+    (htr : mach_verify.segprod.resolver_tramp_at p mf pos = ok true) :
+    ∃ r n l_chk, mf.ops.val[pos.val + 3]? = some (.CallInd r n) ∧
+      mf.ops.val[pos.val + 4]? = some (.Label l_chk) := by
   unfold mach_verify.segprod.resolver_tramp_at at htr
   obtain ⟨i6, hi6, htr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp htr
   dsimp only at htr
@@ -763,7 +762,7 @@ theorem not_tramp_of_ind {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
     have ite_ne : ∀ (b1 b2 : Bool),
         (if b1 = true then if b2 = true then (ok false : Result Bool) else ok false else ok false) ≠ ok true := by
       intro b1 b2; cases b1 <;> cases b2 <;> intro h <;> cases Result.ok_injective h
-    exact ite_ne _ _ htr
+    exact False.elim (ite_ne _ _ htr)
   | true =>
     rw [hck] at hcok
     cases mo3 <;> try (dsimp only at hcok; cases Result.ok_injective hcok)
@@ -773,7 +772,16 @@ theorem not_tramp_of_ind {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
       have h3 : mf.ops.val[i3.val]? = some (.CallInd r n) := by
         rw [List.getElem?_eq_getElem lt, eq]
       rwa [hi3v] at h3
-    exact hno (pos.val + 3) r n l_chk ho3 ho4
+    exact ⟨r, n, l_chk, ho3, ho4⟩
+
+/-- A `CallInd` whose successor is not a `Label` cannot sit inside a cold trampoline. -/
+theorem not_tramp_of_ind {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Usize}
+    (hno : ∀ (pc : Nat) r n l, mf.ops.val[pc]? = some (.CallInd r n) →
+      mf.ops.val[pc + 1]? ≠ some (.Label l)) :
+    mach_verify.segprod.resolver_tramp_at p mf pos ≠ ok true := by
+  intro htr
+  obtain ⟨r, n, l_chk, ho3, ho4⟩ := tramp_callInd_at htr
+  exact hno (pos.val + 3) r n l_chk ho3 ho4
 
 /-- **Both sides at a packed resolver's call** (SAME-REQUEST), `RtOutRun.direct_pair` with the resolver's key and the
 x registers' words. -/
@@ -1583,7 +1591,10 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           · rw [hki6, e6', e5', e4', e3, e2]
             exact BeamcProofs.RouteB.Checker.CutUnwind.heapView_congr rfl (by
               dsimp [MState.adv, MState.set, MState.setFlags, MState.goto]
-              exact Function.update_of_ne (hr_ne P.arch.heapReg (by rw [x86]; decide)) _ _) rfl
+              have hne_h : Arch.x86.heapReg ≠ r0.val := by
+                have := hr_ne P.arch.heapReg (by rw [x86]; decide)
+                rwa [x86] at this
+              exact Function.update_of_ne hne_h _ _) rfl
           · rw [hki6, e6', e5', e4', e3, e2]; rfl
         have np6 : ¬ InProp P R.T.st (ir + 6) := by
           rintro (⟨q, hq, hd, ch⟩ | ⟨q, hq1, hq2, hrq, hzq, hntq⟩)
@@ -1637,7 +1648,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         have hno_fail : ¬ AtFail P (R.T.st k'.1) :=
           noFail_op (by rw [opOf, fE, pE, at_g]; exact o4) (fun _ _ h => by cases h)
         have hno_raise : ¬ AtRaise P (R.T.st k'.1) := by
-          rintro ⟨_, _, hopr⟩
+          rintro ⟨_, hopr⟩
           change P.prog.opAt (R.T.st k'.1).func (R.T.st k'.1).m.pc = _ at hopr
           rw [fE, pE, at_g, o4] at hopr; cases hopr
         have land : Landed R g k k' := by
@@ -1653,7 +1664,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
                 rw [opOf, e5', e4', e3, e2, h1, at_g]; exact oj
               rcases hm_f with hf' | hr'
               · exact noFail_op ho5_m (fun _ _ h => by cases h) hf'
-              · rcases hr' with ⟨_, _, hopr⟩
+              · rcases hr' with ⟨_, hopr⟩
                 change P.prog.opAt (R.T.st (ir + 5)).func (R.T.st (ir + 5)).m.pc = _ at hopr
                 rw [e5', e4', e3, e2, h1, at_g, oj] at hopr; cases hopr
         have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
@@ -1717,27 +1728,29 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
               · have htr0 : HasResolverTramp P (R.T.st i0) := ⟨cl.pos, by change (R.T.st i0).m.pc = _; rw [show R.T.st i0 = (trajOf R).st i0 from rfl, hsi0]; rfl, by
                   have : (R.T.st i0).func = g := by change ((trajOf R).st i0).func = g; rw [hsi0]; exact ft
                   rw [this]; exact htr_p0⟩
+                have atR_ir : AtResolver P (R.T.st ir) := by rwa [hsi]
                 have atR0 : AtResolver P (R.T.st i0) := by
-                  change AtResolver P ((trajOf R).st i0); rw [hsi0, ← hsi]; exact atR
+                  have hsi0' : R.T.st i0 = movePc (R.T.st k.1) cl.pos.val := hsi0
+                  rwa [hsi0']
                 by_cases hz0 : (R.T.st (i0 + 1)).m.regs P.arch.retReg = 0
                 · have htrR0 : TrampRaised P R.T.st i0 := ⟨atR0, htr0, hz0⟩
                   have hlt6 : ir < i0 + 6 := by
                     by_contra hge
                     exact nB (i0 + 6) (by omega) (by omega) (.inr (.inr (.inl (.inr ⟨i0, htrR0, rfl⟩))))
                   obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) htrR0 hgt' hlt6
-                  rcases RunBounds.res_call atR hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
+                  rcases RunBounds.res_call atR_ir hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
                     (rcases h5 with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ | ⟨_, h'⟩ | ⟨_, _, h', -⟩ | ⟨_, h'⟩ <;> cases h')
                 · have hr0' : Resolved P R.T.st i0 := ⟨atR0, hz0⟩
                   have hlt4 : ir < i0 + 4 := by
                     by_contra hge
                     exact nB (i0 + 4) (by omega) (by omega) (.inr (.inr (.inl (.inl ⟨i0, hr0', .inl rfl⟩))))
                   obtain ⟨-, -, -, opm, hom, h4⟩ := MacroWindow.resolver_at (τ := trajOf R) S.prod (hin'.le (by omega)) hr0' hgt' hlt4
-                  rcases RunBounds.res_call atR hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp at h4
+                  rcases RunBounds.res_call atR_ir hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp at h4
             rw [hi_eq]
             exact evs_at R.T hki0 hik0 hin' (fun m hkm hmi => (pass0 m hkm hmi).call)
               (fun m hmi hmk => by
-                rw [← hi_eq] at hmi
-                obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) htrR hmi (by omega)
+                have hmi' : ir < m := by rw [hi_eq]; exact hmi
+                obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at (τ := trajOf R) S.prod (hin'.le (by omega)) htrR hmi' (by omega)
                 rcases h5 with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl, -⟩ | ⟨_, rfl⟩ <;>
                   simp [MachEv.AbiTable.calleeAt, hom])
         have excE : ∀ e', some e = some e' → MachEv.ExcOf P.arch abiReal P.prog (R.T.st k'.1) e' ∧ e'.stacktrace = .nil := by
@@ -1790,12 +1803,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
             rcases resOp_answer H'.call (F.table.noErr ci hs') ho with h | h
             · exact h
             · obtain ⟨-, -, _, _, -, -, hfe, -⟩ := h
-              have hrc : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true := by
-                unfold mach_verify.segprod.resolver_tramp_at at htr_p0
-                cases h1' : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos <;> simp [h1'] at htr_p0
-                next b => cases b <;> simp at htr_p0; rfl
-              obtain ⟨_, _, -, -, hci⟩ := MacroWindow.resolver_ops hrc
-              rw [hci] at hfe; cases hfe
+              obtain ⟨_, _, _, hci', -⟩ := tramp_callInd_at htr_p0
+              rw [hci'] at hfe; cases hfe
           obtain ⟨op', imm', xs', ro', ws', hrb'⟩ := hr_s
           have named : n ≠ opt_verify.seg.NONE := by
             rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨f', n', h, hn⟩ | ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩
@@ -1816,7 +1825,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           have pc' : TgtPc (P.X g) (P.W g) pin ci (R.T.st k'.1) (restart ar2 st2 cur2) :=
             ResolverTgt.tgtPc_resolver_of (T := F.table) hs' tpc' sT (F.fwd ci hs')
               (by rw [ri', eA]; exact F.ri.1) (by rw [ri', eA]; exact F.ri.2) ho hrb' fun d ab =>
-                ⟨fE.trans fk.symm, pE, hsp_k, hctx_k,
+                ⟨fE.trans fk.symm, pE, by rw [eA]; exact hsp_k, by rw [eA]; exact hctx_k,
                   fun h => PP.entered.symm ▸ cb_i.entered h,
                   fun hd hf0 => by
                     refine .inl ?_
@@ -1846,9 +1855,9 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           have hr0' : (asBack (R.T.st k'.1) MachEv.theNonValue (cl.pos.val + 1)).m.regs P.arch.retReg =
               MachEv.theNonValue := by rw [e0, asBack_ret]
           have hownP_t : ownP = true := by
-            by_contra hne
-            have : ownP = false := by cases ownP <;> simp_all
-            exact htrTP this htr_ok
+            cases h : ownP with
+            | true => rfl
+            | false => exact absurd htr_ok (htrTP h)
           refine ⟨barTgt_core (σv := asBack (R.T.st k'.1) MachEv.theNonValue (cl.pos.val + 1)) R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H' (.inl ⟨f, hcop⟩) named ha' BS'
             (Nat.le_of_lt hlt) hin' trav' pc' cbV (cbV.rootsMove S.ret.row.collects) seenV vV rfl (.inr ⟨hr0', hnmd' hownP_t, notMap⟩)
             hresTy' notMap
