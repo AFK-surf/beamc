@@ -156,7 +156,7 @@ theorem bs_call_nc_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
   have e := Result.ok_injective hcore
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq,
     opt_verify.seg.StepKind.Barrier.injEq] at e
-  obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ := e
+  obtain ⟨⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩, rfl⟩ := e
   simp only [alloc.vec.Vec.push_val, alloc.vec.Vec.new_val, List.nil_append] at hargs1 hargs2
   subst hargs1 hargs2
   have hcr : c0 = UScalar.cast .U32 p.ri.cret := by
