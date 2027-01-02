@@ -8702,15 +8702,16 @@ def isNonMailboxPrim : Prim → Prop
   | .loopRec | .recvNext | .removeMessage | .recvTimeout => False
   | _ => True
 
-/-- **Any quiet `Prim.eval` call on a non-mailbox, non-`send` primitive commutes unconditionally
-with `drainProc`** (covering `.callBif`, `.callSizeBif`, `.callTotalBif` via
-`callBif_drain_of_quiet`, and all pure primitives directly). -/
-theorem prim_eval_drain_of_quiet
+/-- **Any quiet `Prim.eval` call on `.callBif`, `.callSizeBif`, or `.callTotalBif` commutes
+unconditionally with `drainProc`** (via `callBif_drain_of_quiet` and `oversized_drainProc`). -/
+theorem prim_eval_bif_drain_of_quiet
     {runtime : Runtime World} {caller : Nat} {proc proc' : Process World}
     {op : Prim} {args : List FullVal}
     {defs : List FullVal} {exc : Exception} {tr : Trace}
     {pending : List (Bool × FullVal)} {w' : World}
-    (hnm : isNonMailboxPrim op)
+    (hbifOp : match op with
+      | .callBif _ _ | .callSizeBif _ _ | .callTotalBif _ _ => True
+      | _ => False)
     (hq : eraseInternalEvents tr = []) :
     (Prim.eval runtime caller proc op args = .values defs proc' tr →
       Prim.eval runtime caller (drainProc proc pending w') op args =
@@ -8721,8 +8722,6 @@ theorem prim_eval_drain_of_quiet
         .failed exc (drainProc proc' pending w') tr ∧
       proc'.pid = proc.pid ∧ proc'.world = proc.world) := by
   cases op with
-  | send | recvMarkerReserve | recvMarkerBind | recvMarkerUse | recvMarkerClear
-  | loopRec | recvNext | removeMessage | recvTimeout => exact hnm.elim
   | callBif modAtom funAtom =>
     constructor
     · intro h
@@ -8809,19 +8808,6 @@ theorem prim_eval_drain_of_quiet
         rcases rest with ⟨p1, t1⟩
         rw [hc] at h; dsimp only at h
         cases out <;> simp at h
-  | putRecord layout create keys =>
-    constructor <;> intro h <;>
-      (dsimp only [Prim.eval] at h ⊢;
-       split at h <;> try simp at h <;>
-       simp_all [drainProc])
-  | getRecordElements keys =>
-    constructor <;> intro h <;>
-      (dsimp only [Prim.eval] at h ⊢;
-       split at h <;> try simp at h <;>
-       simp_all [drainProc])
-  | _ =>
-    constructor <;> intro h <;>
-      (simp only [Prim.eval] at h ⊢;
-       repeat (first | exact ⟨h, rfl, rfl⟩ | split at h <;> simp_all [drainProc]))
+  | _ => exact hbifOp.elim
 
 end BeamcProofs.Top.CutEndToEndSync
