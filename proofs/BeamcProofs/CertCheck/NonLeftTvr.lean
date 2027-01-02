@@ -1086,4 +1086,26 @@ theorem callBifApply_val_in_env {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   refine ⟨?_, by omega⟩
   rw [hset x hj, List.getElem?_set_self hbd]
 
+/-- On any `TailNext` row, `ps'.readable = ps.readable`, and every value not defined by `s3.defs`
+keeps its entry in `envOf`. -/
+theorem tailNext_env_readable {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : Std.U64}
+    {ins : BeamcCore.Opt.ssa.SsaInstr} {args : alloc.vec.Vec Std.U32}
+    {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym} {ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (h : BeamcProofs.SsaSym.Ext.TailNext f px ps w ins args s3 ar2 ar' ps' w') :
+    ps'.readable = ps.readable ∧
+    ∀ v : Nat, (∀ d ∈ s3.defs.val, d.1.val ≠ v) →
+      (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? := by
+  rcases h with ⟨-, -, rfl, -⟩ | ⟨-, -, -, -, vi, i1, hd, -, he, hr, -⟩ |
+    ⟨-, -, -, vi, i0, i2, i3, i4, hd, -, -, -, -, he, hr, -⟩ |
+    ⟨-, vi, i1, d, ps1, hd, -, -, -, he, hr, -⟩
+  · exact ⟨rfl, fun _ _ => rfl⟩
+  · exact ⟨hr, fun v hv => by
+      rw [he, List.getElem?_set_ne (hv vi (by rw [hd]; simp)).symm]⟩
+  · exact ⟨hr, fun v hv => by
+      rw [he, List.getElem?_set_ne (hv vi (by rw [hd]; simp)).symm]⟩
+  · exact ⟨hr, fun v hv => by
+      rw [he, List.getElem?_set_ne (hv vi (by rw [hd]; simp)).symm]⟩
+
 end BeamcProofs.CertCheck.CutWalk
