@@ -556,7 +556,7 @@ theorem termsInEnv_of_env_keep {X : CutCtx World} {pi : Std.Usize}
     (henv : ∀ v w,
       ((BeamcProofs.SsaSym.Ext.envOf psS)[v]? = some w ∧ w ≠ BeamcProofs.SsaSym.NONE) →
       ((BeamcProofs.SsaSym.Ext.envOf psS')[v]? = some w ∧ w ≠ BeamcProofs.SsaSym.NONE))
-    (hrd : ∀ v,
+    (hrd : ∀ (v : Nat),
       ((BeamcProofs.SsaSym.Ext.envOf psS)[v]? = some BeamcProofs.SsaSym.NONE ∧
         psS.readable.val[v]? = some true) →
       ((BeamcProofs.SsaSym.Ext.envOf psS')[v]? = some BeamcProofs.SsaSym.NONE ∧
