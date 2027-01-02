@@ -14408,6 +14408,7 @@ theorem liftSsaExt_step_done_drain
         | some args =>
           rw [hma] at hdone; dsimp only at hdone
           unfold FullMachine.jump at hdone
+          dsimp only [FullMachine.State.withRegs] at hdone
           by_cases hle : (LiftSsaExt.selectDestination kind val cs fallback).target ≤ s.frame.point.pc <;>
             simp [hle] at hdone
     | landing kind writes =>
@@ -14716,6 +14717,7 @@ theorem liftSsaExt_step_stuck_drain
         | some args =>
           rw [hma] at hstuck; dsimp only at hstuck ⊢
           unfold FullMachine.jump at hstuck
+          dsimp only [FullMachine.State.withRegs] at hstuck
           by_cases hle : (LiftSsaExt.selectDestination kind val cs fallback).target ≤ s.frame.point.pc <;>
             simp [hle] at hstuck
     | landing kind writes =>
