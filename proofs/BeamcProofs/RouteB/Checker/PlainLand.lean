@@ -368,7 +368,7 @@ theorem land_op {ci : Usize} (hs : ci.val < (P.X g).segs.val.length) {j : Nat}
         omega
     obtain ⟨h1, h2⟩ := land htbl hP (R := R) (Nat.le_of_lt hlt) hin nr fun m x y => by
       rcases Nat.lt_or_ge m i with h | h
-      · exact passed_dull h0 hz thunk htbl T (hin.le (Nat.le_succ i)) hf (fun _ => out) pass m x h
+      · exact passed_dull h0 hz thunk htbl T (hin.le (by omega)) hf (fun _ => out) pass m x h
       · obtain rfl : m = i := by omega
         refine ⟨c.op, hopi, dl, ?_⟩
         rintro (⟨l, -, np, -⟩ | ⟨l, _, _, h, -⟩)
@@ -391,12 +391,12 @@ theorem land_op {ci : Usize} (hs : ci.val < (P.X g).segs.val.length) {j : Nat}
       rcases Nat.lt_or_ge (i + 2) k' with h | h
       · exact absurd hB2 (nB _ (by show k < i + 2; omega) h)
       · omega
-    obtain ⟨q, cal, l_h, hpq, -, -, hrh, hop1, -⟩ := hhj
+    obtain ⟨q, cal, l_h, hpq, hcal_q, hcr_q, hrh, hop1, -⟩ := hhj
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hj2, hpb, -⟩ :=
       BeamcProofs.CertCheck.SegprodTrace.resolver_handler_call_spec_tramp hrh
     obtain ⟨h1, h2⟩ := land htbl hP (R := R) (Nat.le_of_lt hlt) hin nr fun m x y => by
       rcases Nat.lt_or_ge m i with h | h
-      · exact passed_dull h0 hz thunk htbl T (hin.le (Nat.le_succ i)) hf (fun _ => out) pass m x h
+      · exact passed_dull h0 hz thunk htbl T (hin.le (by omega)) hf (fun _ => out) pass m x h
       · rcases Nat.lt_or_ge m (i + 1) with h' | h'
         · obtain rfl : m = i := by omega
           refine ⟨c.op, hopi, dl, ?_⟩
@@ -413,13 +413,12 @@ theorem land_op {ci : Usize} (hs : ci.val < (P.X g).segs.val.length) {j : Nat}
             have hfl : (R.T.st (i + 1)).func = g := by
               have hs' := R.T.step i (hin.le (by omega))
               exact (dull_step htbl hs' hopi dl).1.trans hfi
-            rw [hfl] at hu hpb hpq
-            have : P.prog.opAt g (q.val + 6) = some (.Jcc .Eq l_h) := by
-              unfold opOf at hop1; rwa [hfl, hpq] at hop1
-            unfold MachEv.Prog.opAt at this
-            rw [T.code, hj2] at this
-            cases Option.some.inj this
-            exact hpb hu
+            have hpc_eq : (R.T.st (i + 1)).m.pc = q.val + 6 := hpq
+            have hcal' : P.tbl.calleeAt P.prog g q.val = some cal := by
+              rwa [← hfl]
+            have hrh' : BeamcCore.CertCheck.mach_verify.segprod.resolver_handler_call_at (P.W g).p0 (P.W g).mf q = ok true := by
+              rwa [← hfl]
+            exact hu.1 ⟨q, cal, .inr hpc_eq, by rwa [hfl], hcr_q, hrh'⟩
           · cases Option.some.inj (hop1.symm.trans h)
     exact ⟨h1.trans hf, h2⟩
 
