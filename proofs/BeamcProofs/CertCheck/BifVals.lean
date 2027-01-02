@@ -3613,19 +3613,28 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
       BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach h2.hsb hins' huses'
     have edge : ∀ t : BeamcCore.Opt.ssa.BlockId, some t0 = some t →
         ∃ tb, X.f.blocks.val[t.val]? = some tb ∧ tb.params.val = [] :=
-      fun _ e => ⟨tb, (Option.some.inj e) ▸ htb, (Option.some.inj e) ▸ hpar⟩
+      fun _ e => by rw [← Option.some.inj e]; exact ⟨tb, htb, hpar⟩
     obtain ⟨vs, reads⟩ := callBif_reads rows h2.hsb at1.md at1.pc hins' edge ns
     have hkop_op : op = certcheck_mach.path_check.B_CALL_BIF := hbop.trans hkop
-    subst hkus
+    have hdom_k : ∀ u ∈ key.2.2.val, DefDominates X.f u (b', z.2.2.2.1.val) :=
+      hkus.symm ▸ dom
+    have hraw_k : ∀ u ∈ key.2.2.val, ¬BeamcProofs.SsaSym.Ext.RawId X.f u :=
+      fun u hu => S.raw.row sb (List.mem_of_getElem? h2.hsb) _ (List.mem_of_getElem? hins') (by intros; simp) u
+        (by
+          have hu' : u ∈ xs0.val := hkus ▸ hu
+          simpa [BeamcProofs.SsaSym.Ext.symOperands,
+            BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands] using hu')
+    have hty_k : AllTy X.f key.2.2.val BeamcCore.Opt.ssa.ValType.Term := hkus.symm ▸ ty.2
+    have hreads_k : (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = some vs :=
+      hkus.symm ▸ reads
+    have hne_ta : ∀ h : op = certcheck_mach.path_check.B_TAIL_APPLY, False :=
+      fun h => absurd (hkop_op.symm.trans h)
+        (by unfold certcheck_mach.path_check.B_CALL_BIF certcheck_mach.path_check.B_TAIL_APPLY; decide)
     refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inl ⟨_, _, key, hins', at1.pc, hkey', rfl, rfl⟩⟩, at1.safe,
       .inr (.inl ⟨.inl hkop_op, m0, fn0, vs, true, hbim_all,
         .row rfl edge rows h2.hsb hins' at1.pc reads ty.1, fun _ => .inr entry,
-        fun sf tr ct no2 bar hbT r hr u hu => ?_, fin hpb Fe fF Fz dom
-          (fun u hu => S.raw.row sb (List.mem_of_getElem? h2.hsb) _ (List.mem_of_getElem? hins') (by intros; simp) u
-            (by simpa [BeamcProofs.SsaSym.Ext.symOperands,
-              BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands] using hu)) ty.2 reads,
-        fun h => absurd (hkop_op.symm.trans h)
-          (by unfold certcheck_mach.path_check.B_CALL_BIF certcheck_mach.path_check.B_TAIL_APPLY; decide)⟩)⟩
+        fun sf tr ct no2 bar hbT r hr u hu => ?_,
+        fin hpb Fe fF Fz hdom_k hraw_k hty_k hreads_k, hne_ta⟩)⟩
     -- the pair's results are the path's own new words
     exfalso
     rw [resEq sf tr ct no2 bar hbT, ← hres1] at hr
