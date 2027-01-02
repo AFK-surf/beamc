@@ -210,8 +210,8 @@ theorem bsStart_barrier_collects_false :
 /-- On `B_BS_START`, `cret = atomTrue` iff the source operand is a bitstring or match context
 (directly from the tightened `MachEv.RowSem.holds .bsStartMatch`). -/
 theorem bsStart_holds_iff {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
-    {rt : BeamcProofs.Spec.FullMachine.Runtime World}
-    {s s' : MachEv.State World} {tr : MachEv.Trace} {w₁ : World}
+    {rt : Runtime World}
+    {s s' : MachEv.State World} {tr : BeamcProofs.Spec.Trace} {w₁ : World}
     (h : MachEv.RowSem.holds arch abi prog rt .bsStartMatch s tr w₁ s') :
     tr = [] ∧ w₁ = s.proc.world ∧
     (s'.m.regs arch.retReg = MachEv.atomTrue ∨ s'.m.regs arch.retReg = MachEv.atomFalse) ∧
