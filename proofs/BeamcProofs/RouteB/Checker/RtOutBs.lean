@@ -1616,4 +1616,74 @@ theorem out_bsStart_finish
     BeamcProofs.RouteB.Checker.StepArm.resume_arm hg hp hx hk trav hop nx hI' ⟨stack', ent', pend'⟩ hleft
       (BeamcProofs.RouteB.Checker.CutWhole.safeFrom_of_srcPlus hsafe hplus)⟩
 
+/-- At a `bs_start_bo_row` `.Next` step (`takes = false`), when `retReg = atomTrue` the source
+steps silently to `(b, k + 1)` and preserves `EnvDenote`, `ValLinkV`, `VnIn`, `DeadIsMapGet`,
+and `PendVal` (using `bsStart_src_hit_step`, `envDenote_bsStart_next`, `bsStart_bo_row_next_facts`,
+`bsStart_valLinkV_prefix`, `bsStart_deadIsMapGet_prefix`, and `PendVal.of_push`). -/
+theorem bsStart_next_bundle {X : BeamcProofs.CertCheck.CutWalk.CutCtx World}
+    {σ : BeamcProofs.Spec.FullMachine.State World}
+    {arS arS' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {psS psS' psT ps' : certcheck_mach.path_check.P}
+    {Es : BeamcProofs.SsaSym.Env}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {pw : BeamcProofs.CertCheck.PendPin.Rets}
+    {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
+    {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {d src : BeamcCore.Opt.ssa.ValId} {fail : BeamcCore.Opt.ssa.BlockId}
+    {v : BeamcProofs.Spec.FullVal}
+    {px : BeamcCore.Opt.certfmt.PathExt}
+    {defs : Slice (BeamcCore.Opt.ssa.ValId × U32)} {res : Slice U32}
+    {handler : U32} {w w' : U64}
+    (rows : BeamcProofs.SsaSym.Ext.RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
+    (pc : σ.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b + k)
+    (hk : sb.instrs.val[k]? = some (.Prim ds .BsStartMatch pa (some fail)))
+    (hd : ds.val = [d]) (hpa : pa.val = [src])
+    (hnoExc : BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget X.f X.base fail = none)
+    (hread : (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry src).read σ.frame.regs = some v)
+    (hsrc_ok : (∃ slice, v = .bitstring slice) ∨
+      (∃ addr, v = .matchCtx addr ∧ σ.process.heap[addr]? ≠ none))
+    (hbo : certcheck_mach.path_check.bs_start_bo_row arS psS px defs res handler false w =
+      ok (.Next, arS', psS', w'))
+    (pre : arS.nodes.val <+: arS'.nodes.val)
+    (hbars : psT.bars.val <+: ps'.bars.val)
+    (hbr_eq : ps'.bar_res = psT.bar_res)
+    (env : BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es X.f X.entry psS
+      σ.frame.regs (b, k))
+    (hslot : ∀ (u : BeamcCore.Opt.ssa.ValId),
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry u =
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry d → u = d)
+    (hd_none : (BeamcProofs.SsaSym.Ext.envOf psS)[d.val]? = some BeamcProofs.SsaSym.NONE →
+      psS.readable.val[d.val]? ≠ some true)
+    (hd_not_live : ∀ i, (BeamcProofs.SsaSym.Ext.envOf psS)[d.val]? = some i → i = BeamcProofs.SsaSym.NONE)
+    (uniq : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs X.f)
+    (hlink : BeamcProofs.CertCheck.CutWalk.ValLinkV arS arS vn Es)
+    (hvin : BeamcProofs.CertCheck.CutWalk.VnIn arS vn)
+    (hdead : BeamcProofs.CertCheck.CutWalk.DeadIsMapGet arS psS psT vn Es)
+    (hpend : BeamcProofs.CertCheck.PendPin.PendVal pw arS psT vn Es) :
+    ∃ σ' vctx,
+      BeamcProofs.Spec.FullSsa.step X.runtime X.code σ = .next [] σ' ∧
+      σ'.currentModule = X.m ∧
+      σ'.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b + (k + 1) ∧
+      σ'.frame.regs = σ.frame.regs.write (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry d) vctx ∧
+      BeamcProofs.SsaSym.Ext.ProcKeep σ σ' ∧
+      σ'.frame.caught = σ.frame.caught ∧
+      BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS') Es X.f X.entry psS'
+        σ'.frame.regs (b, k + 1) ∧
+      (BeamcProofs.CertCheck.CutWalk.ValLinkV arS' arS' vn Es ∧
+        BeamcProofs.CertCheck.CutWalk.VnIn arS' vn) ∧
+      BeamcProofs.CertCheck.CutWalk.DeadIsMapGet arS' psS' ps' vn Es ∧
+      BeamcProofs.CertCheck.PendPin.PendVal pw arS' ps' vn Es := by
+  obtain ⟨_, henv_eq, hread_eq, -, -, -, -, -, -, -⟩ := bsStart_bo_row_next_facts hbo
+  obtain ⟨σ', vctx, hstep, hmd', hpc', hregs', hpk, hcaught⟩ :=
+    bsStart_src_hit_step rows hb md pc hk hd hpa hnoExc hread hsrc_ok
+  have hpreA : BeamcProofs.SsaSym.Ext.absArena arS <+: BeamcProofs.SsaSym.Ext.absArena arS' := by
+    simpa [BeamcProofs.SsaSym.Ext.absArena] using pre.map _
+  have henv' := envDenote_bsStart_next env hpreA hb hk hd henv_eq hread_eq hslot hd_none hd_not_live uniq
+  rw [← hregs'] at henv'
+  exact ⟨σ', vctx, hstep, hmd', hpc', hregs', hpk, hcaught, henv',
+    bsStart_valLinkV_prefix pre hlink hvin,
+    bsStart_deadIsMapGet_prefix pre hbars hvin hdead,
+    BeamcProofs.CertCheck.PendPin.PendVal.of_push hpend pre hbr_eq (fun b hb => hbars.subset hb)⟩
+
 end BeamcProofs.RouteB.Checker.RtOutBs
