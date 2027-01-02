@@ -332,6 +332,8 @@ theorem send_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) 
         rw [hopE.trans four] at ho
         unfold certcheck_mach.path_check.B_PRIM at ho
         exact absurd ho (by decide))
+      (fun e => absurd (e.symm.trans (hopE.trans four)) (by unfold mach_verify.segprod.B_BS_START; decide))
+      (fun e => absurd (e.symm.trans (hopE.trans four)) (by unfold mach_verify.segprod.B_BS_MATCH; decide))
       (fun e => absurd (e.symm.trans (hopE.trans four)) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)) H.body seenA H.facts H.noNew
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn
       (argWord := fun j => P.arch.arg σt.m (1 + j))
@@ -398,6 +400,7 @@ theorem runs_send (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
     (nar : NotArith cl) (nfa : BeamcProofs.RouteB.Checker.CallResume.NotFunArity cl)
+    (nbs : ∀ n, cl.op ≠ .CallRt .BsStartMatch n := by first | (intro _ h; simp [*] at h) | exact fun _ _ => nomatch ‹_›)
     {σ1 σ' : State World} {tr1 : Trace}
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
@@ -427,7 +430,7 @@ theorem runs_send (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       (Answered P mabi (P.X g) Stack ks σb ev) := by
   have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ' :=
     Or.inl ⟨not_atTail hb hins pcs, ⟨ev, hs1, rfl⟩, after⟩
-  exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H nar nfa run stop hQ
+  exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H nar nfa nbs run stop hQ
     (fun R' st2 res held hreg => .inl ⟨.inl (callBack_row hb pcs hins rfl ty held land ⟨v, val, hv⟩), hreg⟩) tgt
 
 end Here
@@ -708,19 +711,24 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
     obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -, -, -, -, resTy, -⟩ :=
       send_pair R0 S hg G H hcop al8 hnc
-    have notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) := by
-      intro ⟨hopB, _⟩
+    have eop : mach_verify.segprod.B_SEND = op := by
       obtain ⟨_, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hkind, -⟩ :=
         send_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha
       obtain ⟨est, -⟩ := barrier_at H.iter
       have ha' : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a := by
         rw [show step.val = y.2.2.1.step.val from congrArg (·.val) est]
         exact ha
-      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' hkind
+      exact BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' hkind
+    have notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) := by
+      intro ⟨hopB, _⟩
       rw [← eop] at hopB
       exact absurd hopB (by unfold mach_verify.segprod.B_SEND certcheck_mach.path_check.B_PRIM; decide)
+    have notBs : op ≠ certcheck_mach.path_check.B_BS_START := by
+      intro hopB
+      rw [← eop] at hopB
+      exact absurd hopB (by unfold mach_verify.segprod.B_SEND certcheck_mach.path_check.B_BS_START; decide)
     have T := barTgt_back R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H ops (.inr ⟨_, hcop⟩) named ha BS
-      (Nat.le_of_lt hlt) hin' trav' cb mv (.inl ⟨_, hv⟩) resTy notMap
+      (Nat.le_of_lt hlt) hin' trav' cb mv (.inl ⟨_, hv⟩) resTy notMap notBs
       (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_rt S cs hereS fk hopP)
     refine ⟨T, fun bar hbar => ?_⟩
     rw [seen_back H.hs (F.table.inv ci H.hs) (F.table.noErr ci H.hs) (F.fwd ci H.hs) H.iter H.event H.call ops T.1.pc]

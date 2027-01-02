@@ -829,6 +829,37 @@ theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
         intro m hm
         obtain ⟨b2, -, hb2⟩ := (bind_eq_ok _ _ _).mp hm
         exact from_b2 hb2
+      have from_b2_fl : ∀ {m : Result Bool},
+          (do
+            let b2 ← m
+            if b2 = true then
+              if core.option.Option.is_none fl = true then do
+                let i4 ← lift (UScalar.cast .U64 lower_rt.BSM_GET_TAIL)
+                let imm1 ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U64) i4
+                let imm2 ← alloc.vec.Vec.push imm1 0#u64
+                let imm3 ← alloc.vec.Vec.push imm2 0#u64
+                ok (some (certcheck_mach.path_check.B_BS_MATCH, imm3, alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId))
+              else T
+            else T) = ok (some key) → T = ok (some key) := by
+        intro m hm
+        obtain ⟨b2, -, hb2⟩ := (bind_eq_ok _ _ _).mp hm
+        split at hb2
+        · split at hb2
+          · obtain ⟨_, -, hp⟩ := (bind_eq_ok _ _ _).mp hb2
+            obtain ⟨_, -, hp⟩ := (bind_eq_ok _ _ _).mp hp
+            obtain ⟨_, -, hp⟩ := (bind_eq_ok _ _ _).mp hp
+            obtain ⟨_, -, hp⟩ := (bind_eq_ok _ _ _).mp hp
+            have e := Option.some.inj (Result.ok_injective hp)
+            exact absurd ((congrArg Prod.fst e).trans hop) hne_m
+          · exact hb2
+        · exact hb2
+      have from_b1 : ∀ {m : Result Bool},
+          (do
+            let b1 ← m
+            if b1 = true then T else T) = ok (some key) → T = ok (some key) := by
+        intro m hm
+        obtain ⟨b1, -, hb1⟩ := (bind_eq_ok _ _ _).mp hm
+        split at hb1 <;> exact hb1
       split at h
       · split at h
         · split at h
@@ -837,9 +868,9 @@ theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
               have e := Option.some.inj (Result.ok_injective h)
               exact absurd ((congrArg Prod.fst e).trans hop) hne_s
             · exact from_mid h
-          · exact from_mid h
-        · exact from_mid h
-      · exact from_mid h
+          · exact from_b2_fl h
+        · exact from_b1 h
+      · exact from_b1 h
     dsimp only [T] at htail
     obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp htail
     split at h

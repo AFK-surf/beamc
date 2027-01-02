@@ -466,6 +466,18 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
           (simp only [certcheck_mach.path_check.B_PRIM, mach_verify.segprod.B_TAIL_APPLY,
              mach_verify.segprod.B_CALL_APPLY] at ho
            exact absurd ho (by decide)))
+      (by
+        rw [hopE]
+        rcases which with ⟨e, -⟩ | ⟨e, -⟩ <;> rw [e] <;>
+          simp only [mach_verify.segprod.B_TAIL_APPLY, mach_verify.segprod.B_CALL_APPLY,
+            mach_verify.segprod.B_BS_START] <;>
+          decide)
+      (by
+        rw [hopE]
+        rcases which with ⟨e, -⟩ | ⟨e, -⟩ <;> rw [e] <;>
+          simp only [mach_verify.segprod.B_TAIL_APPLY, mach_verify.segprod.B_CALL_APPLY,
+            mach_verify.segprod.B_BS_MATCH] <;>
+          decide)
       (fun _ => hii.trans himm0) H.body seenA H.facts
       H.noNew F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn
       (argWord := applyWord P.arch mabi σt)
@@ -1148,7 +1160,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
           rw [isXret, S.xret] at at_
           cases at_), tailW_xret S.shared hg hgone exit (hr.trans isXret)⟩
     exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev) R0
-      S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) (BeamcProofs.RouteB.Checker.CallResume.notFunArity_of_ne_prim hcop nofun) run stop hQ
+      S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) (BeamcProofs.RouteB.Checker.CallResume.notFunArity_of_ne_prim hcop nofun) (fun _ h => by rw [hcop] at h; cases h) run stop hQ
         (fun R' st2 res held one => .inl ⟨.inl (callBack_tailBif aRow.hb aRow.pc held gone), one⟩) tgt) ent
   · -- a function is about to be entered
     obtain ⟨evs, her, hstep⟩ := applyRow_entered aRow md (a := (P.X h).m) (pc := (P.X h).base) (ys := ys)
@@ -1176,7 +1188,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         · exact effect_of_quiet (pk.trans ⟨c1, c2, c3, rfl, id, fun _ => id⟩) hw₂),
         tailW_entered S.shared hg hstep enter⟩
     exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev) R0
-      S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) (BeamcProofs.RouteB.Checker.CallResume.notFunArity_of_ne_prim hcop nofun) run stop hQ (fun R' st2 res _ one =>
+      S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) (BeamcProofs.RouteB.Checker.CallResume.notFunArity_of_ne_prim hcop nofun) (fun _ h => by rw [hcop] at h; cases h) run stop hQ (fun R' st2 res _ one =>
         .inl ⟨.inl (callBack_left aRow.hb aRow.pc X.safe (.inr ⟨_, _, _, _, hstep⟩)), one⟩) tgt) ent
 
 /-! ## Static packed-MFA tail calls (`B_TAIL_APPLY` with `[m, f]` imm) -/
@@ -1314,6 +1326,14 @@ theorem staticTail_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
         rw [hopP] at ho
         unfold certcheck_mach.path_check.B_TAIL_APPLY certcheck_mach.path_check.B_PRIM at ho
         exact absurd ho (by decide))
+      (by
+        rw [hopP]
+        unfold certcheck_mach.path_check.B_TAIL_APPLY mach_verify.segprod.B_BS_START
+        decide)
+      (by
+        rw [hopP]
+        unfold certcheck_mach.path_check.B_TAIL_APPLY mach_verify.segprod.B_BS_MATCH
+        decide)
       H.body seenA H.facts H.noNew F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap
       (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn H.facts.1
@@ -2134,7 +2154,7 @@ theorem out_staticTail (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
                 Or.inl (by simpa [show us'.length = nr.val by simpa using (List.Forall₂.length_eq repr').symm] using adm), repr', hstep'⟩ adm hmod same, tailW_xret S.shared hg hgone exit (hr.trans ans.1)⟩
           exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev)
             R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h)
-            (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop) run stop hQ (fun R' st2 res held hreg => .inl ⟨.inl (callBack_tailBif hb pcs held gone), hreg⟩) tgt) ent
+            (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop) (fun _ h => by rw [hcop] at h; cases h) run stop hQ (fun R' st2 res held hreg => .inl ⟨.inl (callBack_tailBif hb pcs held gone), hreg⟩) tgt) ent
       · rw [if_neg fun h => h.elim adm notArg] at hh
         cases he : exportOf m.val fn.val nr.val with
         | none =>
@@ -2167,7 +2187,7 @@ theorem out_staticTail (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
               tailW_entered S.shared hg hstep enter⟩
           exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev)
             R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h)
-            (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop) run stop hQ (fun R' st2 res _ hreg =>
+            (BeamcProofs.RouteB.Checker.CallResume.notFunArity_func hcop) (fun _ h => by rw [hcop] at h; cases h) run stop hQ (fun R' st2 res _ hreg =>
               .inl ⟨.inl (callBack_left hb pcs safe (.inr ⟨_, _, _, _, hstep⟩)), hreg⟩) tgt) ent
 
 end Call
