@@ -561,16 +561,16 @@ private theorem iter_gc_apply (s : opt_verify.seg.Segment) (choices : Slice Std.
     (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
       ok (ControlFlow.cont (ar', st', cur', .Gc k, false))) :
     ∃ roots kept room en, certcheck_mach.apply_gc ar st roots kept room en = ok (true, ar', st') := by
-  have bad : ∀ {α} {a : BeamcCore.Opt.ssa_sym.sym.Arena} {b : certcheck_mach.MState}
+  have bad : ∀ {α} {P : Prop} {a : BeamcCore.Opt.ssa_sym.sym.Arena} {b : certcheck_mach.MState}
       {c : certcheck_mach.Cursor} {e : certcheck_mach.Ev} {r : Bool},
       (ok (ControlFlow.cont (a, b, c, e, r)) : Result (ControlFlow (BeamcCore.Opt.ssa_sym.sym.Arena ×
         certcheck_mach.MState × certcheck_mach.Cursor × certcheck_mach.Ev × Bool) α)) =
         ok (ControlFlow.cont (ar', st', cur', .Gc k, false)) →
-      (∀ (he : e = .Gc k) (hr : r = false), False) → False := by
-    intro α a b c e r heq hf
+      (∀ (he : e = .Gc k) (hr : r = false), False) → P := by
+    intro α P a b c e r heq hf
     have e := Result.ok_injective heq
     simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-    exact hf e.2.2.2.1 e.2.2.2.2
+    exact False.elim (hf e.2.2.2.1 e.2.2.2.2)
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
   split at h
