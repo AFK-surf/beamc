@@ -13416,4 +13416,201 @@ theorem fullBeam_exec_done_drain
       rw [ha] at hdone; rw [haD]; dsimp only at hdone ⊢
       exact returnValues_done_drain (pending := pending) (w' := w') hdone
 
+/-- **Any non-wait, non-NIF `FullBeam.exec` `.stuck` step stays `.stuck` under `drainState`.** -/
+theorem fullBeam_exec_stuck_drain
+    {runtime : Runtime World} {p : FullBeam.Program}
+    {s : FullMachine.State World} {ins : FullBeam.Instr}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hnw : match ins with
+      | .waitTimeout _ _ | .wait _ | .nifStart _ _ _ => False
+      | _ => True)
+    (heval : match ins with
+      | .exec op _ _ _ =>
+        ∀ args,
+          match op.eval runtime s.currentModule s.process args with
+          | .values defs proc tr =>
+            op.eval runtime s.currentModule (drainState s pending w').process args =
+              .values defs (drainProc proc pending w') tr
+          | .failed exc proc tr =>
+            op.eval runtime s.currentModule (drainState s pending w').process args =
+              .failed exc (drainProc proc pending w') tr
+          | .malformed =>
+            op.eval runtime s.currentModule (drainState s pending w').process args = .malformed
+      | _ => True)
+    (hcallStuck : ∀ m f xs mode,
+      FullMachine.callExt runtime p.exports p.funs s m f xs mode = .stuck →
+      FullMachine.callExt runtime p.exports p.funs (drainState s pending w') m f xs mode = .stuck)
+    (hfunStuck : ∀ fn xs mode,
+      FullMachine.callFun runtime p.exports p.funs s fn xs mode = .stuck →
+      FullMachine.callFun runtime p.exports p.funs (drainState s pending w') fn xs mode = .stuck)
+    (happlyStuck : ∀ m f xs mode,
+      FullMachine.apply runtime p.exports p.funs s m f xs mode = .stuck →
+      FullMachine.apply runtime p.exports p.funs (drainState s pending w') m f xs mode = .stuck)
+    (hstuck : FullBeam.exec runtime p s ins = .stuck) :
+    FullBeam.exec runtime p (drainState s pending w') ins = .stuck := by
+  cases ins with
+  | exec op args dsts fail =>
+    dsimp only [FullBeam.exec] at hstuck ⊢
+    cases hargs : args.mapM (FullBeam.Src.read s.frame.regs) with
+    | none =>
+      have hargsD : args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = none := hargs
+      rw [hargsD]
+    | some vs =>
+      have hargsD : args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = some vs := hargs
+      rw [hargs] at hstuck; rw [hargsD]; dsimp only at hstuck ⊢
+      have hev := heval vs
+      cases ho : op.eval runtime s.currentModule s.process vs with
+      | malformed =>
+        rw [ho] at hev
+        rw [show (drainState s pending w').currentModule = s.currentModule from rfl, hev]
+      | values defs proc tr =>
+        rw [ho] at hstuck hev; dsimp only at hstuck ⊢
+        rw [show (drainState s pending w').currentModule = s.currentModule from rfl, hev]
+        dsimp only
+        cases hwr : s.frame.regs.writeMany dsts defs with
+        | none =>
+          rw [show (drainState s pending w').frame.regs = s.frame.regs from rfl, hwr]
+        | some regs => rw [hwr] at hstuck; cases hstuck
+      | failed exc proc tr =>
+        rw [ho] at hstuck hev; dsimp only at hstuck ⊢
+        rw [show (drainState s pending w').currentModule = s.currentModule from rfl, hev]
+        dsimp only
+        cases fail with
+        | some pc =>
+          unfold FullMachine.jump at hstuck
+          by_cases hle : pc ≤ s.frame.point.pc <;> simp [hle, TracedStep.prepend] at hstuck
+        | none =>
+          simp only [FullMachine.State.raise] at hstuck ⊢
+          cases hu : FullMachine.unwind proc exc s.frame s.stack with
+          | next _ _ => simp [hu, TracedStep.prepend] at hstuck
+          | blocked _ _ => simp [hu, TracedStep.prepend] at hstuck
+          | done _ _ => simp [hu, TracedStep.prepend] at hstuck
+          | stuck =>
+            have huD := unwind_stuck_drain (pending := pending) (w' := w') hu
+            rw [show (drainState s pending w').frame = s.frame from rfl,
+                show (drainState s pending w').stack = s.stack from rfl]
+            simpa only [drainProc, TracedStep.prepend] using congrArg (TracedStep.prepend tr) huD
+  | jump pc =>
+    dsimp only [FullBeam.exec] at hstuck
+    unfold FullMachine.jump at hstuck
+    by_cases hle : pc ≤ s.frame.point.pc <;> simp [hle] at hstuck
+  | tryEnter _ _ =>
+    dsimp only [FullBeam.exec, FullMachine.pushHandler] at hstuck ⊢
+    exact hstuck
+  | tryEnd _ =>
+    dsimp only [FullBeam.exec, FullMachine.tryEnd, FullMachine.popHandler] at hstuck ⊢
+    exact hstuck
+  | tryCase _ =>
+    dsimp only [FullBeam.exec, FullMachine.tryCase] at hstuck ⊢
+    exact hstuck
+  | tryCaseEnd arg =>
+    dsimp only [FullBeam.exec] at hstuck ⊢
+    cases harg : arg.read s.frame.regs with
+    | none =>
+      have hargD : arg.read (drainState s pending w').frame.regs = none := harg
+      rw [hargD]
+    | some val =>
+      have hargD : arg.read (drainState s pending w').frame.regs = some val := harg
+      rw [harg] at hstuck; rw [hargD]; dsimp only at hstuck ⊢
+      unfold FullMachine.tryCaseEnd at hstuck ⊢
+      simp only [FullMachine.State.raise] at hstuck ⊢
+      exact unwind_stuck_drain (pending := pending) (w' := w') hstuck
+  | catchEnter _ _ =>
+    dsimp only [FullBeam.exec, FullMachine.pushHandler] at hstuck ⊢
+    exact hstuck
+  | catchEnd _ =>
+    dsimp only [FullBeam.exec, FullMachine.catchEnd] at hstuck ⊢
+    exact hstuck
+  | raise cls reason stacktrace =>
+    dsimp only [FullBeam.exec] at hstuck ⊢
+    cases hr : reason.read s.frame.regs with
+    | none =>
+      have hrD : reason.read (drainState s pending w').frame.regs = none := hr
+      rw [hrD]
+    | some rval =>
+      cases hs' : stacktrace.read s.frame.regs with
+      | none =>
+        have hrD : reason.read (drainState s pending w').frame.regs = some rval := hr
+        have hsD : stacktrace.read (drainState s pending w').frame.regs = none := hs'
+        rw [hrD, hsD]
+      | some sval =>
+        have hrD : reason.read (drainState s pending w').frame.regs = some rval := hr
+        have hsD : stacktrace.read (drainState s pending w').frame.regs = some sval := hs'
+        rw [hr, hs'] at hstuck; rw [hrD, hsD]; dsimp only at hstuck ⊢
+        exact unwind_stuck_drain (pending := pending) (w' := w') hstuck
+  | callLocal target args mode =>
+    dsimp only [FullBeam.exec] at hstuck ⊢
+    cases hargs : args.mapM (FullBeam.Src.read s.frame.regs) with
+    | none =>
+      have hargsD : args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = none := hargs
+      rw [hargsD]
+    | some vs =>
+      have hargsD : args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = some vs := hargs
+      rw [hargs] at hstuck; rw [hargsD]; dsimp only at hstuck ⊢
+      exact hstuck
+  | callExt m f args mode =>
+    dsimp only [FullBeam.exec] at hstuck ⊢
+    cases hargs : args.mapM (FullBeam.Src.read s.frame.regs) with
+    | none =>
+      have hargsD : args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = none := hargs
+      rw [hargsD]
+    | some vs =>
+      have hargsD : args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = some vs := hargs
+      rw [hargs] at hstuck; rw [hargsD]; dsimp only at hstuck ⊢
+      exact hcallStuck m f vs mode hstuck
+  | callFun funArg args mode =>
+    dsimp only [FullBeam.exec] at hstuck ⊢
+    cases hf : funArg.read s.frame.regs with
+    | none =>
+      have hfD : funArg.read (drainState s pending w').frame.regs = none := hf
+      rw [hfD]
+    | some fn =>
+      cases hargs : args.mapM (FullBeam.Src.read s.frame.regs) with
+      | none =>
+        have hfD : funArg.read (drainState s pending w').frame.regs = some fn := hf
+        have hargsD : args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = none := hargs
+        rw [hfD, hargsD]
+      | some vs =>
+        have hfD : funArg.read (drainState s pending w').frame.regs = some fn := hf
+        have hargsD : args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = some vs := hargs
+        rw [hf, hargs] at hstuck; rw [hfD, hargsD]; dsimp only at hstuck ⊢
+        exact hfunStuck fn vs mode hstuck
+  | apply modArg funArg args mode =>
+    dsimp only [FullBeam.exec] at hstuck ⊢
+    cases hm : modArg.read s.frame.regs with
+    | none =>
+      have hmD : modArg.read (drainState s pending w').frame.regs = none := hm
+      rw [hmD]
+    | some mv =>
+      cases hf : funArg.read s.frame.regs with
+      | none =>
+        have hmD : modArg.read (drainState s pending w').frame.regs = some mv := hm
+        have hfD : funArg.read (drainState s pending w').frame.regs = none := hf
+        rw [hmD, hfD]
+      | some fv =>
+        cases hargs : args.mapM (FullBeam.Src.read s.frame.regs) with
+        | none =>
+          have hmD : modArg.read (drainState s pending w').frame.regs = some mv := hm
+          have hfD : funArg.read (drainState s pending w').frame.regs = some fv := hf
+          have hargsD : args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = none := hargs
+          rw [hmD, hfD, hargsD]
+        | some vs =>
+          have hmD : modArg.read (drainState s pending w').frame.regs = some mv := hm
+          have hfD : funArg.read (drainState s pending w').frame.regs = some fv := hf
+          have hargsD : args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = some vs := hargs
+          rw [hm, hf, hargs] at hstuck; rw [hmD, hfD, hargsD]; dsimp only at hstuck ⊢
+          exact happlyStuck mv fv vs mode hstuck
+  | waitTimeout _ _ | wait _ | nifStart _ _ _ => exact hnw.elim
+  | redsCheck _ => simp [FullBeam.exec] at hstuck
+  | ret arg =>
+    dsimp only [FullBeam.exec] at hstuck ⊢
+    cases ha : arg.read s.frame.regs with
+    | none =>
+      have haD : arg.read (drainState s pending w').frame.regs = none := ha
+      rw [haD]
+    | some val =>
+      have haD : arg.read (drainState s pending w').frame.regs = some val := ha
+      rw [ha] at hstuck; rw [haD]; dsimp only at hstuck ⊢
+      exact returnValues_stuck_drain (pending := pending) (w' := w') hstuck
+
 end BeamcProofs.Top.CutEndToEndSync
