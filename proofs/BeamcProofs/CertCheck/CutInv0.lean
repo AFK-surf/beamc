@@ -927,8 +927,8 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
       BeamcProofs.CertCheck.SrcMustFacts.SizesSound ar4 st (fun ov => Es.val ov.val) stM.sizes.val) :
     Inv X entryCsr pin cm ma pw W c π 0 σs σt := by
   intro pi ci ar0 w0 tr hci hacc _ _ _ y psT lits ht fa huq _
-  obtain ⟨Zn, vn, npin, h1, h2, h3, h4, h5, h6, h7⟩ :=
+  obtain ⟨Zn, vn, npin, h1, h2, ⟨h3a, h3b, h3c, h3d, h3e, h3f, htvr⟩, h4, h5, h6, h7⟩ :=
     inv0_body hC R gcG srcStartBlock sd lift tpc sr pwT asp0 smSound pi ci ar0 w0 hci hacc y psT lits ht fa huq
-  exact ⟨Zn, vn, npin, h1, h2, h3, h4, h5, .inl h6, h7⟩
+  exact ⟨Zn, vn, npin, h1, h2, ⟨h3a, h3b, h3c, h3d, h3e, h3f⟩, h4, h5, .inl ⟨h6, htvr⟩, h7⟩
 
 end BeamcProofs.CertCheck.CutWalk
