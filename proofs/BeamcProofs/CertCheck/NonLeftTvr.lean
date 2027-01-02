@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.AliveCollect
 import BeamcProofs.CertCheck.CutInv
+import BeamcProofs.CertCheck.RetWord
 import BeamcProofs.CertCheck.TermsVal
 
 open Aeneas Std Result
@@ -579,6 +580,7 @@ theorem tgt_event_terms_val_origin (R : BeamcProofs.SsaSym.W.Reads)
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y (ar, st, cur, ev, false))
     (hte : certcheck_mach.path_check.tgt_event ar s st ps cur ev =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
+    (hnb : ∀ c, ev ≠ .Bad c)
     (hMvY : ∀ m ∈ y.2.1.moved.val, m.1.val ≤ y.2.1.epoch.val)
     (bm : BeamcProofs.CertCheck.SegStep.BelowM (y.1, y.2.1))
     (hno2 : ar2.overflow = false)
@@ -595,7 +597,7 @@ theorem tgt_event_terms_val_origin (R : BeamcProofs.SsaSym.W.Reads)
     (w ∈ st.terms.val ∧ ar.nodes.val[w.val]? = some (.Val v)) ∨
       ∃ bar ∈ ps1.bars.val, w ∈ bar.results.val := by
   cases ev with
-  | Bad c => simp [certcheck_mach.path_check.tgt_event] at hte
+  | Bad c => exact (hnb c rfl).elim
   | Fails step fails failed =>
     unfold certcheck_mach.path_check.tgt_event at hte
     simp only at hte
@@ -608,7 +610,8 @@ theorem tgt_event_terms_val_origin (R : BeamcProofs.SsaSym.W.Reads)
       exact absurd e.1.1 (by simp [certcheck.CC_END, opt_verify.VALID])
     · have e := Result.ok_injective hte
       simp only [Prod.mk.injEq] at e
-      exact .inl ⟨by rw [← e.2.2.1]; exact hw, by rw [← e.2.1]; exact hval⟩
+      obtain ⟨-, rfl, rfl, -⟩ := e
+      exact .inl ⟨hw, hval⟩
   | End => simp [certcheck_mach.path_check.tgt_event] at hte
   | Branch cond ch tgt =>
     unfold certcheck_mach.path_check.tgt_event at hte
@@ -617,7 +620,8 @@ theorem tgt_event_terms_val_origin (R : BeamcProofs.SsaSym.W.Reads)
     obtain ⟨_, -, hte⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hte
     have e := Result.ok_injective hte
     simp only [Prod.mk.injEq] at e
-    exact .inl ⟨by rw [← e.2.2.1]; exact hw, by rw [← e.2.1]; exact hval⟩
+    obtain ⟨-, rfl, rfl, -⟩ := e
+    exact .inl ⟨hw, hval⟩
   | Gc k =>
     obtain ⟨har, hst⟩ := tgt_event_gc_eq hte
     exact .inl ⟨by rwa [← hst], by rwa [← har]⟩
