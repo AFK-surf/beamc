@@ -316,8 +316,8 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         have e0 := Option.some.inj hhead
         rw [e0] at h2
         rcases B.row with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> exact absurd h2 (by decide))
-      (fun e => absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_START; decide))
-      (fun e => absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_MATCH; decide))
+      (fun e => absurd (e.symm.trans hopE) (by unfold mach_verify.segprod.B_BS_START; decide))
+      (fun e => absurd (e.symm.trans hopE) (by unfold mach_verify.segprod.B_BS_MATCH; decide))
       (fun e => absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide))
       hb seenA fa nnv
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) (by rw [eA]; exact hnc) hres nn
@@ -528,8 +528,8 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
         have e0 := Option.some.inj hhead
         rw [e0] at h2
         rcases B.row with h | h | h | h <;> (rw [h] at h2; exact absurd h2 (by decide)))
-      (fun e => absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_START; decide))
-      (fun e => absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_PRIM mach_verify.segprod.B_BS_MATCH; decide))
+      (fun e => absurd (e.symm.trans hopE) (by unfold mach_verify.segprod.B_BS_START; decide))
+      (fun e => absurd (e.symm.trans hopE) (by unfold mach_verify.segprod.B_BS_MATCH; decide))
       (fun e => absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide))
       hb seenA fa nnv
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8)
