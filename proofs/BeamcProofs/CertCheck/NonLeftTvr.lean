@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.AliveCollect
 import BeamcProofs.CertCheck.CutInv
 import BeamcProofs.CertCheck.RetWord
+import BeamcProofs.CertCheck.SrcProjSound
 import BeamcProofs.CertCheck.TermsVal
 
 open Aeneas Std Result
@@ -939,5 +940,31 @@ theorem walkRun_terms_val_origin (R : BeamcProofs.SsaSym.W.Reads)
       · exact .inl hp
       · exact .inr ⟨bar, hbars bar hb, hr⟩
     · exact .inr ⟨bar, hb, hr⟩
+
+/-- Every `q ∈ src_projs` at a collecting barrier step (`step ≠ NONE32`) has `q.obj` equal to an
+operand of a `TupleGet` / `ConsHead` / `ConsTail` instruction, so `RawFlow.uses` guarantees
+`¬ RawId f q.obj`. -/
+theorem src_projs_obj_not_raw {f : BeamcCore.Opt.ssa.SsaFunction}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {px : BeamcCore.Opt.certfmt.PathExt}
+    {sp : alloc.vec.Vec certcheck_mach.path_check.SrcProj} {step ss0 : Std.U32}
+    (hsp : certcheck_mach.path_check.src_projs f pc px = ok sp)
+    (hstep : step ≠ ssa_sym.sym.NONE)
+    (huniq : ∀ pr ∈ px.pairs.val, pr.1 = step → pr.2 = ss0)
+    (rf : BeamcProofs.SsaSym.Ext.RawFlow f)
+    {q : certcheck_mach.path_check.SrcProj} (hq : q ∈ sp.val) (hat : q.at = step) :
+    ¬ BeamcProofs.SsaSym.Ext.RawId f q.obj := by
+  obtain ⟨-, -, -, rows, -, -, -, -, hlen, hidx, -⟩ :=
+    BeamcProofs.CertCheck.SrcProjSound.src_projs_step_seq hsp hstep huniq
+  have hmem : q ∈ sp.val.filter (fun p => p.at == step) :=
+    List.mem_filter.mpr ⟨hq, by simpa using hat⟩
+  obtain ⟨idx, hget⟩ := List.mem_iff_getElem?.mp hmem
+  have hlt : idx < rows.length := by
+    rw [← hlen]; exact (List.getElem?_eq_some_iff.mp hget).1
+  obtain ⟨p, -, _, _, sb, ins, hp, -, hsb, hins, hpm⟩ := hidx idx hlt
+  rw [hget] at hp; cases hp
+  have hmem_sb : sb ∈ f.blocks.val := List.mem_of_getElem? hsb
+  have hmem_ins : ins ∈ sb.instrs.val := List.mem_of_getElem? hins
+  cases hpm <;>
+    exact rf.uses sb hmem_sb _ hmem_ins q.obj (by simp [BeamcProofs.SsaSym.Ext.symOperands])
 
 end BeamcProofs.CertCheck.CutWalk
