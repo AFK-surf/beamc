@@ -708,8 +708,8 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   have hins' := hins
   rw [hse, hke, hi1] at hins'
   obtain rfl := Option.some.inj hins'
-  have tkE := tk.resolve_right fun ⟨_, _, _, _, _, _, _, hkey', _, _, hor'⟩ => by
-    have hk_or : key.1 = certcheck_mach.path_check.B_PRIM ∨ key.1 = certcheck_mach.path_check.B_BS_START := by
+  have tkE := tk.resolve_right fun ⟨_, _, key', _, _, _, _, hkey', _, _, hor'⟩ => by
+    have hk_or : key'.1 = certcheck_mach.path_check.B_PRIM ∨ key'.1 = certcheck_mach.path_check.B_BS_START := by
       rcases hor' with ⟨his', -⟩ | ⟨his', -⟩
       · unfold certcheck_mach.path_check.is_prim_branch_only at his'
         split at his'
