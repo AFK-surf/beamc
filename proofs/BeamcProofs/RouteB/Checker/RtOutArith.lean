@@ -289,28 +289,39 @@ theorem not_localCheck_of_arithWindow {P : WProg World} {g : Nat} {pos q : Usize
     (hw : ArithWindow (P.W g).mf.ops.val (P.W g).p0.ri.cret pos.val q.val l)
     (hprop : mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l = ok true) :
     ¬ LocalCheck P g pos.val := by
-  rintro ⟨q', l', -, -, hj2, hnp⟩
-  obtain ⟨i0, r, imm, start, hle, loads, hcmp, -, hjcc⟩ := hw
-  rcases start with ⟨hi0, -⟩ | ⟨hi0, hm⟩
-  · by_cases hlen : q.val = pos.val + 2
-    · rw [hlen] at hjcc
-      rw [hjcc] at hj2
-      cases hj2
-      exact hnp hprop
-    · by_cases hlen3 : q.val = pos.val + 3
+  rintro (⟨q', l', -, -, hj2, hnp⟩ | ⟨_, _, l_chk, _, _, -, ho1, -, -, -, -⟩)
+  · obtain ⟨i0, r, imm, start, hle, loads, hcmp, -, hjcc⟩ := hw
+    rcases start with ⟨hi0, -⟩ | ⟨hi0, hm⟩
+    · by_cases hlen : q.val = pos.val + 2
+      · rw [hlen] at hjcc
+        rw [hjcc] at hj2
+        cases hj2
+        exact hnp hprop
+      · by_cases hlen3 : q.val = pos.val + 3
+        · rw [show q.val - 1 = pos.val + 2 by omega] at hcmp
+          rw [hcmp] at hj2
+          cases hj2
+        · obtain ⟨d, b, o, ho, -⟩ := loads (pos.val + 2) (by omega) (by omega)
+          rw [ho] at hj2
+          cases hj2
+    · by_cases hlen : q.val = pos.val + 3
       · rw [show q.val - 1 = pos.val + 2 by omega] at hcmp
         rw [hcmp] at hj2
         cases hj2
       · obtain ⟨d, b, o, ho, -⟩ := loads (pos.val + 2) (by omega) (by omega)
         rw [ho] at hj2
         cases hj2
-  · by_cases hlen : q.val = pos.val + 3
-    · rw [show q.val - 1 = pos.val + 2 by omega] at hcmp
-      rw [hcmp] at hj2
-      cases hj2
-    · obtain ⟨d, b, o, ho, -⟩ := loads (pos.val + 2) (by omega) (by omega)
-      rw [ho] at hj2
-      cases hj2
+  · obtain ⟨i0, r, imm, start, hle, loads, hcmp, -, -⟩ := hw
+    rcases start with ⟨hi0, -⟩ | ⟨_, hm⟩
+    · by_cases hlen : q.val = pos.val + 2
+      · rw [show q.val - 1 = pos.val + 1 by omega] at hcmp
+        rw [hcmp] at ho1
+        cases ho1
+      · obtain ⟨d, b, o, ho, -⟩ := loads (pos.val + 1) (by omega) (by omega)
+        rw [ho] at ho1
+        cases ho1
+    · rw [hm] at ho1
+      cases ho1
 
 /-- The producer's step at `CallRt BifAdd` / `BifSub`: a single `Barrier B_ADD/B_SUB [] [a, b, sp] []` step
 from `arith_call`. -/
