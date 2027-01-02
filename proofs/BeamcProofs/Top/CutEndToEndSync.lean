@@ -6730,7 +6730,7 @@ theorem invokeResolved_done_drain_of_bif
           cases hst : s.stack <;> simp [hst] at hdone
         | keepMany =>
           simp only [FullMachine.returnCall, TracedStep.prepend] at hdone ⊢
-          cases hst : s.stack <;> simp [hst] at hdone
+          cases hst : s.stack <;> simp [hst, drainState, FullMachine.returnValue, FullMachine.returnValues] at hdone ⊢
       | raised exc =>
         simp only [FullMachine.State.raise, TracedStep.prepend] at hdone ⊢
         cases hres : FullMachine.unwind proc exc s.frame s.stack with
@@ -6741,7 +6741,9 @@ theorem invokeResolved_done_drain_of_bif
           have hresD := unwind_done_drain (pending := pending) (w' := w') hres
           rw [hres] at hdone
           rw [show { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } =
-            drainProc proc pending w' from rfl, hresD]
+            drainProc proc pending w' from rfl]
+          dsimp only [drainState]
+          rw [hresD]
           exact hdone
 
 end BeamcProofs.Top.CutEndToEndSync
