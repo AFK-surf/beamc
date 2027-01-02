@@ -3335,44 +3335,38 @@ theorem bind_params_src_projs {f : BeamcCore.Opt.ssa.SsaFunction}
   unfold certcheck_mach.path_check.bind_params at h
   obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  dsimp only at h
   split at h
-  · obtain ⟨⟨_, ps1⟩, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  · ok_inj h; cases h.1
+  · obtain ⟨ps1, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     rw [← e.2]
     unfold certcheck_mach.path_check.bind_params_loop at hl
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun x : certcheck_mach.path_check.P × Std.Usize => x.1.src_projs = ps.src_projs)
-      (fun y : Bool × certcheck_mach.path_check.P => y.2.src_projs = ps.src_projs)
-      ?_ ?_ (ps, 0#usize) (true, ps1) rfl hl
+      (fun y : certcheck_mach.path_check.P => y.src_projs = ps.src_projs)
+      ?_ ?_ (ps, 0#usize) ps1 rfl hl
     · rintro ⟨p, q⟩ x' inv step
       unfold certcheck_mach.path_check.bind_params_loop.body at step; dsimp only at step
       split at step
       · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        split at step
-        · cases Result.ok_injective step
-        · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-          obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-          obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-          obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-          have e := ControlFlow.cont.inj (Result.ok_injective step)
-          rw [← e]; exact inv
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        have e := ControlFlow.cont.inj (Result.ok_injective step)
+        rw [← e]; exact inv
       · cases Result.ok_injective step
     · rintro ⟨p, q⟩ y inv step
       unfold certcheck_mach.path_check.bind_params_loop.body at step; dsimp only at step
       split at step
       · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        split at step
-        · have e := ControlFlow.done.inj (Result.ok_injective step)
-          rw [← e]; exact inv
-        · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-          obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-          obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-          obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-          cases Result.ok_injective step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
       · have e := ControlFlow.done.inj (Result.ok_injective step)
         rw [← e]; exact inv
-  · ok_inj h; cases h.1
 
 /-- `prim_bo_row` returning `Next` (with `takes = false`) preserves `ps.src_projs`. -/
 theorem prim_bo_row_src_projs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
