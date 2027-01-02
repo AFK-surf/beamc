@@ -418,15 +418,12 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
         site := fun _ => StepSites.site_of_run (P := selfProg τ) x86 cs.run cs.step (S1.fn g hg).table hf
           (here k.1 hin run).frames
         nlc := fun _ q f n at_ => by
-          have hopP : P.prog.opAt g q = some (.CallFunc f n) := by
-            have := at_.2.1; rw [hf] at this; exact this
-          have hlt : q < (P.W g).mf.ops.val.length := by
-            have := hopP; unfold MachEv.Prog.opAt at this
-            rw [(S0.fn g hg).table.code] at this
-            exact (List.getElem?_eq_some_iff.mp this).1
-          have hbnd : q ≤ Usize.max := Nat.le_trans (Nat.le_of_lt hlt) (by
-            have := (P.W g).mf.ops.property; omega)
-          exact (noLocal g hg ⟨q, hbnd⟩).1 ⟨f, n, hopP⟩
+          obtain ⟨_, cl, _, -, hpos, hcop, -, -⟩ := at_.2
+          have hopP : P.prog.opAt g cl.pos.val = some (.CallFunc f n) := by
+            simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
+            exact hcop ▸ cl.atOp
+          rw [← hpos]
+          exact (noLocal g hg cl.pos).1 ⟨f, n, hopP⟩
         resume := by
           have safeC : SafeCalls (selfProg τ) g := by
             intro q f n hq nt e
