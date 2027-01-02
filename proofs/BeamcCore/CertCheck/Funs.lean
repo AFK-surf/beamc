@@ -94980,6 +94980,78 @@ def certcheck_mach.path_check.tgt_event
     ok ((opt_verify.VALID, some e), ar, st, ps, cur)
   | certcheck_mach.Ev.Bad x => ok ((x, none), ar, st, ps, cur)
 
+/-- [beamc_core::certcheck_mach::path_check::src_projs_start_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.src_projs_start_ok_loop.body
+  (ps : certcheck_mach.path_check.P) (start_rd : Slice Bool) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize Bool)
+  := do
+  let i1 := alloc.vec.Vec.len ps.src_projs
+  if i < i1
+  then
+    let p ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        certcheck_mach.path_check.SrcProj) ps.src_projs i
+    if p.at != ssa_sym.sym.NONE
+    then
+      let u ← lift (UScalar.cast .Usize p.obj)
+      let i2 := Slice.len start_rd
+      if u < i2
+      then
+        let b ← Slice.index_usize start_rd u
+        if b
+        then
+          let i3 := alloc.vec.Vec.len ps.env
+          if u >= i3
+          then ok (done false)
+          else
+            let i4 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U32) ps.env u
+            if i4 != ssa_sym.sym.NONE
+            then ok (done false)
+            else
+              let i5 := alloc.vec.Vec.len ps.readable
+              if u >= i5
+              then ok (done false)
+              else
+                let b1 ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    Bool) ps.readable u
+                if b1
+                then let i6 ← i + 1#usize
+                     ok (cont i6)
+                else ok (done false)
+        else let i3 ← i + 1#usize
+             ok (cont i3)
+      else let i3 ← i + 1#usize
+           ok (cont i3)
+    else let i2 ← i + 1#usize
+         ok (cont i2)
+  else ok (done true)
+
+/-- [beamc_core::certcheck_mach::path_check::src_projs_start_ok]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.src_projs_start_ok_loop
+  (ps : certcheck_mach.path_check.P) (start_rd : Slice Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun i1 => certcheck_mach.path_check.src_projs_start_ok_loop.body ps
+      start_rd i1)
+    i
+
+/-- [beamc_core::certcheck_mach::path_check::src_projs_start_ok]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.path_check.src_projs_start_ok
+  (ps : certcheck_mach.path_check.P) (start_rd : Slice Bool) :
+  Result Bool
+  := do
+  certcheck_mach.path_check.src_projs_start_ok_loop ps start_rd 0#usize
+
 /-- [beamc_core::certcheck_mach::path_check::row_closes_proj]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.row_closes_proj
@@ -97481,6 +97553,7 @@ def certcheck_mach.path_check.path
           mach := mc,
           mach_locs := v8
         } v14
+    let start_rd ← alloc.vec.CloneVec.clone core.clone.CloneBool v15
     let ci1 ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
         BeamcCore.Opt.opt_verify.cut.CutInv) cert.cut.inv ci
@@ -97616,63 +97689,110 @@ def certcheck_mach.path_check.path
                 if ps2.next_pair != i11
                 then ok (certcheck.CC_SYNC, ar10, work3)
                 else
-                  match «end» with
-                  | none => ok (certcheck.CC_END, ar10, work3)
-                  | some se =>
-                    match se with
-                    | opt_verify.seg.SegEnd.Edge block _ =>
-                      let s4 := alloc.vec.Vec.deref cert.cut.cuts
-                      let ec ← opt_verify.cut.find_cut s4 block
-                      if ec = ssa_sym.sym.NONE
-                      then ok (certcheck.CC_END, ar10, work3)
-                      else
-                        match pc1.end with
-                        | BeamcCore.Opt.opt_verify.cut.PathEnd.Block b =>
-                          let i12 ← lift (UScalar.cast .Usize ec)
-                          let (_, i13) ←
-                            alloc.vec.Vec.index
-                              (core.slice.index.SliceIndexUsizeSlice (Std.U32
-                              × Std.U32)) cert.cut.cuts i12
-                          if i13 != b
-                          then ok (certcheck.CC_END, ar10, work3)
-                          else
-                            if t != b
+                  let s4 := alloc.vec.Vec.deref start_rd
+                  let b ← certcheck_mach.path_check.src_projs_start_ok ps2 s4
+                  if b
+                  then
+                    match «end» with
+                    | none => ok (certcheck.CC_END, ar10, work3)
+                    | some se =>
+                      match se with
+                      | opt_verify.seg.SegEnd.Edge block _ =>
+                        let s5 := alloc.vec.Vec.deref cert.cut.cuts
+                        let ec ← opt_verify.cut.find_cut s5 block
+                        if ec = ssa_sym.sym.NONE
+                        then ok (certcheck.CC_END, ar10, work3)
+                        else
+                          match pc1.end with
+                          | BeamcCore.Opt.opt_verify.cut.PathEnd.Block b1 =>
+                            let i12 ← lift (UScalar.cast .Usize ec)
+                            let (_, i13) ←
+                              alloc.vec.Vec.index
+                                (core.slice.index.SliceIndexUsizeSlice (Std.U32
+                                × Std.U32)) cert.cut.cuts i12
+                            if i13 != b1
                             then ok (certcheck.CC_END, ar10, work3)
                             else
-                              let b1 ← alloc.vec.Vec.is_empty pc1.f_blocks
-                              if b1
-                              then
-                                let i14 ← lift (UScalar.cast .Usize ec)
-                                let i15 ←
-                                  alloc.vec.Vec.index
-                                    (core.slice.index.SliceIndexUsizeSlice
-                                    Std.U32) cert.cut_rank i14
-                                let i16 ←
-                                  alloc.vec.Vec.index
-                                    (core.slice.index.SliceIndexUsizeSlice
-                                    Std.U32) cert.cut_rank ci
-                                if i15 >= i16
-                                then ok (certcheck.CC_RANK, ar10, work3)
+                              if t != b1
+                              then ok (certcheck.CC_END, ar10, work3)
+                              else
+                                let b2 ← alloc.vec.Vec.is_empty pc1.f_blocks
+                                if b2
+                                then
+                                  let i14 ← lift (UScalar.cast .Usize ec)
+                                  let i15 ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexUsizeSlice
+                                      Std.U32) cert.cut_rank i14
+                                  let i16 ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexUsizeSlice
+                                      Std.U32) cert.cut_rank ci
+                                  if i15 >= i16
+                                  then ok (certcheck.CC_RANK, ar10, work3)
+                                  else
+                                    let i17 ← lift (UScalar.cast .Usize b1)
+                                    let sb ←
+                                      alloc.vec.Vec.index
+                                        (core.slice.index.SliceIndexUsizeSlice
+                                        BeamcCore.Opt.ssa.SsaBlock) f.blocks i17
+                                    let i18 := alloc.vec.Vec.len sb.params
+                                    let i19 := alloc.vec.Vec.len a
+                                    if i18 != i19
+                                    then ok (certcheck.CC_END, ar10, work3)
+                                    else
+                                      let v21 ←
+                                        certcheck_mach.path_check.path_loop2
+                                          ps2.env a sb.params 0#usize
+                                      let i20 ← lift (UScalar.cast .Usize ec)
+                                      let ek ←
+                                        alloc.vec.Vec.index
+                                          (core.slice.index.SliceIndexUsizeSlice
+                                          BeamcCore.Opt.certfmt.ContractExt) cert.contracts
+                                          i20
+                                      certcheck_mach.path_check.path_loop3 ar10
+                                        f.id f.mod_atom f.fun_atom f.arity
+                                        f.conv f.param_types f.ret_types
+                                        f.blocks f.val_types work3 st8.regs
+                                        st8.flags st8.mem st8.epoch
+                                        st8.epoch_regs st8.stack_lo
+                                        st8.stack_hi st8.terms st8.unboxed
+                                        st8.raw st8.tags st8.sizes st8.heap_reg
+                                        st8.heap0 st8.room st8.csr_homes
+                                        st8.mem_facts st8.moved st8.past
+                                        st8.ctx_slots st8.ctx_rem_bounds v21
+                                        ps2.readable ps2.lits ps2.lit_at
+                                        ps2.lits_ep ps2.bars ps2.next_bar
+                                        ps2.next_pair ps2.next_dec ps2.step
+                                        ps2.epoch ps2.bifs ps2.mem ps2.heap
+                                        ps2.heap0 ps2.room ps2.bar_res
+                                        ps2.decided ps2.term_res ps2.gc_epochs
+                                        ps2.stack_lo ps2.stack_hi ps2.alive
+                                        ps2.moved ps2.past ps2.seed
+                                        ps2.lit_tuples ps2.src_projs
+                                        ps2.src_proj_words ek
+                                        (alloc.vec.Vec.new (Std.U32 ×
+                                        Std.U32)) opt_verify.VALID 0#usize
                                 else
-                                  let i17 ← lift (UScalar.cast .Usize b)
+                                  let i14 ← lift (UScalar.cast .Usize b1)
                                   let sb ←
                                     alloc.vec.Vec.index
                                       (core.slice.index.SliceIndexUsizeSlice
-                                      BeamcCore.Opt.ssa.SsaBlock) f.blocks i17
-                                  let i18 := alloc.vec.Vec.len sb.params
-                                  let i19 := alloc.vec.Vec.len a
-                                  if i18 != i19
+                                      BeamcCore.Opt.ssa.SsaBlock) f.blocks i14
+                                  let i15 := alloc.vec.Vec.len sb.params
+                                  let i16 := alloc.vec.Vec.len a
+                                  if i15 != i16
                                   then ok (certcheck.CC_END, ar10, work3)
                                   else
                                     let v21 ←
-                                      certcheck_mach.path_check.path_loop2
+                                      certcheck_mach.path_check.path_loop4
                                         ps2.env a sb.params 0#usize
-                                    let i20 ← lift (UScalar.cast .Usize ec)
+                                    let i17 ← lift (UScalar.cast .Usize ec)
                                     let ek ←
                                       alloc.vec.Vec.index
                                         (core.slice.index.SliceIndexUsizeSlice
-                                        BeamcCore.Opt.certfmt.ContractExt) cert.contracts i20
-                                    certcheck_mach.path_check.path_loop3 ar10
+                                        BeamcCore.Opt.certfmt.ContractExt) cert.contracts i17
+                                    certcheck_mach.path_check.path_loop5 ar10
                                       f.id f.mod_atom f.fun_atom f.arity
                                       f.conv f.param_types f.ret_types
                                       f.blocks f.val_types work3 st8.regs
@@ -97694,60 +97814,21 @@ def certcheck_mach.path_check.path
                                       ps2.src_projs ps2.src_proj_words ek
                                       (alloc.vec.Vec.new (Std.U32 × Std.U32))
                                       opt_verify.VALID 0#usize
-                              else
-                                let i14 ← lift (UScalar.cast .Usize b)
-                                let sb ←
-                                  alloc.vec.Vec.index
-                                    (core.slice.index.SliceIndexUsizeSlice
-                                    BeamcCore.Opt.ssa.SsaBlock) f.blocks i14
-                                let i15 := alloc.vec.Vec.len sb.params
-                                let i16 := alloc.vec.Vec.len a
-                                if i15 != i16
-                                then ok (certcheck.CC_END, ar10, work3)
-                                else
-                                  let v21 ←
-                                    certcheck_mach.path_check.path_loop4
-                                      ps2.env a sb.params 0#usize
-                                  let i17 ← lift (UScalar.cast .Usize ec)
-                                  let ek ←
-                                    alloc.vec.Vec.index
-                                      (core.slice.index.SliceIndexUsizeSlice
-                                      BeamcCore.Opt.certfmt.ContractExt) cert.contracts i17
-                                  certcheck_mach.path_check.path_loop5 ar10
-                                    f.id f.mod_atom f.fun_atom f.arity
-                                    f.conv f.param_types f.ret_types
-                                    f.blocks f.val_types work3 st8.regs
-                                    st8.flags st8.mem st8.epoch st8.epoch_regs
-                                    st8.stack_lo st8.stack_hi st8.terms
-                                    st8.unboxed st8.raw st8.tags st8.sizes
-                                    st8.heap_reg st8.heap0 st8.room
-                                    st8.csr_homes st8.mem_facts st8.moved
-                                    st8.past st8.ctx_slots st8.ctx_rem_bounds
-                                    v21 ps2.readable ps2.lits ps2.lit_at
-                                    ps2.lits_ep ps2.bars ps2.next_bar
-                                    ps2.next_pair ps2.next_dec ps2.step
-                                    ps2.epoch ps2.bifs ps2.mem ps2.heap
-                                    ps2.heap0 ps2.room ps2.bar_res ps2.decided
-                                    ps2.term_res ps2.gc_epochs ps2.stack_lo
-                                    ps2.stack_hi ps2.alive ps2.moved
-                                    ps2.past ps2.seed ps2.lit_tuples
-                                    ps2.src_projs ps2.src_proj_words ek
-                                    (alloc.vec.Vec.new (Std.U32 × Std.U32))
-                                    opt_verify.VALID 0#usize
-                        | BeamcCore.Opt.opt_verify.cut.PathEnd.SelfTail =>
-                          ok (certcheck.CC_END, ar10, work3)
-                        | BeamcCore.Opt.opt_verify.cut.PathEnd.Exit =>
-                          ok (certcheck.CC_END, ar10, work3)
-                        | BeamcCore.Opt.opt_verify.cut.PathEnd.Infeasible =>
-                          ok (certcheck.CC_END, ar10, work3)
-                    | opt_verify.seg.SegEnd.Return _ =>
-                      ok (certcheck.CC_END, ar10, work3)
-                    | opt_verify.seg.SegEnd.TailCall _ _ _ =>
-                      ok (certcheck.CC_END, ar10, work3)
-                    | opt_verify.seg.SegEnd.Raise _ _ =>
-                      ok (certcheck.CC_END, ar10, work3)
-                    | opt_verify.seg.SegEnd.Unreachable =>
-                      ok (certcheck.CC_END, ar10, work3)
+                          | BeamcCore.Opt.opt_verify.cut.PathEnd.SelfTail =>
+                            ok (certcheck.CC_END, ar10, work3)
+                          | BeamcCore.Opt.opt_verify.cut.PathEnd.Exit =>
+                            ok (certcheck.CC_END, ar10, work3)
+                          | BeamcCore.Opt.opt_verify.cut.PathEnd.Infeasible =>
+                            ok (certcheck.CC_END, ar10, work3)
+                      | opt_verify.seg.SegEnd.Return _ =>
+                        ok (certcheck.CC_END, ar10, work3)
+                      | opt_verify.seg.SegEnd.TailCall _ _ _ =>
+                        ok (certcheck.CC_END, ar10, work3)
+                      | opt_verify.seg.SegEnd.Raise _ _ =>
+                        ok (certcheck.CC_END, ar10, work3)
+                      | opt_verify.seg.SegEnd.Unreachable =>
+                        ok (certcheck.CC_END, ar10, work3)
+                  else ok (certcheck.CC_SYNC, ar10, work3)
           | certcheck_mach.path_check.SrcOut.Exit t =>
             let i9 := alloc.vec.Vec.len ps2.bars
             if ps2.next_bar != i9
@@ -97761,17 +97842,22 @@ def certcheck_mach.path_check.path
                 if ps2.next_pair != i11
                 then ok (certcheck.CC_SYNC, ar10, work3)
                 else
-                  match «end» with
-                  | none => ok (certcheck.CC_END, ar10, work3)
-                  | some e =>
-                    let (c, ar11, work4) ←
-                      certcheck_mach.path_check.exit_ok ar10 ps2 t e work3
-                    if c = opt_verify.VALID
-                    then
-                      let (c1, ar12, _) ←
-                        certcheck_mach.path_check.csr_exit_ok ar11 st8 t
-                      ok (c1, ar12, work4)
-                    else ok (c, ar11, work4)
+                  let s4 := alloc.vec.Vec.deref start_rd
+                  let b ← certcheck_mach.path_check.src_projs_start_ok ps2 s4
+                  if b
+                  then
+                    match «end» with
+                    | none => ok (certcheck.CC_END, ar10, work3)
+                    | some e =>
+                      let (c, ar11, work4) ←
+                        certcheck_mach.path_check.exit_ok ar10 ps2 t e work3
+                      if c = opt_verify.VALID
+                      then
+                        let (c1, ar12, _) ←
+                          certcheck_mach.path_check.csr_exit_ok ar11 st8 t
+                        ok (c1, ar12, work4)
+                      else ok (c, ar11, work4)
+                  else ok (certcheck.CC_SYNC, ar10, work3)
           | certcheck_mach.path_check.SrcOut.Raise «class» reason =>
             let i9 := alloc.vec.Vec.len ps2.bars
             if ps2.next_bar != i9
@@ -97785,18 +97871,23 @@ def certcheck_mach.path_check.path
                 if ps2.next_pair != i11
                 then ok (certcheck.CC_SYNC, ar10, work3)
                 else
-                  match «end» with
-                  | none => ok (certcheck.CC_END, ar10, work3)
-                  | some e =>
-                    let (c, ar11, work4) ←
-                      certcheck_mach.path_check.raise_ok ar10 ps2 «class»
-                        reason e work3
-                    if c = opt_verify.VALID
-                    then
-                      let c1 ←
-                        certcheck_mach.path_check.csr_raise_ok ar11 st8
-                      ok (c1, ar11, work4)
-                    else ok (c, ar11, work4)
+                  let s4 := alloc.vec.Vec.deref start_rd
+                  let b ← certcheck_mach.path_check.src_projs_start_ok ps2 s4
+                  if b
+                  then
+                    match «end» with
+                    | none => ok (certcheck.CC_END, ar10, work3)
+                    | some e =>
+                      let (c, ar11, work4) ←
+                        certcheck_mach.path_check.raise_ok ar10 ps2 «class»
+                          reason e work3
+                      if c = opt_verify.VALID
+                      then
+                        let c1 ←
+                          certcheck_mach.path_check.csr_raise_ok ar11 st8
+                        ok (c1, ar11, work4)
+                      else ok (c, ar11, work4)
+                  else ok (certcheck.CC_SYNC, ar10, work3)
           | certcheck_mach.path_check.SrcOut.Bad x => ok (x, ar10, work3)
 
 /-- [beamc_core::certcheck_mach::path_check::path_code]:
