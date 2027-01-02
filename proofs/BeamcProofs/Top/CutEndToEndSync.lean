@@ -6680,4 +6680,68 @@ theorem returnValues_stuck_drain
     cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) vs <;>
       simp [drainState, hw] at hstuck ⊢
 
+/-- `FullMachine.invokeResolved` returning `.done` is preserved identically under `drainState`
+whenever any `.builtin` `callBif` commutes with `drainProc`. -/
+theorem invokeResolved_done_drain_of_bif
+    {runtime : Runtime World} {exports : FullMachine.Exports}
+    {s : FullMachine.State World} {modAtom funAtom : Nat}
+    {args : List FullVal} {mode : FullMachine.CallMode} {ev : Trace} {final : Final}
+    {pending : List (Bool × FullVal)} {w' : World}
+    (hbif : ∀ (out : Spec.BifOutcome) (proc : Process World) (tr : Trace),
+      exports modAtom funAtom args.length = .builtin →
+      runtime.callBif s.process s.currentModule modAtom funAtom args = (out, proc, tr) →
+      runtime.callBif (drainState s pending w').process s.currentModule modAtom funAtom args =
+        (out, { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending }, tr))
+    (hdone : FullMachine.invokeResolved runtime exports s modAtom funAtom args mode = .done ev final) :
+    FullMachine.invokeResolved runtime exports (drainState s pending w')
+      modAtom funAtom args mode = .done ev final := by
+  unfold FullMachine.invokeResolved at hdone ⊢
+  cases hexp : exports modAtom funAtom args.length with
+  | function pc =>
+    simp only [hexp, FullMachine.enterCall, drainState] at hdone ⊢
+    cases mode <;> simp at hdone <;>
+      (cases hst : s.stack <;> simp [hst] at hdone)
+  | undefined =>
+    simp only [hexp, FullMachine.State.raise] at hdone ⊢
+    exact unwind_done_drain hdone
+  | builtin =>
+    simp only [hexp, show (drainState s pending w').currentModule = s.currentModule from rfl] at hdone ⊢
+    cases hc : runtime.callBif s.process s.currentModule modAtom funAtom args with
+    | mk out rest =>
+      rcases rest with ⟨proc, tr⟩
+      have hcD := hbif out proc tr hexp hc
+      rw [hc] at hdone
+      rw [hcD]
+      dsimp only at hdone ⊢
+      cases out with
+      | returned val =>
+        cases mode with
+        | tail =>
+          simp only [FullMachine.returnCall, FullMachine.returnValue] at hdone ⊢
+          cases hst : s.stack with
+          | nil =>
+            simpa [FullMachine.returnValues, hst, TracedStep.prepend, drainState, drainProc] using hdone
+          | cons cont rest =>
+            simp only [FullMachine.returnValues, hst, TracedStep.prepend, drainState] at hdone ⊢
+            cases hw : cont.frame.regs.writeMany (cont.workerDsts.getD [cont.dst]) [val] <;>
+              simp [hw] at hdone
+        | keep =>
+          simp only [FullMachine.returnCall, TracedStep.prepend] at hdone ⊢
+          cases hst : s.stack <;> simp [hst] at hdone
+        | keepMany =>
+          simp only [FullMachine.returnCall, TracedStep.prepend] at hdone ⊢
+          cases hst : s.stack <;> simp [hst] at hdone
+      | raised exc =>
+        simp only [FullMachine.State.raise, TracedStep.prepend] at hdone ⊢
+        cases hres : FullMachine.unwind proc exc s.frame s.stack with
+        | next ev' s' => simp [hres] at hdone
+        | blocked ev' s' => simp [hres] at hdone
+        | stuck => simp [hres] at hdone
+        | done ev' final' =>
+          have hresD := unwind_done_drain (pending := pending) (w' := w') hres
+          rw [hres] at hdone
+          rw [show { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } =
+            drainProc proc pending w' from rfl, hresD]
+          exact hdone
+
 end BeamcProofs.Top.CutEndToEndSync
