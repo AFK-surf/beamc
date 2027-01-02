@@ -2010,7 +2010,7 @@ theorem clear_defs_env_readable_frame {ps ps' : certcheck_mach.path_check.P}
 /-- If `src_projs_start_ok ps start_rd = ok true`, every barrier-keyed projection (`p.at ≠ NONE`)
 whose object value was readable at start (`start_rd[p.obj] = true`) still satisfies
 `envOf ps[p.obj] = some NONE ∧ ps.readable[p.obj] = some true`. -/
-theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : Slice Bool}
+theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : Aeneas.Std.Slice Bool}
     (h : certcheck_mach.path_check.src_projs_start_ok ps start_rd = ok true) :
     ∀ p ∈ ps.src_projs.val, p.at ≠ ssa_sym.sym.NONE →
       start_rd.val[p.obj.val]? = some true →
@@ -2018,7 +2018,7 @@ theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : S
       ps.readable.val[p.obj.val]? = some true := by
   unfold certcheck_mach.path_check.src_projs_start_ok certcheck_mach.path_check.src_projs_start_ok_loop at h
   have hlen_sp : (alloc.vec.Vec.len ps.src_projs).val = ps.src_projs.val.length := rfl
-  have hres := BeamcProofs.Opt.Escape.loop_success _
+  refine (BeamcProofs.Opt.Escape.loop_success _
     (fun i : Std.Usize =>
       ∀ j, j < i.val → ∀ p, ps.src_projs.val[j]? = some p → p.at ≠ ssa_sym.sym.NONE →
         start_rd.val[p.obj.val]? = some true →
@@ -2029,8 +2029,7 @@ theorem src_projs_start_ok_spec {ps : certcheck_mach.path_check.P} {start_rd : S
         start_rd.val[p.obj.val]? = some true →
         (BeamcProofs.SsaSym.Ext.envOf ps)[p.obj.val]? = some BeamcProofs.SsaSym.NONE ∧
         ps.readable.val[p.obj.val]? = some true) ?_ ?_ _ _
-    (fun j hj => absurd hj (Nat.not_lt_zero j)) h
-  · exact hres rfl
+    (fun j hj => absurd hj (Nat.not_lt_zero j)) h) rfl
   · rintro i i' inv step
     unfold certcheck_mach.path_check.src_projs_start_ok_loop.body at step; dsimp only at step
     split at step
