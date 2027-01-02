@@ -10309,7 +10309,8 @@ theorem fullBeam_exec_drain_of_quiet
             (pending := pending) (w' := w') hins hq).1 hev
           have hmb := prim_eval_values_mailbox_eq_of_quiet hins hq hev
           refine ⟨?_, hp, hw⟩
-          simp only [show (drainState s pending w').currentModule = s.currentModule from rfl, hED,
+          simp only [show (drainState s pending w').currentModule = s.currentModule from rfl,
+            show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED,
             show (drainState s pending w').frame.regs = s.frame.regs from rfl, hwr, drainState, drainProc, hmb]
           rfl
       | failed exc proc tr =>
@@ -10318,7 +10319,8 @@ theorem fullBeam_exec_drain_of_quiet
         obtain ⟨hED, hp, hw⟩ := (prim_eval_drain_of_quiet (op := op) (defs := [])
           (pending := pending) (w' := w') hins htrQ).2 hev
         have hmb := prim_eval_failed_mailbox_eq_of_quiet hins htrQ hev
-        rw [show (drainState s pending w').currentModule = s.currentModule from rfl, hED]
+        rw [show (drainState s pending w').currentModule = s.currentModule from rfl,
+          show (drainState s pending w').process = drainProc s.process pending w' from rfl, hED]
         cases fail with
         | some pc =>
           dsimp only at hnext ⊢
@@ -10445,9 +10447,10 @@ theorem fullBeam_exec_drain_of_quiet
     | some pair =>
       rw [hc] at hnext
       simp only [show (drainState s pending w').frame.caught = some pair from hc]
-      split at hnext <;> (try cases hnext)
-      simp only [TracedStep.next.injEq] at hnext
-      obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+      split at hnext
+      · simp only [TracedStep.next.injEq] at hnext
+        obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+      · cases hnext
   | tryCaseEnd arg =>
     dsimp only [FullBeam.exec] at hnext ⊢
     cases harg : arg.read s.frame.regs with
@@ -10478,10 +10481,11 @@ theorem fullBeam_exec_drain_of_quiet
         obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
     | some pair =>
       rw [hc] at hnext
-      simp only [show (drainState s pending w').frame.caught = some pair from hc] at hnext ⊢
-      split at hnext <;> (try cases hnext)
-      simp only [TracedStep.next.injEq] at hnext
-      obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+      simp only [show (drainState s pending w').frame.caught = some pair from hc]
+      split at hnext
+      · simp only [TracedStep.next.injEq] at hnext
+        obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+      · cases hnext
   | raise cls reason stacktrace =>
     dsimp only [FullBeam.exec] at hnext ⊢
     cases hr : reason.read s.frame.regs with
@@ -10502,9 +10506,9 @@ theorem fullBeam_exec_drain_of_quiet
       rw [hargs] at hnext
       simp only [show args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = some vs from hargs]
       cases mode <;> simp only [FullMachine.enterCall, TracedStep.next.injEq] at hnext ⊢
-      · obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
-      · obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
-      · obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+      · obtain ⟨rfl, rfl⟩ := hnext; exact ⟨rfl, rfl, rfl⟩
+      · obtain ⟨rfl, rfl⟩ := hnext; exact ⟨rfl, rfl, rfl⟩
+      · obtain ⟨rfl, rfl⟩ := hnext; exact ⟨rfl, rfl, rfl⟩
   | redsCheck cost =>
     dsimp only [FullBeam.exec] at hnext ⊢
     simp only [FullMachine.State.charge, FullMachine.State.advance, TracedStep.next.injEq] at hnext ⊢
@@ -10522,9 +10526,11 @@ theorem fullBeam_exec_drain_of_quiet
       | cons c rs =>
         rw [hs] at hnext
         simp only [show (drainState s pending w').stack = c :: rs from hs]
-        split at hnext <;> (try cases hnext)
-        simp only [TracedStep.next.injEq] at hnext
-        obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
+        cases hwr : c.frame.regs.writeMany (c.workerDsts.getD [c.dst]) [v] with
+        | none => simp [hwr] at hnext
+        | some regs =>
+          simp only [hwr, TracedStep.next.injEq] at hnext ⊢
+          obtain ⟨rfl, rfl⟩ := hnext; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩
 
 /-- **Any quiet `LiftGuard.sourceStep` on a non-receive, non-NIF, non-mailbox instruction commutes
 unconditionally with `drainState`** (zero `hbif` premise!). -/
@@ -10558,6 +10564,7 @@ theorem liftGuard_sourceStep_drain_of_quiet
     s'.process.world = s.process.world := by
   cases p with
   | reference code =>
+    dsimp only at hstep
     dsimp only [LiftGuard.sourceStep, FullBeam.step] at hnext ⊢
     cases hfetch : (code.code s.currentModule)[s.frame.point.pc]? with
     | none => rw [hfetch] at hstep; exact hstep.elim
@@ -10567,6 +10574,7 @@ theorem liftGuard_sourceStep_drain_of_quiet
         show (drainState s pending w').frame.point.pc = s.frame.point.pc from rfl, hfetch]
       exact fullBeam_exec_drain_of_quiet hstep hq hnext
   | extended tables code =>
+    dsimp only at hstep
     cases hfetch : (code s.currentModule)[s.frame.point.pc]? with
     | none => rw [hfetch] at hstep; exact hstep.elim
     | some si =>
