@@ -2676,21 +2676,40 @@ private theorem consume_mwIndep {World : Type} (proc : Process World) (mb' : Mai
     (ref : FullVal) (width : MatchCtx → Option Nat) (read : BitSlice → List FullVal) :
     mwIndep proc mb' w' (consume proc ref width read)
       (consume { proc with mailbox := mb', world := w' } ref width read) := by
+  have hgc : getCtx { proc with mailbox := mb', world := w' } ref = getCtx proc ref := by
+    unfold getCtx; cases ref <;> rfl
   unfold consume
-  split
-  · split <;> simp_all [mwIndep]
-  · simp [mwIndep]
+  rw [hgc]
+  cases getCtx proc ref with
+  | none => simp [mwIndep]
+  | some p =>
+    rcases p with ⟨addr, ctx⟩
+    dsimp only
+    cases (width ctx).bind ctx.take with
+    | none => simp [mwIndep]
+    | some pr => simp [mwIndep]
 
 private theorem consumeDecoded_mwIndep {World : Type} (proc : Process World) (mb' : Mailbox)
     (w' : World) (ref : FullVal) (decode : List Bool → Option (List FullVal × Nat)) :
     mwIndep proc mb' w' (consumeDecoded proc ref decode)
       (consumeDecoded { proc with mailbox := mb', world := w' } ref decode) := by
+  have hgc : getCtx { proc with mailbox := mb', world := w' } ref = getCtx proc ref := by
+    unfold getCtx; cases ref <;> rfl
   unfold consumeDecoded
-  split
-  · split
-    · split <;> simp_all [mwIndep]
-    · simp_all [mwIndep]
-  · simp [mwIndep]
+  rw [hgc]
+  cases getCtx proc ref with
+  | none => simp [mwIndep]
+  | some p =>
+    rcases p with ⟨addr, ctx⟩
+    dsimp only
+    cases decode (ctx.slice.bits.drop ctx.position) with
+    | none => simp [mwIndep]
+    | some pr =>
+      rcases pr with ⟨values, width⟩
+      dsimp only
+      cases ctx.take width with
+      | none => simp [mwIndep]
+      | some pr2 => simp [mwIndep]
 
 private theorem floatArith_mwIndep {World : Type} (proc : Process World) (mb' : Mailbox) (w' : World)
     (fop : FloatOp) (a b : UInt64) :
@@ -2735,7 +2754,7 @@ private theorem mapGetMany_mwIndep {World : Type} (proc : Process World) (mb' : 
   | nil => simp [mwIndep]
   | cons v rest =>
     cases v <;> simp only [mwIndep]
-    all_goals try (first | rfl | exact ⟨rfl, rfl, rfl⟩)
+    all_goals try (first | rfl | exact ⟨rfl, rfl, rfl⟩ | simp [mwIndep])
     cases rest.mapM (mapGet _) with
     | some _ => simp
     | none => cases rest.find? (fun k => (mapGet _ k).isNone) <;> simp
@@ -2787,7 +2806,7 @@ private theorem evalIndependent_mwIndep {World : Type} (runtime : Runtime World)
     | exact floatArith_mwIndep proc mb' w' _ _ _
     | exact consumeDecoded_mwIndep proc mb' w' _ _
     | exact bsGetFloatAt_mwIndep proc mb' w' _ _ _ _
-    | ((try dsimp only); (try split) <;> (try split) <;> (try split) <;> simp_all [mwIndep])
+    | ((try dsimp only); repeat (first | simp_all [mwIndep] | split))
 
 /-- Mapping a process's `mailbox` and `world` leaves `Prim.eval` unchanged on every non-`send`,
 non-mailbox, non-BIF primitive (preserving `pid`, `reds`, and `heap`). -/
