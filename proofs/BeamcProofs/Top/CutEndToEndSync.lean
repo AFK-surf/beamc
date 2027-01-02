@@ -6061,7 +6061,7 @@ theorem liftHopSyncAt_of_shape_weak
     (real : RealLift core) (lifted : LiftSsaExt.Program)
     {input : FullSsa.Program}
     (linked : LiftSsaExt.program core (linkExternal real.link) real.funTable = some lifted)
-    (atoms : real.link.names = core.atom_table.val)
+    (atoms : RuntimeAtomsAgree real.link.names runtime)
     (shape : LiftFamilySites.ProgramShape real.beam)
     (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names)
     (full : CoreToFullSsa.programExt core (linkExternal real.link) real.funTable = some input)
