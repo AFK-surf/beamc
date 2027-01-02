@@ -9421,14 +9421,7 @@ private theorem resolvedReturns_drain_of_invokeResolved_quiet
         rw [hc] at hnext
         dsimp only at hnext
         have htrQ : eraseInternalEvents tr = [] := by
-          cases out with
-          | returned _ =>
-            cases mode <;>
-              (try (simp only [FullMachine.returnCall, FullMachine.returnValue, FullMachine.returnValues,
-                TracedStep.next.injEq] at hnext; obtain ⟨rfl, rfl⟩ := hnext; exact hq)) <;>
-              (split at hnext <;> (try simp at hnext); obtain ⟨rfl, rfl⟩ := hnext; exact hq)
-          | raised _ =>
-            exact (eraseInternalEvents_prepend_left hnext hq).1
+          cases out <;> exact (eraseInternalEvents_prepend_left hnext hq).1
         obtain ⟨hcD, _, _⟩ := callBif_drain_of_quiet (pending := pending) (w' := w') htrQ hc
         change (match (runtime.callBif (drainState s pending w').process s.currentModule m f xs).1 with
           | .returned _ => true | .raised _ => false) = _
@@ -9437,11 +9430,11 @@ private theorem resolvedReturns_drain_of_invokeResolved_quiet
 /-- If `invokeExport` returns a quiet `.next` step, `LiftSsaExt.builtinReturns` gives the
 exact same boolean on `drainState`. -/
 private theorem builtinReturns_drain_of_invokeExport_quiet
-    {runtime : Runtime World} {exports : FullMachine.Exports}
+    {runtime : Runtime World} {exports : FullMachine.Exports} {funs : FullMachine.FunEntries}
     {s s' : FullMachine.State World} {m f : Nat} {xs : List FullVal} {mode : FullMachine.CallMode}
     {ev : Trace} {pending : List (Bool × FullVal)} {w' : World}
     (hq : eraseInternalEvents ev = [])
-    (hnext : FullMachine.invokeExport runtime exports s m f xs mode = .next ev s') :
+    (hnext : FullMachine.invokeExport runtime exports funs s m f xs mode = .next ev s') :
     LiftSsaExt.builtinReturns runtime exports (drainState s pending w') m f xs =
       LiftSsaExt.builtinReturns runtime exports s m f xs := by
   unfold LiftSsaExt.builtinReturns
@@ -9457,7 +9450,8 @@ private theorem builtinReturns_drain_of_invokeExport_quiet
           ((s.charge runtime cost).1, drainState (s.charge runtime cost).2 pending w') := rfl
       rw [hchargeD]
       exact resolvedReturns_drain_of_invokeResolved_quiet hbQ hb
-    | raise _ => simp [hu]
+    | localFun _ => rfl
+    | raise _ => rfl
   · simp only [happ, ↓reduceIte] at hnext ⊢
     exact resolvedReturns_drain_of_invokeResolved_quiet hq hnext
 
@@ -9544,9 +9538,9 @@ private theorem tailBuiltinReturns_drain_of_quiet
                 obtain ⟨_, b2, hb2, hb2Q⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
                 exact builtinReturns_drain_of_invokeExport_quiet hb2Q hb2
               · simp [hlen]
-            | _ => rfl
-          | _ => rfl
-  | _ => rfl
+            | _ => simp only
+          | _ => simp only
+  | _ => simp only [LiftSsaExt.Program.tailBuiltinReturns]
 
 /-- Non-mailbox, non-`send`, non-`checkTimeout` `LiftSsaExt.Primitive` predicate. -/
 private def isNonMailboxLiftPrim : LiftSsaExt.Primitive → Prop
@@ -9587,19 +9581,11 @@ private theorem prim_eval_mailbox_eq_of_quiet
       (by cases op <;> first | exact hnm | exact hbif trivial | trivial)
     constructor
     · intro h
-      have hEq : Prim.eval runtime caller proc op args =
-          .values defs { proc' with mailbox := proc.mailbox, world := proc.world } tr := by
-        rw [h] at hw0
-        exact hw0.1
-      rw [h] at hEq
-      exact congrArg Process.mailbox (PrimOutcome.values.inj hEq).2.1
+      rw [h] at hw0
+      exact congrArg Process.mailbox (PrimOutcome.values.inj hw0.1).2.1
     · intro h
-      have hEq : Prim.eval runtime caller proc op args =
-          .failed exc { proc' with mailbox := proc.mailbox, world := proc.world } tr := by
-        rw [h] at hw0
-        exact hw0.1
-      rw [h] at hEq
-      exact congrArg Process.mailbox (PrimOutcome.failed.inj hEq).2.1
+      rw [h] at hw0
+      exact congrArg Process.mailbox (PrimOutcome.failed.inj hw0.1).2.1
 
 /-- Quiet `drainState` commutation + mailbox preservation for `LiftSsaExt.Primitive.eval`
 on all `isNonMailboxLiftPrim` primitives. -/
@@ -9622,36 +9608,45 @@ private theorem liftPrim_eval_drain_of_quiet
   | reference p =>
     constructor
     · intro h
-      obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w') hnm hq).1 h
-      have hmb := (prim_eval_mailbox_eq_of_quiet hnm hq).1 h
+      obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (op := p) (pending := pending) (w' := w') hnm hq).1 h
+      have hmb := (prim_eval_mailbox_eq_of_quiet (op := p) hnm hq).1 h
       exact ⟨by simpa [LiftSsaExt.Primitive.eval, drainProc, hmb] using hD, hp, hw, hmb⟩
     · intro h
-      obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w') hnm hq).2 h
-      have hmb := (prim_eval_mailbox_eq_of_quiet hnm hq).2 h
+      obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (op := p) (pending := pending) (w' := w') hnm hq).2 h
+      have hmb := (prim_eval_mailbox_eq_of_quiet (op := p) hnm hq).2 h
       exact ⟨by simpa [LiftSsaExt.Primitive.eval, drainProc, hmb] using hD, hp, hw, hmb⟩
   | checkTimeout => exact hnm.elim
   | bsSkipInteger unit =>
     cases args with
-    | cons ctx (cons (.int size) []) =>
-      constructor
-      · intro h
-        obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w') trivial hq).1 h
-        have hmb := (prim_eval_mailbox_eq_of_quiet (op := .bsSkip unit) trivial hq).1 h
-        exact ⟨by simpa [LiftSsaExt.Primitive.eval, drainProc, hmb] using hD, hp, hw, hmb⟩
-      · intro h
-        obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w') trivial hq).2 h
-        have hmb := (prim_eval_mailbox_eq_of_quiet (op := .bsSkip unit) trivial hq).2 h
-        exact ⟨by simpa [LiftSsaExt.Primitive.eval, drainProc, hmb] using hD, hp, hw, hmb⟩
-    | _ =>
-      constructor <;> (intro h; simp [LiftSsaExt.Primitive.eval] at h; split at h <;> simp_all [LiftSsaExt.Primitive.eval, drainProc])
+    | nil => constructor <;> (intro h; simp [LiftSsaExt.Primitive.eval] at h)
+    | cons ctx rest =>
+      cases rest with
+      | nil => constructor <;> (intro h; simp [LiftSsaExt.Primitive.eval] at h)
+      | cons arg rest2 =>
+        cases rest2 with
+        | cons _ _ => constructor <;> (intro h; simp [LiftSsaExt.Primitive.eval] at h)
+        | nil =>
+          cases arg with
+          | int size =>
+            constructor
+            · intro h
+              obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (op := .bsSkip unit) (pending := pending) (w' := w') trivial hq).1 h
+              have hmb := (prim_eval_mailbox_eq_of_quiet (op := .bsSkip unit) trivial hq).1 h
+              exact ⟨by simpa [LiftSsaExt.Primitive.eval, drainProc, hmb] using hD, hp, hw, hmb⟩
+            · intro h
+              obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (op := .bsSkip unit) (pending := pending) (w' := w') trivial hq).2 h
+              have hmb := (prim_eval_mailbox_eq_of_quiet (op := .bsSkip unit) trivial hq).2 h
+              exact ⟨by simpa [LiftSsaExt.Primitive.eval, drainProc, hmb] using hD, hp, hw, hmb⟩
+          | _ =>
+            constructor <;> (intro h; simp [LiftSsaExt.Primitive.eval] at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl, rfl⟩)
   | bsTestTail width =>
     constructor
     · intro h
-      obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w') trivial hq).1 h
+      obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (op := .bsTestTail width) (pending := pending) (w' := w') trivial hq).1 h
       have hmb := (prim_eval_mailbox_eq_of_quiet (op := .bsTestTail width) trivial hq).1 h
       exact ⟨by simpa [LiftSsaExt.Primitive.eval, drainProc, hmb] using hD, hp, hw, hmb⟩
     · intro h
-      obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (pending := pending) (w' := w') trivial hq).2 h
+      obtain ⟨hD, hp, hw⟩ := (prim_eval_drain_of_quiet (op := .bsTestTail width) (pending := pending) (w' := w') trivial hq).2 h
       have hmb := (prim_eval_mailbox_eq_of_quiet (op := .bsTestTail width) trivial hq).2 h
       exact ⟨by simpa [LiftSsaExt.Primitive.eval, drainProc, hmb] using hD, hp, hw, hmb⟩
   | test p boxed =>
