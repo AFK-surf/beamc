@@ -1421,7 +1421,7 @@ theorem bsStart_machine_half
     {g : Nat} (hg : g < P.nfun)
     {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core.mach.Cond → Bool}
     (cs : BeamcProofs.RouteB.Checker.RunGuard.CodeStatic P.prog P.tbl dep fl)
-    (here : ∀ m, BeamcProofs.Refine.InLen R.T.len m →
+    (here : ∀ m, BeamcProofs.Top.InLen R.T.len m →
       (R.T.st m).outcome = .running → BeamcProofs.RouteB.Checker.StoreRun.RunHere P dep (R.T.st m))
     {c k0 i : Nat} {k k' : Nat × Nat} {ev : List (BeamcProofs.RouteB.Checker.CutWhole.semM P BeamcProofs.Sim.F0.AbiWitness.abiReal).Ev}
     (hop : R.T.hop R.B R.E k ev k')
@@ -1430,8 +1430,8 @@ theorem bsStart_machine_half
     {σs : BeamcProofs.Spec.FullMachine.State World}
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
       (R.T.st k.1))
-    {p : BeamcProofs.RouteB.Checker.Sim.CPath} (hp : p ∈ P.paths g)
-    (hx : BeamcProofs.RouteB.Checker.Sim.Extends p c π i)
+    {p : BeamcProofs.RouteB.Checker.CPath} (hp : p ∈ P.paths g)
+    (hx : BeamcProofs.RouteB.Checker.Extends p c π i)
     {ks : List (BeamcProofs.RouteB.Checker.CutWhole.Kont World)}
     (stack : BeamcProofs.RouteB.Checker.StackRun.StackR P BeamcProofs.Sim.F0.AbiWitness.abiReal R row ks σs (R.T.st k.1))
     {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState}
@@ -1450,7 +1450,7 @@ theorem bsStart_machine_half
       (R.T.st k'.1).outcome = .running ∧
       ((R.T.st k'.1).m.regs P.arch.retReg = MachEv.atomTrue ∨
        (R.T.st k'.1).m.regs P.arch.retReg = MachEv.atomFalse) ∧
-      MachEv.RowSat P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog P.runtime P.signals
+      MachEv.RowSat P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog P.runtime P.tbl.signals
         (P.tbl.row (.rt .BsStartMatch)) (R.T.st j) tr (R.T.st k'.1) ∧
       MachEv.RowSem.holds P.arch BeamcProofs.Sim.F0.AbiWitness.abiReal P.prog P.runtime .bsStartMatch
         (BeamcProofs.RouteB.Checker.MidState.movePc (R.T.st k.1) cl.pos.val) tr w₁ (R.T.st k'.1) ∧
