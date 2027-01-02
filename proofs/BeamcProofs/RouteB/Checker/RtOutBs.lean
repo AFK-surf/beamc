@@ -1611,7 +1611,7 @@ theorem out_bsStart_finish
       (BeamcProofs.RouteB.Checker.CutWhole.semW P BeamcProofs.Sim.F0.AbiWitness.abiReal R).SrcPlus σs evs σs'' ∧
       (BeamcProofs.RouteB.Checker.CutWhole.wholeChecked P BeamcProofs.Sim.F0.AbiWitness.abiReal R
         (BeamcProofs.RouteB.Checker.StackRun.StackR P BeamcProofs.Sim.F0.AbiWitness.abiReal R row)).Contract
-        (BeamcProofs.RouteB.Checker.CutWhole.wc (.resume g c (BeamcProofs.RouteB.Checker.chOf p (i + 1)))) σs'' k' :=
+        (BeamcProofs.RouteB.Checker.CutWhole.wc (.resume g c (BeamcProofs.RouteB.Checker.CutWhole.chOf p (i + 1)))) σs'' k' :=
   ⟨σs', trS', her, hplus,
     BeamcProofs.RouteB.Checker.StepArm.resume_arm hg hp hx hk trav hop nx hI' ⟨stack', ent', pend'⟩ hleft
       (BeamcProofs.RouteB.Checker.CutWhole.safeFrom_of_srcPlus hsafe hplus)⟩
