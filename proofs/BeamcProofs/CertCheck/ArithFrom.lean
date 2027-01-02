@@ -168,9 +168,9 @@ private theorem bs_call_bar_op {p : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
     split at hf
     · obtain ⟨⟨_, _⟩, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
       have e := Result.ok_injective hf; simp only [Prod.mk.injEq] at e
-      exact bar_op_eq (core.result.Result.Ok.inj e.1)
+      exact bar_op_eq (core.result.Result.Ok.inj e.1.symm)
     · have e := Result.ok_injective hf; simp only [Prod.mk.injEq] at e
-      exact bar_op_eq (core.result.Result.Ok.inj e.1)
+      exact bar_op_eq (core.result.Result.Ok.inj e.1.symm)
   have body : ∀ {a1 : BeamcCore.Opt.ssa_sym.sym.Arena} {ms : Std.U32},
       (if collects = true then do
         let i1 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) p.ri.args 2#usize
@@ -243,12 +243,19 @@ private theorem bs_call_bar_op {p : mach_verify.segprod.Prod} {mf : BeamcCore.Ma
           obtain ⟨⟨_, _, _⟩, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
           obtain ⟨_, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
           obtain ⟨_, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
-          exact finish hb0
+          obtain ⟨⟨_, _⟩, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
+          obtain ⟨⟨_, _⟩, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
+          have e := Result.ok_injective hb0; simp only [Prod.mk.injEq] at e
+          exact bar_op_eq (core.result.Result.Ok.inj e.1.symm)
     · obtain ⟨_, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
       obtain ⟨⟨_, _⟩, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
       obtain ⟨_, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
       obtain ⟨_, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
-      exact finish hb0
+      obtain ⟨_, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
+      obtain ⟨_, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
+      obtain ⟨⟨_, _⟩, -, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
+      have e := Result.ok_injective hb0; simp only [Prod.mk.injEq] at e
+      exact bar_op_eq (core.result.Result.Ok.inj e.1.symm)
   split at h
   · split at h
     · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
