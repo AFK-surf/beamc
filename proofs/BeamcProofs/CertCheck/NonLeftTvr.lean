@@ -2909,7 +2909,7 @@ theorem notStartRd_of_src_row_taken {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             · split at hbo
               · obtain ⟨b1, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
                 cases b1
-                · simp at hbo
+                · ok_inj hbo; simp at hbo
                 · obtain ⟨ps3, hcd, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
                   have e := Result.ok_injective hbo
                   simp only [Prod.mk.injEq] at e
@@ -2966,7 +2966,7 @@ theorem src_block_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             simp only [certcheck_mach.path_check.row_left, Result.ok.injEq, Option.some.injEq] at hleft'
             exact absurd hleft'.symm (nb _)
           | Left t a =>
-            exact BeamcProofs.SsaSym.Ext.src_row_not_left hrow
+            exact (BeamcProofs.SsaSym.Ext.src_row_not_left hrow).elim
         · cases r with
           | Next => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
           | Bad e =>
@@ -2976,8 +2976,9 @@ theorem src_block_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf] using notStartRd_of_src_row_taken hrow hmid0
     · have hps1 : NotStartRd ps1 v :=
         blkRun_notStartRd chain rfl hl hne_res hlen_res hres_ne hdefs_lt hdefs_ne hintern_ne h0
-      rcases tail with ⟨t, a, _, _⟩ | ⟨⟨⟨t, _⟩ | ⟨c, r, _⟩⟩, -, rfl⟩
-      · rcases (BeamcProofs.SsaSym.Ext.src_term_edge hterm hsb).2 with hj | hs | ⟨args, htd⟩
+      rcases tail with ⟨t, a, ho_eq, _⟩ | ⟨⟨⟨t, ho_eq⟩ | ⟨c, r, ho_eq⟩⟩, -, rfl⟩
+      · rw [ho_eq] at hterm
+        rcases (BeamcProofs.SsaSym.Ext.src_term_edge hterm hsb).2 with hj | hs | ⟨args, htd⟩
         · simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf] using
             src_term_edge_notStartRd hsb (.inl hj) hterm hps1
         · simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf] using
@@ -3010,13 +3011,15 @@ theorem src_block_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             · ok_inj hterm
               simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hterm.2.2.1] using hps1
             · ok_inj hterm; simp at hterm
-      · by_cases hlt : BeamcProofs.RouteB.Cut.Word.LeftTerm sb.term
+      · rw [ho_eq] at hterm
+        by_cases hlt : BeamcProofs.SsaSym.Ext.LeftTerm sb.term
         · obtain ⟨_, _, _, _, _, _, hpb, -, -, -⟩ := BeamcProofs.SsaSym.Ext.src_term_left hterm hsb hlt
           obtain ⟨_, _, hp_eq⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
           simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hp_eq] using hps1
         · obtain ⟨_, _, -, -, -, -, -, hps_eq, -⟩ := BeamcProofs.SsaSym.Ext.src_term_exit hterm hsb hlt
           simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hps_eq] using hps1
-      · obtain ⟨_, _, _, -, -, -, -, -, -, hps_eq⟩ := BeamcProofs.SsaSym.Ext.src_term_raise hterm hsb
+      · rw [ho_eq] at hterm
+        obtain ⟨_, _, _, -, -, -, -, -, -, hps_eq⟩ := BeamcProofs.SsaSym.Ext.src_term_raise hterm hsb
         simpa [NotStartRd, BeamcProofs.SsaSym.Ext.envOf, hps_eq] using hps1
   rcases tail with ⟨t, a, rfl, ⟨-, -, -, hbp⟩ | ⟨-, -, rfl⟩⟩ | ⟨-, -, rfl⟩
   · exact bind_params_notStartRd hbp
@@ -3034,7 +3037,7 @@ theorem src_block_notStartRd {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             · cases r with
               | Next => simp [certcheck_mach.path_check.row_left] at hleft'
               | Bad e => simp [certcheck_mach.path_check.row_left] at hleft'
-              | Left t' a' => exact BeamcProofs.SsaSym.Ext.src_row_not_left hrow
+              | Left t' a' => exact (BeamcProofs.SsaSym.Ext.src_row_not_left hrow).elim
             · cases r with
               | Next => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
               | Bad e => simp [certcheck_mach.path_check.row_left] at hleft'
