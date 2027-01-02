@@ -8822,21 +8822,53 @@ theorem prim_eval_drain_of_quiet
     (hq : eraseInternalEvents tr = []) :
     (Prim.eval runtime caller proc op args = .values defs proc' tr →
       Prim.eval runtime caller (drainProc proc pending w') op args =
-        .values defs (drainProc proc' pending w') tr ∧
+        .values defs { proc' with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
       proc'.pid = proc.pid ∧ proc'.world = proc.world) ∧
     (Prim.eval runtime caller proc op args = .failed exc proc' tr →
       Prim.eval runtime caller (drainProc proc pending w') op args =
-        .failed exc (drainProc proc' pending w') tr ∧
+        .failed exc { proc' with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
       proc'.pid = proc.pid ∧ proc'.world = proc.world) := by
   by_cases hbif : match op with
     | .callBif _ _ | .callSizeBif _ _ | .callTotalBif _ _ => True
     | _ => False
-  · exact prim_eval_bif_drain_of_quiet hbif hq
+  · have ⟨hv, hf⟩ := prim_eval_bif_drain_of_quiet (runtime := runtime) (caller := caller)
+      (proc := proc) (proc' := proc') (op := op) (args := args)
+      (defs := defs) (exc := exc) (tr := tr) (pending := pending) (w' := w') hbif hq
+    cases op with
+    | callBif m f | callSizeBif m f | callTotalBif m f =>
+      constructor
+      · intro h
+        have h' := hv h
+        have hmb : proc'.mailbox = proc.mailbox := by
+          simp only [Prim.eval] at h
+          split at h <;> (try simp at h)
+          all_goals
+            cases hc : runtime.callBif proc caller m f args with
+            | mk out rest =>
+              rcases rest with ⟨p1, t1⟩
+              rw [hc] at h; dsimp only at h
+              have ⟨hp1, _⟩ := callBif_eq_self_of_quiet (by cases out <;> simp_all) hc
+              cases out <;> simp_all
+        simpa only [drainProc, hmb] using h'
+      · intro h
+        have h' := hf h
+        have hmb : proc'.mailbox = proc.mailbox := by
+          simp only [Prim.eval] at h
+          split at h <;> (try simp at h)
+          all_goals
+            cases hc : runtime.callBif proc caller m f args with
+            | mk out rest =>
+              rcases rest with ⟨p1, t1⟩
+              rw [hc] at h; dsimp only at h
+              have ⟨hp1, _⟩ := callBif_eq_self_of_quiet (by cases out <;> simp_all) hc
+              cases out <;> simp_all
+        simpa only [drainProc, hmb] using h'
+    | _ => exact hbif.elim
   · have hw := Spec.Prim.eval_with_mailbox_world (runtime := runtime) (caller := caller)
       (proc := proc) (op := op) (args := args)
       (CertCheck.WorldAhead.enqueueAll proc.mailbox pending) w'
       (by cases op <;> first | exact hnm | exact hbif trivial | trivial)
-    constructor <;> (intro h; rw [h] at hw; simpa only [drainProc] using hw)
+    constructor <;> (intro h; rw [h] at hw; exact hw)
 
 /-- **Any quiet `FullSsa.ExtPrim.eval` call on a non-`checkTimeout`, non-`test`, non-`boxBool`,
 non-mailbox, non-`send` primitive commutes unconditionally with `drainProc`.** -/
@@ -8852,11 +8884,11 @@ theorem extPrim_eval_drain_of_quiet
     (hq : eraseInternalEvents tr = []) :
     (op.eval runtime caller proc args = .values defs proc' tr →
       op.eval runtime caller (drainProc proc pending w') args =
-        .values defs (drainProc proc' pending w') tr ∧
+        .values defs { proc' with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
       proc'.pid = proc.pid ∧ proc'.world = proc.world) ∧
     (op.eval runtime caller proc args = .failed exc proc' tr →
       op.eval runtime caller (drainProc proc pending w') args =
-        .failed exc (drainProc proc' pending w') tr ∧
+        .failed exc { proc' with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } tr ∧
       proc'.pid = proc.pid ∧ proc'.world = proc.world) := by
   cases op with
   | checkTimeout | test _ _ | boxBool _ => exact hnm.elim
@@ -8872,7 +8904,8 @@ theorem extPrim_eval_drain_of_quiet
         | nil => simp [FullSsa.ExtPrim.eval] at h
         | cons sz rest2 =>
           cases sz <;> cases rest2 <;> try (simp [FullSsa.ExtPrim.eval] at h; done)
-          exact (prim_eval_drain_of_quiet (op := .bsSkip unit) (pending := pending) (w' := w') trivial hq).1 h
+          exact (prim_eval_drain_of_quiet (op := .bsSkip unit) (exc := exc)
+            (pending := pending) (w' := w') trivial hq).1 h
     · intro h
       cases args with
       | nil => simp [FullSsa.ExtPrim.eval] at h
@@ -8883,12 +8916,14 @@ theorem extPrim_eval_drain_of_quiet
           cases sz <;> cases rest2 <;>
             try (simp only [FullSsa.ExtPrim.eval, PrimOutcome.failed.injEq] at h ⊢;
                  obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
-          exact (prim_eval_drain_of_quiet (op := .bsSkip unit) (pending := pending) (w' := w') trivial hq).2 h
+          exact (prim_eval_drain_of_quiet (op := .bsSkip unit) (defs := defs)
+            (pending := pending) (w' := w') trivial hq).2 h
   | bsTestTail width =>
     exact prim_eval_drain_of_quiet (op := .bsTestTail width) (pending := pending) (w' := w') trivial hq
   | _ =>
     constructor <;> intro h <;>
-      (try simp only [FullSsa.ExtPrim.eval] at h ⊢;
-       repeat (first | exact ⟨rfl, rfl, rfl⟩ | (simp_all [drainProc]; done) | split at h <;> simp_all [drainProc]))
+      (dsimp only [FullSsa.ExtPrim.eval] at h ⊢;
+       repeat (split at h <;> (try simp only [PrimOutcome.values.injEq, PrimOutcome.failed.injEq] at h) <;>
+         (try simp at h) <;> (try (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl⟩))))
 
 end BeamcProofs.Top.CutEndToEndSync
