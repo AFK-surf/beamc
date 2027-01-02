@@ -454,7 +454,9 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     (hop : mf.ops.val[j]? = some (.CallInd r n)) :
     (W g).mf = mf ∧ ((BeamcProofs.RouteB.Checker.CutUnwind.LocalCheck (wprog E p t mach'.functions.val.length D W rd) g j ∧
         ∃ f' n', mf.ops.val[j - 3]? = some (.CallFunc f' n') ∧
-          mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f') ∨
+          mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f' ∧
+          ∃ l_rerr, mf.ops.val[j - 1]? = some (.Jcc .Eq l_rerr) ∧
+            mach_verify.segprod.prop_block (W g).p0 (W g).mf l_rerr ≠ ok true) ∨
       ∃ (q : Usize) (l : U32), q.val = j ∧ CheckAt (W g).p0 (W g).mf q l) := by
   obtain ⟨lf, mf', labels, _, _, r0, hr0_of, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
   obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
@@ -481,8 +483,90 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
           exact ⟨i, by have e := UScalar.sub_equiv q 3#usize; rw [hi] at e; exact e.2.1.symm, htr⟩
         · simp at htr
     obtain ⟨pos, hpos, hsh⟩ := htr_pos
-    obtain ⟨f', n', _, _, l_chk, target, hf', h0, -, -, h3, h4, ⟨op5, h5, hcmp⟩, h6, hnp⟩ := trampShapeAt_inv hsh
-    rw [deref_val] at h0 h3 h4 h5 h6
+    obtain ⟨f', n', _, l_rerr, l_chk, target, hf', h0, -, h2_rerr, h3, h4, ⟨op5, h5, hcmp⟩, h6, hnp⟩ := trampShapeAt_inv hsh
+    rw [deref_val] at h0 h2_rerr h3 h4 h5 h6
+    have hrerr_not_prop : mach_verify.segprod.prop_block (W g).p0 (W g).mf l_rerr ≠ ok true := by
+      intro hpb
+      have hsh_rerr := trampShapeAt_rerr hsh (by rwa [deref_val]) (by rwa [deref_val])
+      rw [deref_val] at hsh_rerr
+      obtain ⟨atPos, hatPos, hlt_at, ⟨op7, hop7, hmov7⟩, hjmp7⟩ := hsh_rerr
+      rw [em] at hpb
+      obtain ⟨lp, hlp, -, hblk⟩ := BeamcProofs.CertCheck.SegprodSound.prop_block_spec hpb
+      have X := A.calls g hg
+      have heq_lab := BeamcProofs.RouteB.Checker.LabelTables.labelPos_of_scan (em.symm ▸ hlab) X.scan
+      have hlp_eq : lp = atPos := Option.some.inj (hlp.symm.trans (heq_lab l_rerr atPos hatPos))
+      subst hlp_eq
+      have hmov7_not_label : ∀ x, op7 ≠ .Label x := by
+        intro x hx; subst hx; cases hmov7
+      have hcmp5_not_label : ∀ x, op5 ≠ .Label x := by
+        intro x hx; subst hx; simp [mach_verify.segprod.is_cmp_value] at hcmp
+      have hcmp5_not_ret : op5 ≠ .Ret := by
+        intro hx; subst hx; simp [mach_verify.segprod.is_cmp_value] at hcmp
+      have hcmp5_not_fe : ∀ f, op5 ≠ .FrameExit f := by
+        intro f hx; subst hx; simp [mach_verify.segprod.is_cmp_value] at hcmp
+      have hcmp5_not_jmp : ∀ l, op5 ≠ .Jmp l := by
+        intro l hx; subst hx; simp [mach_verify.segprod.is_cmp_value] at hcmp
+      obtain ⟨i0, i2, hi0, hmov0, hncl0, hret2, hcases⟩ := hblk
+      have hi0_eq : i0 = atPos.val + 1 := by
+        by_contra hne
+        have hlt : atPos.val + 1 < i0 := by omega
+        obtain ⟨x, hx, -⟩ := hncl0 _ hlt (by omega)
+        rw [hop7] at hx; exact hmov7_not_label x (Option.some.inj hx)
+      subst hi0_eq
+      have ncl_no_jmp : ∀ {a b}, BeamcProofs.CertCheck.SegprodSound.NCL (W g).p0 mf a b →
+          a < atPos.val + 2 → atPos.val + 2 < b → False := by
+        intro a b hn ha hb
+        obtain ⟨x, hx, -⟩ := hn _ ha hb
+        rw [hjmp7] at hx; cases hx
+      have ncl_no_cmp5 : ∀ {a b}, BeamcProofs.CertCheck.SegprodSound.NCL (W g).p0 mf a b →
+          a < pos.val + 5 → pos.val + 5 < b → False := by
+        intro a b hn ha hb
+        obtain ⟨x, hx, -⟩ := hn _ ha hb
+        rw [h5] at hx; exact hcmp5_not_label x (Option.some.inj hx)
+      have hchk_pos : ∀ {tgt : Usize}, (W g).p0.label_pos.val[l_chk.val]? = some tgt →
+          tgt ≠ mach_verify.segprod.NOPOS → tgt.val = pos.val + 4 := by
+        intro tgt htgt hnp
+        obtain ⟨below, uniq⟩ := labels_of (progStruct_of_cut h) hmf
+        have hlp_ok := BeamcProofs.CertCheck.SegprodLabelPos.labelPosOK_of_lp
+          (lp_of (A.acc g hg) (A.calls g hg)) below l_chk
+        have h1 : BeamcProofs.CertCheck.SegprodTrace.LabelAt mf.ops.val l_chk tgt.val := by
+          have := hlp_ok (by
+            unfold BeamcProofs.CertCheck.SegprodTrace.labelAt
+            rw [htgt]
+            exact fun e => hnp (UScalar.eq_of_val_eq e)) ⟨pos.val + 4, h4⟩
+          simpa [BeamcProofs.CertCheck.SegprodTrace.labelAt, htgt] using this
+        exact uniq l_chk tgt.val (pos.val + 4) h1 h4
+      have seg_false : ∀ {b hp}, BeamcProofs.CertCheck.SegprodSound.PropSeg (W g).p0 mf (atPos.val + 1) b hp →
+          b ≤ atPos.val + 2 ∨ (hp = true ∧ b = pos.val + 5) := by
+        intro b hp hs
+        cases hp with
+        | false =>
+          dsimp only [BeamcProofs.CertCheck.SegprodSound.PropSeg] at hs
+          by_cases hle : b ≤ atPos.val + 2
+          · exact .inl hle
+          · exact (ncl_no_jmp hs.2 (by omega) (by omega)).elim
+        | true =>
+          dsimp only [BeamcProofs.CertCheck.SegprodSound.PropSeg] at hs
+          obtain ⟨j0, l0, tgt0, ha, -, hjp0, hlp0, hnp0, -, -, hle, n1, n2⟩ := hs
+          have hj0 : j0 = atPos.val + 2 := by
+            by_contra hne
+            have : atPos.val + 2 < j0 := by omega
+            exact ncl_no_jmp n1 (by omega) this
+          subst hj0
+          rw [hjmp7] at hjp0; cases hjp0
+          have ht0 := hchk_pos hlp0 hnp0
+          by_cases hle5 : b ≤ pos.val + 5
+          · exact .inr ⟨rfl, by omega⟩
+          · exact (ncl_no_cmp5 n2 (by omega) (by omega)).elim
+      rcases hcases with ⟨-, hp, hs⟩ | ⟨f, i1, h1', h2', -, h12, hfe1, hs1, hs2⟩
+      · rcases seg_false hs with hle | ⟨-, heq⟩
+        · have : i2 = atPos.val + 2 := by omega
+          rw [this, hjmp7] at hret2; cases hret2
+        · rw [heq, h5] at hret2; exact hcmp5_not_ret (Option.some.inj hret2)
+      · rcases seg_false hs1 with hle | ⟨hh1, heq⟩
+        · have : i1 = atPos.val + 2 := by omega
+          rw [this, hjmp7] at hfe1; cases hfe1
+        · rw [heq, h5] at hfe1; exact hcmp5_not_fe f (Option.some.inj hfe1)
     have hg := (List.getElem?_eq_some_iff.mp hmf).1
     obtain ⟨ri, hri, hcret_eq⟩ := C.reg
     have hcret_val : (W g).p0.ri.cret = cret := by
@@ -523,7 +607,8 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       by change (W g).mf.ops.val[q.val + 1]? = some (.Label l_chk); rw [em, show q.val + 1 = pos.val + 4 by omega]; exact h4,
       hq1v', ?_,
       by change (W g).mf.ops.val[q.val + 3]? = some (.Jcc .Eq target); rw [em, show q.val + 3 = pos.val + 6 by omega]; exact h6, ?_⟩,
-      f', n', by rw [show q.val - 3 = pos.val by omega]; exact h0, hf'⟩⟩
+      f', n', by rw [show q.val - 3 = pos.val by omega]; exact h0, hf',
+      l_rerr, by rw [show q.val - 1 = pos.val + 2 by omega]; exact h2_rerr, hrerr_not_prop⟩⟩
     · change mach_verify.segprod.own_check_at (alloc.vec.Vec.deref (W g).mf.ops) (W g).p0.ri.cret q1 = ok true
       rw [em, hcret_val]
       unfold mach_verify.segprod.own_check_at

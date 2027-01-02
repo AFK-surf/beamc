@@ -51,7 +51,9 @@ structure CallersStat (P : WProg World) : Prop where
   /-- Every `CallInd` is either a local handler check (cold trampoline) or a resolver's whose check follows. -/
   ind : ∀ g pc r sf, P.prog.opAt g pc = some (.CallInd r sf) →
     (LocalCheck P g pc ∧ ∃ f' n', P.prog.opAt g (pc - 3) = some (.CallFunc f' n') ∧
-      P.tbl.thunkOf f'.val = some .applyMfaPacked) ∨
+      P.tbl.thunkOf f'.val = some .applyMfaPacked ∧
+      ∃ l_rerr, P.prog.opAt g (pc - 1) = some (.Jcc .Eq l_rerr) ∧
+        mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l_rerr ≠ ok true) ∨
     (OfResolver P g pc ∧
       (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (P.W g).p0 (P.W g).mf q l) ∧
       ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr)

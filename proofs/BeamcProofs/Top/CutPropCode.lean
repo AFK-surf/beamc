@@ -646,7 +646,9 @@ theorem ind_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_
     (hop : (wprog E p t mach'.functions.val.length D W rd).prog.opAt g pc = some (.CallInd r n)) :
     (LocalCheck (wprog E p t mach'.functions.val.length D W rd) g pc ∧
         ∃ f' n', (wprog E p t mach'.functions.val.length D W rd).prog.opAt g (pc - 3) = some (.CallFunc f' n') ∧
-          (wprog E p t mach'.functions.val.length D W rd).tbl.thunkOf f'.val = some .applyMfaPacked) ∨
+          (wprog E p t mach'.functions.val.length D W rd).tbl.thunkOf f'.val = some .applyMfaPacked ∧
+          ∃ l_rerr, (wprog E p t mach'.functions.val.length D W rd).prog.opAt g (pc - 1) = some (.Jcc .Eq l_rerr) ∧
+            mach_verify.segprod.prop_block (W g).p0 (W g).mf l_rerr ≠ ok true) ∨
       (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (W g).p0 (W g).mf q l) ∧
         ∃ ops, (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
           ∀ fr : MachFrame, fr.func = g → fr.retOp = pc + 1 → ∃ L', L' ≤ 3 * ops.length + 3 ∧
@@ -655,8 +657,8 @@ theorem ind_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_
   obtain ⟨mf, hmf, ho⟩ := codeOf L g pc _ hop
   obtain ⟨code, F⟩ := codeFacts_of (progStruct_of_cut h) L A (List.getElem?_eq_some_iff.mp hmf).1
   obtain ⟨em, hck⟩ := ind_checked (rd := rd) h A C hmf ho
-  rcases hck with ⟨hlc, f', n', h0, hf'⟩ | ⟨q, l, rfl, K⟩
-  · refine .inl ⟨hlc, f', n', ?_, ?_⟩
+  rcases hck with ⟨hlc, f', n', h0, hf', l_rerr, h2, hnp⟩ | ⟨q, l, rfl, K⟩
+  · refine .inl ⟨hlc, f', n', ?_, ?_, l_rerr, ?_, hnp⟩
     · show E.prog.opAt g (pc - 3) = some (.CallFunc f' n')
       simp only [MachEv.Prog.opAt, ops_of L hmf, Option.bind_eq_bind, Option.bind_some]
       exact h0
@@ -665,6 +667,9 @@ theorem ind_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_
       unfold reservedThunk
       have : f'.val = 2 ^ 32 - 4 := by omega
       simp [this]
+    · show E.prog.opAt g (pc - 1) = some (.Jcc .Eq l_rerr)
+      simp only [MachEv.Prog.opAt, ops_of L hmf, Option.bind_eq_bind, Option.bind_some]
+      exact h2
   · rw [← em] at ho
     obtain ⟨imm, o1, hv⟩ := check_val_ind K ho
     obtain ⟨pcs, h1, h2, h3, -⟩ := fold_code F K o1 (.inl hv)

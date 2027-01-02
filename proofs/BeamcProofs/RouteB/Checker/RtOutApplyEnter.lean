@@ -1252,7 +1252,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
       (R.T.st k'.1).outcome = .running →
         EntryRegions (P.X h) (R.T.st k'.1) ((R.T.st k'.1).m.regs P.arch.spReg)
           (R.T.st k'.1).proc.ctxAddr)
-    (noLocalInd : ∀ pc r n, P.prog.opAt g pc = some (.CallInd r n) → ¬ LocalCheck P g pc)
+    (noLocalInd : ∀ r n, P.prog.opAt g (cl.pos.val + 3) = some (.CallInd r n) → ¬ LocalCheck P g (cl.pos.val + 3))
     (noTramp : imm.val = []) :
     RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
       (movePc (R.T.st k.1) cl.pos.val) := by
@@ -2483,7 +2483,7 @@ theorem out_packedExport (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : Run
       exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1)
       ⟨fun h => by simp [applyCont] at h, fun hl => by
         rw [f3] at hl
-        exact absurd hl (noLocalInd _ _ _ (by rwa [f3] at hop3))⟩
+        exact absurd (p3 ▸ hl) (noLocalInd _ _ (by rw [← p3]; rwa [f3] at hop3))⟩
   · exact ahead3.keep rfl rfl rfl (by rw [E.proc]) (by rw [E.proc]) (by rw [E.proc]) le34
   · show RetChain P _ (R.T.st (j + 4)).func
     rw [E.func]

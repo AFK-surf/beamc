@@ -638,6 +638,128 @@ theorem trampShapeAt_inv {ops : Slice beamc_core.mach.MachOp} {labels : Slice St
     by rw [show pos.val + 6 = i6.val from (add_val' hi6).symm, sget hmo6, e6],
     hb4⟩
 
+/-- The cold-block jump from `l_rerr` to `l_chk` checked by `tramp_shape_at`. -/
+theorem trampShapeAt_rerr {ops : Slice beamc_core.mach.MachOp} {labels : Slice Std.Usize}
+    {r0 cret : Std.U8} {pos : Std.Usize} {l_rerr l_chk : Std.U32}
+    (h : mach_verify.segprod.tramp_shape_at ops labels r0 cret pos = ok true)
+    (he2 : ops.val[pos.val + 2]? = some (.Jcc .Eq l_rerr))
+    (he4 : ops.val[pos.val + 4]? = some (.Label l_chk)) :
+    ∃ (atPos : Usize), labels.val[l_rerr.val]? = some atPos ∧ atPos.val + 2 < ops.val.length ∧
+      (∃ op7, ops.val[atPos.val + 1]? = some op7 ∧
+        mach_verify.segprod.is_mov_value op7 r0 abi.TERM_THE_NON_VALUE = ok true) ∧
+      ops.val[atPos.val + 2]? = some (.Jmp l_chk) := by
+  unfold mach_verify.segprod.tramp_shape_at at h
+  obtain ⟨i6, hi6, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only at h
+  by_cases hge : i6 ≥ Slice.len ops
+  · rw [if_pos hge] at h; cases Result.ok_injective h
+  rw [if_neg hge] at h
+  obtain ⟨mo0, hmo0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b0, hb0, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b0 with
+  | false => rw [if_neg (by decide)] at h; cases Result.ok_injective h
+  | true =>
+  rw [if_pos rfl] at h
+  obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b1 with
+  | false => rw [if_neg (by decide)] at h; cases Result.ok_injective h
+  | true =>
+  rw [if_pos rfl] at h
+  obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨lr, hlr, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hne_r : lr = opt_verify.seg.NONE
+  · rw [if_pos hne_r] at h; cases Result.ok_injective h
+  rw [if_neg hne_r] at h
+  have add_val' : ∀ {a b c : Std.Usize}, a + b = ok c → c.val = a.val + b.val := by
+    intro a b c hab
+    have e := UScalar.add_equiv a b
+    rw [hab] at e
+    exact e.2.1
+  have e2 := eqTarget_ne_none hlr hne_r
+  have hlr_eq : lr = l_rerr := by
+    have := he2
+    rw [show pos.val + 2 = i2.val from (add_val' hi2).symm, sget hmo2, e2] at this
+    exact (beamc_core.mach.MachOp.Jcc.inj (Option.some.inj this)).2
+  subst hlr_eq
+  obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo3, hmo3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b2 with
+  | false => rw [if_neg (by decide)] at h; cases Result.ok_injective h
+  | true =>
+  rw [if_pos rfl] at h
+  obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo4, hmo4, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨lc, hlc, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hne_c : lc = opt_verify.seg.NONE
+  · rw [if_pos hne_c] at h; cases Result.ok_injective h
+  rw [if_neg hne_c] at h
+  have e4 := boundLabel_inv hlc hne_c
+  have hlc_eq : lc = l_chk := by
+    have := he4
+    rw [show pos.val + 4 = i4.val from (add_val' hi4).symm, sget hmo4, e4] at this
+    exact beamc_core.mach.MachOp.Label.inj (Option.some.inj this)
+  subst hlc_eq
+  obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo5, hmo5, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b3 with
+  | false => rw [if_neg (by decide)] at h; cases Result.ok_injective h
+  | true =>
+  rw [if_pos rfl] at h
+  obtain ⟨mo6, hmo6, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨tgt, htgt, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hne_t : tgt = opt_verify.seg.NONE
+  · rw [if_pos hne_t] at h; cases Result.ok_injective h
+  rw [if_neg hne_t] at h
+  obtain ⟨b4, hb4, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b4 with
+  | false => rw [if_neg (by decide)] at h; cases Result.ok_injective h
+  | true =>
+  rw [if_pos rfl] at h
+  obtain ⟨i7, hi7, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only at h
+  by_cases hge7 : i7 ≥ Slice.len labels
+  · rw [if_pos hge7] at h; cases Result.ok_injective h
+  rw [if_neg hge7] at h
+  obtain ⟨i9, hi9, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨atPos, hatPos, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only at h
+  by_cases hge10 : atPos ≥ Slice.len ops
+  · rw [if_pos hge10] at h; cases Result.ok_injective h
+  rw [if_neg hge10] at h
+  obtain ⟨i11, hi11, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only at h
+  by_cases hge11 : i11 ≥ Slice.len ops
+  · rw [if_pos hge11] at h; cases Result.ok_injective h
+  rw [if_neg hge11] at h
+  obtain ⟨i13, hi13, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mo7, hmo7, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b5, hb5, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b5 with
+  | false => rw [if_neg (by decide)] at h; cases Result.ok_injective h
+  | true =>
+  rw [if_pos rfl] at h
+  obtain ⟨mo8, hmo8, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i14, hi14, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hi14_eq : i14 = l_chk := by simpa using Result.ok_injective h
+  subst hi14_eq
+  have hi9v : i9.val = l_rerr.val := by
+    have e := Result.ok_injective hi9; subst e
+    exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  have hlt11 : i11.val < ops.val.length := by
+    have : ¬ i11.val ≥ ops.val.length := hge11
+    omega
+  have hjmp : mo8 = .Jmp l_chk := by
+    cases mo8 <;> simp [mach_verify.segprod.jmp_target] at hi14 <;> try exact (hne_c hi14.symm).elim
+    exact congrArg beamc_core.mach.MachOp.Jmp hi14
+  refine ⟨atPos, by rw [← hi9v, sget hatPos], by rw [← add_val' hi11]; exact hlt11,
+    ⟨mo7, by rw [show atPos.val + 1 = i13.val from (add_val' hi13).symm, sget hmo7], hb5⟩,
+    by rw [show atPos.val + 2 = i11.val from (add_val' hi11).symm, sget hmo8, hjmp]⟩
+
 /-- **A direct call that passes**: the callee is in `nt`, the answer is returned as it is, the folded check
 follows, the function's own does, or it sits in an Option B cold trampoline (`tramp_checked`). -/
 theorem callFunc_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
