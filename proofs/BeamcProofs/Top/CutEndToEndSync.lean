@@ -15641,8 +15641,8 @@ theorem landingPrefixAt_drain_segment
     have firstD : LiftSsaExt.step runtime program (drainState state pending w') =
         .next (state.charge runtime cost).1 (drainState arrived pending w') := by
       rw [LiftSsaExt.step_of_fetch runtime program (drainState state pending w') atCheckD]
-      simp [arrived, LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm,
-        state_charge_drainState, drainState, FullMachine.State.advance, FullMachine.State.atPc]
+      simp [arrived, LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm]
+      rfl
     have frameAt : arrived.frame =
         { frame with point := { frame.point with pc := frame.point.pc + 1 } } := by
       change state.advance.frame = _
@@ -15700,13 +15700,21 @@ theorem landingPrefixAt_drain_segment
           (operand.read (drainState state pending w').frame.regs).map (slot, ·)) = some writes := by
         simpa [drainState] using read
       rw [readD]; rfl
-    obtain ⟨events, arrived, ran, erased, frameAt, stack, proc⟩ :=
-      LiftMixed.advance_jump runtime passed edge.target
-    have ranD : FullMachine.jump runtime (drainState passed pending w') edge.target =
-        .next events (drainState arrived pending w') := by
-      simp [FullMachine.jump, state_charge_drainState, drainState, FullMachine.State.atPc] at ran ⊢
-      obtain ⟨rfl, rfl⟩ := ran
-      rfl
+    have hjp : ∃ events arrived,
+        FullMachine.jump runtime passed edge.target = .next events arrived ∧
+        FullMachine.jump runtime (drainState passed pending w') edge.target =
+          .next events (drainState arrived pending w') ∧
+        eraseInternalEvents events = [] ∧
+        arrived.frame = (passed.atPc edge.target).frame ∧
+        arrived.stack = passed.stack ∧
+        arrived.process = { passed.process with reds := arrived.process.reds } := by
+      unfold FullMachine.jump
+      split
+      · exact ⟨(passed.charge runtime 1).1, (passed.charge runtime 1).2.atPc edge.target,
+          rfl, rfl, by simp only [FullMachine.State.charge, Spec.charge]; split <;> rfl,
+          rfl, rfl, rfl⟩
+      · exact ⟨[], passed.atPc edge.target, rfl, rfl, rfl, rfl, rfl, by cases passed; rfl⟩
+    obtain ⟨events, arrived, ran, ranD, erased, frameAt, stack, proc⟩ := hjp
     have actual : arrived.frame = { frame with
         point := { frame.point with pc := edge.target }
         regs := writes.foldl (fun regs (slot, value) => regs.write slot value) frame.regs } := by
