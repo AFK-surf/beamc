@@ -340,7 +340,7 @@ theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx
       jframe_forall justOk_forall fu hs.ok (fun _ _ _ _ _ _ tk => (takenExc_pairs tk np).elim)
       (fun _ _ _ _ _ _ tk => by
         obtain ⟨-, -, _, _, _, psMid, _, -, hp, -, hbo⟩ := tk
-        have h1 : q.next_pair = psMid.next_pair := by
+        have h1 : ps1.next_pair = psMid.next_pair := by
           rcases hbo with ⟨-, hbo⟩ | ⟨-, hbo⟩
           · exact BeamcProofs.SsaSym.Ext.prim_bo_row_next_pair hbo
           · exact BeamcProofs.SsaSym.Ext.bs_start_bo_row_next_pair hbo
