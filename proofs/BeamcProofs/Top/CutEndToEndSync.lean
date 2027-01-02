@@ -8935,7 +8935,7 @@ theorem extPrim_eval_drain_of_quiet
     constructor <;> intro h <;>
       (rcases args with _ | ⟨a, _ | ⟨b, rs⟩⟩ <;> simp only [FullSsa.ExtPrim.eval] at h ⊢) <;>
       (try simp at h) <;>
-      (cases a <;> simp_all [drainProc])
+      (try (cases a <;> simp_all [drainProc]))
   | makeCons =>
     constructor <;> intro h <;>
       (rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rs⟩⟩⟩ <;> simp only [FullSsa.ExtPrim.eval] at h ⊢) <;>
