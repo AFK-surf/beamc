@@ -1408,7 +1408,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
                 (typed_of_accepted hA _ _ _ hs0 _ _ _ _ sy)
                 (fun _ h => litTuplesOk_of_facts S.lf hlit hnames.1 h)
               obtain ⟨σ1', tr1', st1', er1', at1', pk1'⟩ :=
-                sil_quiet (S.stat Es envT hlit hnames) h3 σp ⟨hmod, hpcσ, env, reach, ok0, safe⟩
+                BeamcProofs.RouteB.Cut.Word.sil_quiet (S.stat Es envT hlit hnames) h3 σp ⟨hmod, hpcσ, env, reach, ok0, safe⟩
               obtain ⟨tr1', st1', -, -⟩ := sil.1.andThen st1' er1' pk1'
               have hat1' := atBarrier_of_pairsAt hA hpc hpx hs0 h1 h2 h5 at1'
                 (by
