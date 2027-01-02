@@ -3261,13 +3261,12 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
           unfold ssa_sym.ssa.instr_sym_ext at hext
           dsimp only at hext
           by_cases h1 : ds0.len = 1#usize
-          · rw [if_pos h1] at hext
+          · rw [ite_eq_left h1] at hext
             by_cases h2' : pa0.len = 1#usize
-            · rw [if_pos h2'] at hext
-              simp only [core.option.Option.is_some, ↓reduceIte] at hext
+            · rw [ite_eq_left h2'] at hext
               exact absurd hext hbase
-            · rw [if_neg h2'] at hext; exact absurd hext hbase
-          · rw [if_neg h1] at hext; exact absurd hext hbase
+            · rw [ite_eq_right h2'] at hext; exact absurd hext hbase
+          · rw [ite_eq_right h1] at hext; exact absurd hext hbase
       subst t0
       obtain ⟨tne, tb, htb, hpar⟩ := prim_handler_ok S.struct small h2.hsb hins
       obtain ⟨hkop, hkimm⟩ := mapGet_barrier_key hkey
@@ -3400,17 +3399,18 @@ theorem bar_pair_gen (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) 
           unfold ssa_sym.ssa.instr_sym_ext at hext
           dsimp only at hext
           by_cases h1 : ds1.len = 1#usize
-          · rw [if_pos h1] at hext
+          · rw [ite_eq_left h1] at hext
             by_cases h2' : pa1.len = 1#usize
-            · rw [if_pos h2'] at hext
-              simp only [core.option.Option.is_some, ↓reduceIte] at hext
+            · rw [ite_eq_left h2'] at hext
               exact absurd hext hbase
-            · rw [if_neg h2'] at hext; exact absurd hext hbase
-          · rw [if_neg h1] at hext; exact absurd hext hbase
+            · rw [ite_eq_right h2'] at hext; exact absurd hext hbase
+          · rw [ite_eq_right h1] at hext; exact absurd hext hbase
       subst t1
       have hlen1 := src_row_mapGet_taken_len_bv hrow (by rw [h2.hbu]; exact h2.hsb) hins huses hsy hsym hkind hkey hpb hexit tne
       have : s3.defs.val.length = rr.val.length := by
-        simpa [alloc.vec.Vec.len] using congrArg (·.val) hlen_tk
+        have h := congrArg UScalar.val hlen_tk
+        dsimp only [alloc.vec.Vec.len] at h
+        exact h
       omega
     have notBs : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .BsStartMatch pa1 (some t1)) := by
       intro ds1 pa1 t1 hbs
