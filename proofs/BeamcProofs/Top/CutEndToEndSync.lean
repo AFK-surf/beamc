@@ -15525,4 +15525,88 @@ theorem atSyncChain_liftSsaExt_check_step
           some (.primitive (.reference (.gcSafepoint words)) [] [] none) := hprim
       simp [LiftSsaExt.step, hprimD, LiftSsaExt.exec]; rfl
 
+/-- **Any `Segment` of `resumeStep (LiftSsaExt.step runtime p)` starting at an `AtSyncChain`
+splits cleanly into a drained quiet check prefix landing either at the end `t'` (still in
+`AtSyncChain`) or at an `isSyncCallSite (LiftVertical.project p)` mid-segment** — with ZERO
+`htgtBlock` or `htgtNotBlk` hypothesis! -/
+theorem atSyncChain_segment_prefix_to_call_drain
+    {runtime : Runtime World} {p : LiftSsaExt.Program}
+    {t t' : FullMachine.State World} {k : Nat} {raw : Trace}
+    (hseg : Opt.FullPassSound.Segment (resumeStep (LiftSsaExt.step runtime p)) t k raw t')
+    (hc : AtSyncChain (LiftVertical.project p) t.currentModule t.frame.point.pc) :
+    (k = 0 ∧ raw = [] ∧ t' = t ∧ AtSyncChain (LiftVertical.project p) t.currentModule t.frame.point.pc) ∨
+    ∃ (k1 k2 : Nat) (tr1 tr2 : Trace) (m : FullMachine.State World),
+      k1 + k2 = k ∧
+      tr1 ++ tr2 = raw ∧
+      eraseInternalEvents tr1 = [] ∧
+      Opt.FullPassSound.Segment (resumeStep (LiftSsaExt.step runtime p)) t k1 tr1 m ∧
+      (∀ pending w',
+        Opt.FullPassSound.Segment (resumeStep (LiftSsaExt.step runtime p))
+          (drainState t pending w') k1 tr1 (drainState m pending w')) ∧
+      Opt.FullPassSound.Segment (resumeStep (LiftSsaExt.step runtime p)) m k2 tr2 t' ∧
+      m.process.pid = t.process.pid ∧
+      m.process.world = t.process.world ∧
+      (isSyncCallSite (LiftVertical.project p) m ∨
+        (k2 = 0 ∧ tr2 = [] ∧ m = t' ∧
+          AtSyncChain (LiftVertical.project p) m.currentModule m.frame.point.pc)) := by
+  induction hseg with
+  | nil t => exact Or.inl ⟨rfl, rfl, rfl, hc⟩
+  | @cons a b c n head tail hstep hrest ih =>
+    cases hc with
+    | @call pc hcall =>
+      have hcs : isSyncCallSite (LiftVertical.project p) a := by
+        unfold RouteB.Checker.CutWhole.isSyncCallSite
+        cases hblk : ((LiftVertical.project p).blocks a.currentModule)[a.frame.point.pc]? with
+        | none => rw [hblk] at hcall; exact absurd hcall id
+        | some blk =>
+          rw [hblk] at hcall
+          cases blk with
+          | prim pb => cases pb with | mk op _ _ _ => cases op <;> exact hcall
+          | control ct => cases ct <;> exact hcall
+          | ext e => cases e <;> exact hcall
+      exact Or.inr ⟨0, n + 1, [], head ++ tail, a, by omega, rfl, rfl,
+        .nil a, fun _ _ => .nil _, .cons hstep hrest, rfl, rfl, Or.inl hcs⟩
+    | @check pc blk hblk her hnextChain =>
+      have hrawStep : LiftSsaExt.step runtime p a = .next head b := by
+        unfold resumeStep at hstep
+        cases hs : LiftSsaExt.step runtime p a with
+        | next ev' b' =>
+          rw [hs] at hstep; simp only [TracedStep.next.injEq] at hstep
+          obtain ⟨rfl, rfl⟩ := hstep; rfl
+        | blocked ev' b' =>
+          have h0 := erasableCheck_of_project her hblk
+          cases p with
+          | reference code =>
+            obtain ⟨_, _, hs1, _, _, _, _, _, _⟩ :=
+              erasableCheck_fullSsa_drain (s := a) h0 her [] a.process.world
+            change FullSsa.step runtime code a = .blocked ev' b' at hs
+            rw [hs] at hs1; cases hs1
+          | extended tables blocks =>
+            rcases h0 with href | ⟨words, rfl, hprim⟩
+            · obtain ⟨_, _, hs1, _, _, _, _, _, _⟩ :=
+                erasableCheck_liftSsaExt_drain (p := .extended tables blocks) (s := a) her href [] a.process.world
+              rw [hs] at hs1; cases hs1
+            · have hs1 : LiftSsaExt.step runtime (.extended tables blocks) a =
+                  .next [.evGcSafepoint words] a.advance := by
+                simp [LiftSsaExt.step, hprim, LiftSsaExt.exec]; rfl
+              rw [hs] at hs1; cases hs1
+        | done _ _ => rw [hs] at hstep; cases hstep
+        | stuck => rw [hs] at hstep; cases hstep
+      obtain ⟨hcb, hqHead, hpidB, hworldB, hdrainB⟩ :=
+        atSyncChain_liftSsaExt_check_step hblk her hnextChain hrawStep
+      have hstepD : ∀ pending w',
+          resumeStep (LiftSsaExt.step runtime p) (drainState a pending w') =
+            .next head (drainState b pending w') := fun pending w' => by
+        simp [resumeStep, hdrainB pending w']
+      rcases ih hcb with ⟨rfl, rfl, rfl, hcb'⟩ |
+        ⟨k1, k2, tr1, tr2, m, hkEq, htrEq, htr1Q, hseg1, hseg1D, hseg2, hpM, hwM, hend⟩
+      · exact Or.inr ⟨1, 0, head, [], b, by omega, by simp, by simpa using hqHead,
+          .cons hstep (.nil b), fun pending w' => .cons (hstepD pending w') (.nil _),
+          .nil b, hpidB, hworldB, Or.inr ⟨rfl, rfl, rfl, hcb'⟩⟩
+      · exact Or.inr ⟨k1 + 1, k2, head ++ tr1, tr2, m, by omega,
+          by rw [List.append_assoc, htrEq],
+          by rw [eraseInternalEvents_append, hqHead, htr1Q]; rfl,
+          .cons hstep hseg1, fun pending w' => .cons (hstepD pending w') (hseg1D pending w'),
+          hseg2, hpM.trans hpidB, hwM.trans hworldB, hend⟩
+
 end BeamcProofs.Top.CutEndToEndSync
