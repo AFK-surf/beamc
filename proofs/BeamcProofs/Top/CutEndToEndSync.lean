@@ -10219,9 +10219,12 @@ theorem liftSsaExt_step_drain_of_quiet
         | control term =>
           cases term with
           | ret _ | retMany _ =>
-            simpa [LiftSsaExt.exec, FullSsa.exec, LiftSsaExt.Program.returnInput] using hnext
+            cases hs : s.stack <;>
+              simpa [LiftSsaExt.exec, FullSsa.exec, LiftSsaExt.Program.returnInput,
+                LiftSsaExt.Program.returnCaller_reference, LiftSsaExt.Program.tables, hs] using hnext
           | callImport _ _ _ mode | callApply _ _ _ mode | callClosure _ _ mode =>
-            cases mode <;> simpa [LiftSsaExt.exec, FullSsa.exec, LiftSsaExt.Program.finishTailCall_reference] using hnext
+            cases mode <;> simpa [LiftSsaExt.exec, FullSsa.exec,
+              LiftSsaExt.Program.finishTailCall_reference, LiftSsaExt.Program.tables] using hnext
           | _ => exact hnext
       have ⟨hD, hp, hw⟩ := liftSsaExt_exec_drain_of_quiet (p := .reference code) hblk hq trivial hnext'
       refine ⟨?_, hp, hw⟩
@@ -10234,9 +10237,12 @@ theorem liftSsaExt_step_drain_of_quiet
       | control term =>
         cases term with
         | ret _ | retMany _ =>
-          simpa [LiftSsaExt.exec, FullSsa.exec, LiftSsaExt.Program.returnInput] using hD
+          cases hs : s.stack <;>
+            simpa [LiftSsaExt.exec, FullSsa.exec, LiftSsaExt.Program.returnInput,
+              LiftSsaExt.Program.returnCaller_reference, LiftSsaExt.Program.tables, hs] using hD
         | callImport _ _ _ mode | callApply _ _ _ mode | callClosure _ _ mode =>
-          cases mode <;> simpa [LiftSsaExt.exec, FullSsa.exec, LiftSsaExt.Program.finishTailCall_reference] using hD
+          cases mode <;> simpa [LiftSsaExt.exec, FullSsa.exec,
+            LiftSsaExt.Program.finishTailCall_reference, LiftSsaExt.Program.tables] using hD
         | _ => exact hD
   | extended tables blocks =>
     dsimp only [LiftSsaExt.step] at hnext ⊢
@@ -10248,6 +10254,7 @@ theorem liftSsaExt_step_drain_of_quiet
       rw [LiftSsaExt.Program.fetch, show s.frame.point.modAtom = s.currentModule from rfl, hf] at hblock
       rw [LiftSsaExt.Program.fetch, show s.frame.point.modAtom = s.currentModule from rfl, hf] at hextra
       rw [hf] at hnext
-      exact liftSsaExt_exec_drain_of_quiet (p := .extended tables blocks) hblock hq (by cases blk <;> exact hextra) hnext
+      exact liftSsaExt_exec_drain_of_quiet (p := .extended tables blocks) hblock hq
+        (by cases blk <;> first | exact trivial | exact hextra) hnext
 
 end BeamcProofs.Top.CutEndToEndSync
