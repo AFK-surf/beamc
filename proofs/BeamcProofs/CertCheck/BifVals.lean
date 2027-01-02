@@ -1096,20 +1096,77 @@ private theorem prim_none_exit_none {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             · exact hother h
             · obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
               split at h
-              · rcases hpop with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ <;>
+              · rcases hpop with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, rfl⟩, _⟩ | ⟨rfl, _⟩ <;>
                   (try dsimp only at h; exact hother h)
               · exact hother h
           · obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
             split at h
-            · rcases hpop with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ <;>
+            · rcases hpop with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, rfl⟩, _⟩ | ⟨rfl, _⟩ <;>
                 (try dsimp only at h; exact hother h)
             · exact hother h
     unfold ssa_sym.ssa.instr_sym_ext at hext
     dsimp only at hext
     split at hext
     · split at hext
-      · rcases hpop with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ <;>
-          (try dsimp only at hext; exact absurd hext hbase)
+      · rcases hpop with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, _, rfl⟩, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨⟨_, _, rfl⟩, _⟩ | ⟨rfl, _⟩
+        · dsimp only at hext; exact absurd hext hbase
+        · dsimp only at hext; exact absurd hext hbase
+        · dsimp only at hext; exact absurd hext hbase
+        · dsimp only at hext; exact absurd hext hbase
+        · dsimp only at hext; exact absurd hext hbase
+        · dsimp only at hext; exact absurd hext hbase
+        · dsimp only at hext; exact absurd hext hbase
+        · dsimp only at hext; exact absurd hext hbase
+        · dsimp only at hext; exact absurd hext hbase
+        · simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hext
+          exact (hother hext).elim
+        · exfalso
+          unfold BeamcCore.CertCheck.certcheck_mach.path_check.prim_defs_ok at hb_ok
+          obtain ⟨⟨code, key⟩, hkey, hb_ok⟩ := (bind_eq_ok _ _ _).mp hb_ok
+          dsimp only at hb_ok
+          obtain ⟨o, ho, hb_ok⟩ := (bind_eq_ok _ _ _).mp hb_ok
+          cases o with
+          | none => exact absurd (show false = true from Result.ok_injective hb_ok) (by decide)
+          | some r =>
+            unfold BeamcCore.CertCheck.encode.prim_key BeamcCore.CertCheck.encode.serialize_prim
+              BeamcCore.CertCheck.ssa.prim_opcode at hkey
+            simp only [bind_ok, BeamcCore.CertCheck.ssa.PRIM_FLOAT_BOX] at hkey
+            have hc : code = 26#u32 := by
+              obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+              obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+              obtain ⟨_, -, hkey⟩ := (bind_eq_ok _ _ _).mp hkey
+              exact (Prod.mk.inj (Result.ok_injective hkey)).1.symm
+            subst hc
+            have step_i (i j : Std.Usize) (hij : i.val + 1 = j.val) : (i + 1#usize) = ok j := by
+              have sp := UScalar.add_spec (x := i) (y := 1#usize) (by scalar_tac)
+              obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp sp
+              have eq : z = j := UScalar.eq_of_val_eq (by rw [hzv]; exact hij)
+              rwa [eq] at hz
+            have h0 := step_i 0#usize 1#usize rfl
+            have h1 := step_i 1#usize 2#usize rfl
+            have h2 := step_i 2#usize 3#usize rfl
+            have h3 := step_i 3#usize 4#usize rfl
+            have h4 := step_i 4#usize 5#usize rfl
+            have h5 := step_i 5#usize 6#usize rfl
+            have h6 := step_i 6#usize 7#usize rfl
+            have h7 := step_i 7#usize 8#usize rfl
+            have h8 := step_i 8#usize 9#usize rfl
+            have h9 := step_i 9#usize 10#usize rfl
+            have h10 := step_i 10#usize 11#usize rfl
+            have h11 := step_i 11#usize 12#usize rfl
+            have prim_row_26 :
+                BeamcCore.CertCheck.mach_verify.linear.table.prim_row 26#u32 = ok none := by
+              unfold BeamcCore.CertCheck.mach_verify.linear.table.prim_row
+                BeamcCore.CertCheck.mach_verify.linear.table.prim_row_loop
+              repeat (rw [loop.eq_1]; simp [BeamcCore.CertCheck.mach_verify.linear.table.prim_row_loop.body,
+                BeamcCore.CertCheck.mach_verify.linear.table.admitted_prim_at,
+                BeamcCore.CertCheck.mach_verify.linear.table.ADMITTED_PRIMS,
+                BeamcCore.CertCheck.mach_verify.linear.table.BAR_PRIM,
+                Array.index_usize, Array.make,
+                lift, bind_ok, global_simps, h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11])
+            rw [prim_row_26] at ho; cases Result.ok_injective ho
+        · dsimp only at hext; exact absurd hext hbase
+        · dsimp only at hext; exact absurd hext hbase
       · exact absurd hext hbase
     · exact absurd hext hbase
 

@@ -1402,9 +1402,13 @@ theorem out_nifStart (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         dsimp only at hsent
         have hqrow : prow.result = .Query := by
           rcases (BeamcProofs.SsaSym.Ext.prim_row_ok hprow prow rfl).2.2 with
-            ⟨_, h, _⟩ | ⟨_, h, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨_, h, _⟩
+            ⟨_, h, _⟩ | ⟨_, h, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨_, h, _⟩
           · exact h
           · exact h
+          · exact absurd he (by decide)
+          · exact absurd he (by decide)
+          · exact absurd he (by decide)
+          · exact absurd he (by decide)
           · exact absurd he (by decide)
           · exact absurd he (by decide)
           · exact absurd he (by decide)

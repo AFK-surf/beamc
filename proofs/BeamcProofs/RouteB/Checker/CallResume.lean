@@ -533,7 +533,7 @@ private theorem notFunArity_from {W : SegCalls} {ci : Usize} {steps : List SymSt
           rw [List.getElem?_eq_getElem h0] at hkey_head
           have e0 := Option.some.inj hkey_head
           rw [e0] at h2
-          rcases hcode_cases with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
+          rcases hcode_cases with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
           · exact nfa c hc n r1 imm h hr1 hdesc
           all_goals exact absurd h2 (by decide)
         · exfalso

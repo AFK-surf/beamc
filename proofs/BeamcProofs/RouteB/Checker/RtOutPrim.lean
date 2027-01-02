@@ -82,6 +82,13 @@ structure PrimCall (P : WProg World) (g : Nat) (cl : Call (P.W g).mf (P.W g).sig
       ∀ (ms : Nat → MState), LineRun (P.W g).mf.ops.val ms j cl.pos.val →
         (ms cl.pos.val).env = P.prog.consts g →
         P.prog.primUpdateRecordOf (P.arch.arg (ms cl.pos.val) 1).toNat = some (sz.val, idxs.val.map (·.val))
+  floatArithPayload : ∀ fop codeNat,
+    BeamcCore.CertCheck.encode.prim_key (.FloatArith fop) = ok (code, key) →
+    BeamcCore.CertCheck.ssa.float_op_code fop = ok codeNat →
+    ∃ j : Nat, j < cl.pos.val ∧ Straight (P.W g).mf.ops.val j cl.pos.val ∧
+      ∀ (ms : Nat → MState), LineRun (P.W g).mf.ops.val ms j cl.pos.val →
+        (ms cl.pos.val).env = P.prog.consts g →
+        P.prog.primFloatArithOf (P.arch.arg (ms cl.pos.val) 1).toNat = some codeNat.val
 
 /-- **The image's primitives are the producer's** (named premise, of the program): `PrimCall` at every `Prim` call the
 producer accepted, of the code whose key its barrier has; `prop` additionally asks for the check against `0` the

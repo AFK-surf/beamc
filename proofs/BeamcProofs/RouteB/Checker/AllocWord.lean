@@ -454,6 +454,153 @@ theorem awl1_found {ar ar3 : Arena} {ps : certcheck_mach.path_check.P} {work wor
     Fr ar ar3 ∧ (found ≠ ssa_sym.sym.NONE → Found ps want size found ar3) :=
   awl1_found_gen run
 
+theorem awl2_found_gen {ar ar3 : Arena} {v : alloc.vec.Vec Std.U32} {v1 : alloc.vec.Vec Bool}
+    {l : certcheck_word.Lits} {v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32)}
+    {ve : alloc.vec.Vec (Std.U32 × alloc.vec.Vec (Std.U32 × Bool))}
+    {v3 : alloc.vec.Vec certcheck_mach.path_check.Bar} {i i1 i2 : Std.Usize} {i3 i4 : Std.U32}
+    {v4 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize)} {v5 : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)}
+    {i5 i6 : Std.U32} {i7 : Std.I64}
+    {v6 : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)} {v7 : alloc.vec.Vec (Std.U32 × Bool)}
+    {v8 v9 : alloc.vec.Vec Std.U32} {sLo sHi : Std.I64} {v10 : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
+    {v11 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)} {v12 : alloc.vec.Vec certcheck_mach.Past}
+    {v13 : alloc.vec.Vec (Std.U32 × Std.U32)}
+    {v14 : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U64)}
+    {v15 : alloc.vec.Vec certcheck_mach.path_check.SrcProj} {v16 : alloc.vec.Vec (Std.U32 × Std.U32)}
+    {work work2 : Std.U64} {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32}
+    (run : certcheck_mach.path_check.alloc_word_loop2 ar v v1 l v2 ve v3 i i1 i2 i3 i4 v4 v5 i5 i6 i7 v6
+      v7 v8 v9 sLo sHi v10 v11 v12 v13 v14 v15 v16 work want size ssa_sym.sym.NONE 0#usize = ok (ar3, work2, found)) :
+    Fr ar ar3 ∧ (found ≠ ssa_sym.sym.NONE → Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
+      v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13, v14, v15, v16⟩ want size found ar3) := by
+  unfold certcheck_mach.path_check.alloc_word_loop2 at run
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (x : Arena × Std.U64 × Std.U32 × Std.Usize) => Fr ar x.1 ∧
+      (x.2.2.1 = ssa_sym.sym.NONE ∨ Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
+        v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13, v14, v15, v16⟩ want size x.2.2.1 x.1))
+    (fun (y : Arena × Std.U64 × Std.U32) => Fr ar y.1 ∧
+      (y.2.2 ≠ ssa_sym.sym.NONE → Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
+        v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13, v14, v15, v16⟩ want size y.2.2 y.1))
+    ?_ ?_ _ _ ⟨Fr.refl _, Or.inl rfl⟩ run
+  · rintro ⟨arX, wk, fnd, c⟩ ⟨arY, wkY, fndY, cY⟩ ⟨f0, inv⟩ step
+    dsimp only at f0 inv step
+    unfold certcheck_mach.path_check.alloc_word_loop2.body at step
+    by_cases hc : c < alloc.vec.Vec.len v5
+    · rw [if_pos hc] at step
+      by_cases hnone : fnd = ssa_sym.sym.NONE
+      · rw [if_pos hnone] at step
+        obtain ⟨wk1, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨a, w, val⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨h, off⟩, hbo, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨ar1, found1⟩, hsel, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨c1, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := Result.ok_injective step
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+        dsimp only
+        have same : (ar1, found1) = (arX, fnd) → Fr ar ar1 ∧
+            (found1 = ssa_sym.sym.NONE ∨ Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
+              v6, v7, v8, v9, sLo, sHi, v10, v11, v12, v13, v14, v15, v16⟩ want size found1 ar1) := by
+          intro e; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, rfl⟩ := e; exact ⟨f0, Or.inl hnone⟩
+        split at hsel
+        · obtain ⟨i9, -, hsel⟩ := (bind_eq_ok _ _ _).mp hsel
+          split at hsel
+          · obtain ⟨⟨tb, t0⟩, htb, hsel⟩ := (bind_eq_ok _ _ _).mp hsel
+            obtain ⟨⟨fb, tf⟩, hfb, hsel⟩ := (bind_eq_ok _ _ _).mp hsel
+            obtain ⟨rel, hrl, hsel⟩ := (bind_eq_ok _ _ _).mp hsel
+            obtain ⟨en, hen, hsel⟩ := (bind_eq_ok _ _ _).mp hsel
+            have erl : rel = core.num.I64.wrapping_sub off t0 := (Result.ok_injective hrl).symm
+            have een : en = core.num.I64.saturating_add rel size := (Result.ok_injective hen).symm
+            subst erl een
+            split at hsel
+            · rename_i hht
+              split at hsel
+              · rename_i hft
+                split at hsel
+                · rename_i hrel
+                  obtain ⟨i10, hmod, hsel⟩ := (bind_eq_ok _ _ _).mp hsel
+                  split at hsel
+                  · rename_i hm0
+                    split at hsel
+                    · rename_i hroom
+                      obtain ⟨i11, hi11, hsel⟩ := (bind_eq_ok _ _ _).mp hsel
+                      have ei11 : i11 = core.num.I64.wrapping_sub tf t0 := (Result.ok_injective hi11).symm
+                      subst ei11
+                      split at hsel
+                      · rename_i hend
+                        obtain ⟨⟨b, ar2⟩, hat, hsel⟩ := (bind_eq_ok _ _ _).mp hsel
+                        have fr2 := BeamcProofs.RouteB.Checker.ExitFrame.gt_alloc_at _ hat
+                        obtain ⟨i12, hi12, hsel⟩ := (bind_eq_ok _ _ _).mp hsel
+                        have e12 := Result.ok_injective hsel
+                        simp only [Prod.mk.injEq] at e12
+                        obtain ⟨rfl, rfl⟩ := e12
+                        cases b with
+                        | true =>
+                          simp only [if_true, Result.ok.injEq] at hi12
+                          subst hi12
+                          rw [hht] at hbo hat; rw [hft] at hfb
+                          have hrel' : 0 ≤ (core.num.I64.wrapping_sub off t0).val := by
+                            have := hrel; simp only [GE.ge] at this
+                            have l0 : (0#i64).val = 0 := by first | rfl | decide | simp
+                            have : (0#i64).val ≤ (core.num.I64.wrapping_sub off t0).val := this
+                            omega
+                          have hm8 : (core.num.I64.wrapping_sub off t0).val % 8 = 0 := by
+                            have e1 := BeamcProofs.RouteB.Checker.AllocAt.i64_mod8 hmod hrel'
+                            have : i10.val = 0 := by
+                              first | (rw [hm0]; rfl) | (have := hm0; simp at this; rw [this]; try rfl)
+                            omega
+                          exact ⟨f0.trans fr2, Or.inr ⟨arX, tb, off, t0, tf, hbo, htb, hfb, hrel', hm8,
+                            hroom, hend, hat⟩⟩
+                        | false =>
+                          simp only [Bool.false_eq_true, if_false, Result.ok.injEq] at hi12
+                          subst hi12
+                          exact ⟨f0.trans fr2, Or.inl hnone⟩
+                      · exact same (Result.ok_injective hsel).symm
+                    · exact same (Result.ok_injective hsel).symm
+                  · exact same (Result.ok_injective hsel).symm
+                · exact same (Result.ok_injective hsel).symm
+              · exact same (Result.ok_injective hsel).symm
+            · exact same (Result.ok_injective hsel).symm
+          · exact same (Result.ok_injective hsel).symm
+        · exact same (Result.ok_injective hsel).symm
+      · rw [if_neg hnone] at step; simp at step
+    · rw [if_neg hc] at step; simp at step
+  · rintro ⟨arX, wk, fnd, c⟩ y ⟨f0, inv⟩ step
+    dsimp only at f0 inv step
+    unfold certcheck_mach.path_check.alloc_word_loop2.body at step
+    by_cases hc : c < alloc.vec.Vec.len v5
+    · rw [if_pos hc] at step
+      by_cases hnone : fnd = ssa_sym.sym.NONE
+      · rw [if_pos hnone] at step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        simp at step
+      · rw [if_neg hnone] at step
+        have e := Result.ok_injective step
+        simp only [ControlFlow.done.injEq] at e; subst e
+        refine ⟨f0, fun hne => ?_⟩
+        rcases inv with h0 | h0
+        · exact absurd h0 hne
+        · exact h0
+    · rw [if_neg hc] at step
+      have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at e; subst e
+      refine ⟨f0, fun hne => ?_⟩
+      rcases inv with h0 | h0
+      · exact absurd h0 hne
+      · exact h0
+
+theorem awl2_found {ar ar3 : Arena} {ps : certcheck_mach.path_check.P} {work work2 : Std.U64}
+    {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32}
+    (run : certcheck_mach.path_check.alloc_word_loop2 ar ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars
+      ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
+      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples
+      ps.src_projs ps.src_proj_words work want size ssa_sym.sym.NONE 0#usize
+      = ok (ar3, work2, found)) :
+    Fr ar ar3 ∧ (found ≠ ssa_sym.sym.NONE → Found ps want size found ar3) :=
+  awl2_found_gen run
+
 /-! ## The object in the view -/
 
 /-- The object's address arithmetic: from heap0 at `H0`, the object at offset `R` and the heap
@@ -719,6 +866,36 @@ theorem fw_sound (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u3
     subst e
     exact ih _ _ _ _ _ _ run ne fin x dx
 
+theorem fw_f64_sound (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32 = ok d1)
+    (ih : AWS C d1) {ar a1 : Arena} {u w : Std.U32} {work work1 : Std.U64} {bits : UInt64}
+    (run : certcheck_mach.path_check.field_word ar ps u d work = ok (w, a1, work1))
+    (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr a1 ar')
+    (dx : denote (BeamcProofs.SsaSym.Ext.absArena ar') V u.val = some (.f64 bits)) :
+    BeamcProofs.Sim.wordU (ρ w.val) = bits := by
+  unfold certcheck_mach.path_check.field_word at run
+  obtain ⟨alive, halv, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨w0, arW, workW⟩, hw, run⟩ := (bind_eq_ok _ _ _).mp run
+  replace run : (if w0 != ssa_sym.sym.NONE then _ else _) = ok (w, a1, work1) := run
+  split at run
+  · have e := Result.ok_injective run
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl⟩ := e
+    obtain ⟨pW, oW⟩ := C.prefix fin
+    have r := C.wfrom _ halv _ _ _ _ _ _ hw ne pW oW (.f64 bits) dx
+    exact (BeamcProofs.Spec.FullVal.f64.inj r).symm
+  · exfalso
+    obtain ⟨d', hd', run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [hd] at hd'
+    have e := Result.ok_injective hd'
+    subst e
+    have r := ih _ _ _ _ _ _ run ne fin (.f64 bits) dx
+    generalize ρ w.val = wv at r
+    cases r with
+    | legacy rl _ =>
+      obtain ⟨old, -, heq⟩ := rl
+      cases old <;> simp [BeamcProofs.Spec.FullVal.ofVal] at heq
+    | entity _ _ e => cases e
+
 /-- **`field_words`** at depth `d`: the words appended after `want` represent the items' values,
 one per item from `i`. -/
 theorem fws_sound (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32 = ok d1)
@@ -837,6 +1014,28 @@ theorem denote_tuple {A : BeamcProofs.SsaSym.Arena} {V : BeamcProofs.SsaSym.Env}
       · simp at dx
   · simp at dx
 
+/-- The value of a float-box node `Op(OP_FLOAT_BOX, a, b)`. -/
+theorem denote_float_box {A : BeamcProofs.SsaSym.Arena} {V : BeamcProofs.SsaSym.Env} {v a b : Nat}
+    (hv : A[v]? = some (.op 22 a b)) {x : BeamcProofs.Spec.FullVal} (dx : denote A V v = some x) :
+    ∃ bits, denote A V a = some (.f64 bits) ∧ x = .floatBits bits := by
+  rw [denote, hv] at dx
+  dsimp only at dx
+  split at dx
+  · split at dx
+    · simp at dx
+    · rename_i xa hxa
+      split at dx
+      · simp only [BeamcProofs.SsaSym.evalOpX, BeamcProofs.SsaSym.opRow, BeamcProofs.SsaSym.extEval_22] at dx
+        cases xa <;> simp [BeamcProofs.SsaSym.ext22] at dx
+        exact ⟨_, hxa, dx.symm⟩
+      · split at dx
+        · split at dx
+          · simp at dx
+          · simp only [BeamcProofs.SsaSym.evalOpX, BeamcProofs.SsaSym.opRow, BeamcProofs.SsaSym.extEval_22] at dx
+            cases xa <;> simp [BeamcProofs.SsaSym.ext22] at dx
+        · simp at dx
+  · simp at dx
+
 /-- The value of a cons node `Op(OP_MAKE_CONS, a, b)`: the cons of the operands' values. -/
 theorem denote_cons {A : BeamcProofs.SsaSym.Arena} {V : BeamcProofs.SsaSym.Env} {v a b : Nat}
     (hv : A[v]? = some (.op 15 a b)) {x : BeamcProofs.Spec.FullVal} (dx : denote A V v = some x) :
@@ -884,6 +1083,97 @@ theorem Ctx.denote_none (C : Ctx f V Ew ρ ar' ps hv M) {x : BeamcProofs.Spec.Fu
   have hb := C.bd
   rw [denote, List.getElem?_eq_none (by omega)] at h
   simp at h
+
+/-- **A float box**: the word of a fresh boxed float whose header is `HDR_FLOAT` (arity 1) and whose
+payload word holds the operand's `F64` bit pattern. -/
+theorem aw_float_box_core (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32 = ok d1)
+    (ih : AWS C d1) {ar ar1 ar2 ar3 ar4 ar5 : Arena} {v l n1 a i2 found t i5 : Std.U32}
+    {work work1 work2 : Std.U64} {want1 : alloc.vec.Vec Std.U32} {i0 i1 : Std.U64} {size : Std.I64}
+    (hget : ssa_sym.sym.Arena.get ar v = ok (.Op 22#u16 l n1))
+    (fa : certcheck_mach.path_check.field_word ar ps l d work = ok (a, ar1, work1))
+    (hna : a ≠ ssa_sym.sym.NONE)
+    (h0 : abi.HDR_FLOAT = ok i0) (h1 : abi.make_header i0 1#u64 = ok i1)
+    (himm2 : ssa_sym.sym.Arena.imm ar1 i1 = ok (i2, ar2))
+    (hwant : want1.val = [i2, a]) (hsz : size.val = 16)
+    (hl2 : certcheck_mach.path_check.alloc_word_loop2 ar2 ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars
+      ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
+      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.stack_lo ps.stack_hi ps.alive ps.moved ps.past ps.seed ps.lit_tuples
+      ps.src_projs ps.src_proj_words work1 want1 size ssa_sym.sym.NONE 0#usize
+      = ok (ar3, work2, found))
+    (hfound : found ≠ ssa_sym.sym.NONE)
+    (himm : ssa_sym.sym.Arena.imm ar3 abi.TAG_PRIMARY_BOXED = ok (t, ar4))
+    (hadd : ssa_sym.sym.Arena.add ar4 found t false = ok (i5, ar5))
+    (fin : Fr ar5 ar') (x : BeamcProofs.Spec.FullVal)
+    (dx : denote (BeamcProofs.SsaSym.Ext.absArena ar') V v.val = some x) :
+    FullRepr hv (ρ i5.val) x ∧ BeamcProofs.SsaSym.valLane x = .Term := by
+  have frames := BeamcProofs.RouteB.Checker.ExitFrame.aw_all d
+  have f01 : Fr ar ar1 := frames.2.1 _ _ _ _ _ fa
+  have f12 : Fr ar1 ar2 := BeamcProofs.RouteB.Checker.ArenaFrame.gt_imm _ himm2
+  obtain ⟨f23, hF⟩ := awl2_found hl2
+  have f34 : Fr ar3 ar4 := BeamcProofs.RouteB.Checker.ArenaFrame.gt_imm _ himm
+  have f45 : Fr ar4 ar5 := BeamcProofs.RouteB.Checker.ArenaFrame.gt_add _ hadd
+  have f3' : Fr ar3 ar' := f34.trans (f45.trans fin)
+  have f2' : Fr ar2 ar' := f23.trans f3'
+  have f1' : Fr ar1 ar' := f12.trans f2'
+  have f0' : Fr ar ar' := f01.trans f1'
+  obtain ⟨p0, -⟩ := C.prefix f0'
+  obtain ⟨p2, o2⟩ := C.prefix f2'
+  have hraw : ar'.nodes.val[v.val]? = some (.Op 22#u16 l n1) :=
+    BeamcProofs.CertCheck.AddSound.prefix_getElem? p0 (BeamcProofs.CertCheck.MemReadSem.get_ok hget)
+  have hA : (BeamcProofs.SsaSym.Ext.absArena ar')[v.val]? = some (.op 22 l.val n1.val) := by
+    simp [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, hraw, BeamcProofs.SsaSym.Ext.absNode]
+  obtain ⟨bits, dxa, rfl⟩ := denote_float_box hA dx
+  refine ⟨?_, rfl⟩
+  have hbits : BeamcProofs.Sim.wordU (ρ a.val) = bits := fw_f64_sound C hd ih fa hna f1' dxa
+  obtain ⟨p3, o3⟩ := C.prefix f3'
+  have hF' := hF hfound
+  obtain ⟨hal, hlt, hw⟩ := obj_reads hF' (by rw [hsz, hwant]; rfl) (by rw [hwant]; simp) C.mem8
+    C.sumVal p3 o3 C.hroom C.hle C.halign M hv C.hreg C.ctx_apart
+  have hw0 := hw 0 (by rw [hwant]; simp)
+  have hw1 := hw 1 (by rw [hwant]; simp)
+  simp only [hwant, List.getElem_cons_zero, List.getElem_cons_succ, Nat.mul_zero, Nat.add_zero,
+    Nat.mul_one] at hw0 hw1
+  have hi2 := (BeamcProofs.CertCheck.AddSound.imm_node (ρ := ρ) himm2 p2 o2 C.sumVal).1
+  have hhdr : abi.HDR_FLOAT = ok 24#u64 := by
+    simp (disch := decide) only [abi.HDR_FLOAT, BeamcProofs.ushl_lit]
+    congr 1
+  rw [hhdr] at h0; cases Result.ok_injective h0
+  obtain ⟨hh, hmk, hhv⟩ := BeamcProofs.Spec.makeHeader_eq_abi 6 (by decide) 1#u64 (by decide)
+  have hbridge : abi.make_header 24#u64 1#u64 = beamc_core.abi.make_header 24#u64 1#u64 := by
+    simp only [BeamcCore.CertCheck.abi.make_header, beamc_core.abi.make_header,
+      BeamcCore.CertCheck.abi.HDR_ARITY_SHIFT, beamc_core.abi.HDR_ARITY_SHIFT,
+      BeamcCore.CertCheck.abi.HDR_SUBTAG_MASK, beamc_core.abi.HDR_SUBTAG_MASK,
+      BeamcCore.CertCheck.abi.TAG_PRIMARY_HEADER, beamc_core.abi.TAG_PRIMARY_HEADER]
+  have hmk' : beamc_core.abi.make_header 24#u64 1#u64 = ok hh := hmk
+  rw [hbridge, hmk'] at h1; cases Result.ok_injective h1
+  have hhead : hv.stable (ρ found.val).toNat =
+      some (BeamcProofs.Spec.makeHeader BeamcProofs.Spec.hdrFloat 1) := by
+    rw [hw0, hi2]
+    congr 1
+    apply UInt64.toNat_inj.mp
+    have e2 : (BeamcProofs.Spec.makeHeader BeamcProofs.Spec.hdrFloat 1).toNat = i1.val := by
+      simpa [BeamcProofs.Spec.hdrFloat] using hhv
+    show i1.bv.toNat % 2 ^ 64 = _
+    rw [Nat.mod_eq_of_lt i1.bv.isLt, e2]; rfl
+  have hpay : hv.stable ((ρ found.val).toNat + 8) = some bits := by
+    rw [hw1, ← hbits]; rfl
+  obtain ⟨p5, o5⟩ := C.prefix fin
+  have ha := (BeamcProofs.CertCheck.AddSound.add_sound (ρ := ρ) hadd).2.2 ar' C.sumVal p5 o5
+  obtain ⟨p4, o4⟩ := C.prefix (f45.trans fin)
+  have ht := (BeamcProofs.CertCheck.AddSound.imm_node (ρ := ρ) himm p4 o4 C.sumVal).1
+  have hword : ρ i5.val = BitVec.ofNat 64 ((ρ found.val).toNat + 2) := by
+    rw [ha, ht]
+    simp only [BeamcProofs.CertCheck.AddSound.sgn, Bool.false_eq_true, if_false, abi.TAG_PRIMARY_BOXED]
+    apply BitVec.eq_of_toNat_eq
+    have hb := (ρ found.val).isLt
+    simp [BitVec.toNat_add]
+    try omega
+  rw [hword]
+  have heq_w : BeamcProofs.Sim.wordU (BitVec.ofNat 64 ((ρ found.val).toNat + 2)) =
+      UInt64.ofNat ((ρ found.val).toNat + 2) :=
+    UInt64.toNat_inj.mp (by simp [BeamcProofs.Sim.wordU])
+  exact BeamcProofs.Sim.FullRepr.of_legacy
+    ⟨.floatBits bits, heq_w ▸ BeamcProofs.Spec.RefinesVal.float hal (ρ found.val).isLt hhead hpay, rfl⟩
 
 /-- **A cons**: the word of a fresh cons `[a | b]` whose fields' words represent the operands. -/
 theorem aw_cons_core (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32 = ok d1)
@@ -1246,7 +1536,44 @@ theorem aw_step (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32
   rw [if_neg ht] at run
   by_cases hc : op = ssa_sym.ssa.OP_MAKE_CONS
   swap
-  · rw [if_neg hc] at run; exact (none_of run).elim
+  · rw [if_neg hc] at run
+    by_cases hfb : op = ssa_sym.ssa.OP_FLOAT_BOX
+    swap
+    · rw [if_neg hfb] at run; exact (none_of run).elim
+    rw [if_pos hfb] at run
+    have hop : op = 22#u16 := by rw [hfb]; simp only [ssa_sym.ssa.OP_FLOAT_BOX]
+    subst hop
+    obtain ⟨⟨a, ar1, wk1⟩, fa, run⟩ := (bind_eq_ok _ _ _).mp run
+    replace run : (if a = ssa_sym.sym.NONE then _ else _) = ok (w, a1, work1) := run
+    by_cases hna : a = ssa_sym.sym.NONE
+    · rw [if_pos hna] at run; exact (none_of run).elim
+    rw [if_neg hna] at run
+    obtain ⟨i0, h0, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨i1, h1, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨i2, ar2⟩, himm2, run⟩ := (bind_eq_ok _ _ _).mp run
+    try dsimp only at run
+    obtain ⟨want, hp1, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨want1, hp2, run⟩ := (bind_eq_ok _ _ _).mp run
+    have hwant : want1.val = [i2, a] := by
+      rw [BeamcProofs.Ssa.push_ok _ _ _ hp2, BeamcProofs.Ssa.push_ok _ _ _ hp1]; simp
+    obtain ⟨i4, hi4, run⟩ := (bind_eq_ok _ _ _).mp run
+    have hi4' : UScalar.hcast .I64 (alloc.vec.Vec.len want1) = i4 := Result.ok_injective hi4
+    obtain ⟨size, hmul, run⟩ := (bind_eq_ok _ _ _).mp run
+    have hsz : size.val = 16 := by
+      rw [imul_val hmul, ← hi4', usize_i64_val _ (by simp [hwant])]; simp [hwant]
+    obtain ⟨⟨ar3, wk2, found⟩, hl2, run⟩ := (bind_eq_ok _ _ _).mp run
+    replace run : (if found = ssa_sym.sym.NONE then _ else _) = ok (w, a1, work1) := run
+    by_cases hf : found = ssa_sym.sym.NONE
+    · rw [if_pos hf] at run; exact (none_of run).elim
+    rw [if_neg hf] at run
+    obtain ⟨⟨t, ar4⟩, himm, run⟩ := (bind_eq_ok _ _ _).mp run
+    try dsimp only at run
+    obtain ⟨⟨i5, ar5⟩, hadd, run⟩ := (bind_eq_ok _ _ _).mp run
+    replace run : ok (i5, ar5, wk2) = ok (w, a1, work1) := run
+    have e := Result.ok_injective run
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl⟩ := e
+    exact aw_float_box_core C hd ih hget fa hna h0 h1 himm2 hwant hsz hl2 hf himm hadd fin x dx
   rw [if_pos hc] at run
   have hop : op = 15#u16 := by rw [hc]; simp only [ssa_sym.ssa.OP_MAKE_CONS]
   subst hop

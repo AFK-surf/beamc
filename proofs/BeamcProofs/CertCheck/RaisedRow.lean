@@ -335,7 +335,7 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
           unfold certcheck_mach.path_check.instr_sym; simp only [bind_ok]; rfl] at hq
         rw [hb1] at hq
         simp only [bind_ok, ite_true] at hq
-        obtain ⟨b2, -, hq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hq
+        obtain ⟨b2, hbm, hq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hq
         cases b2 with
         | false =>
           simp only [Bool.false_eq_true, ite_false] at hq
@@ -354,11 +354,14 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
             have ec : c2 = code := (Prod.mk.inj (Result.ok_injective hcode)).1
             subst ec
             have hadm := BeamcProofs.SsaSym.Ext.serialize_prim_admitted hser
+            have hnot_float : op ≠ .FloatBox ∧ op ≠ .FloatUnbox :=
+              ⟨fun h => by subst h; simp [certcheck_mach.path_check.map_prim_args_ok] at hbm,
+               fun h => by subst h; simp [certcheck_mach.path_check.map_prim_args_ok] at hbm⟩
             have hop : op = .IsFunctionArity ∨ op = .HasMapFields ∨
                 (∃ sz idxs ip, op = .UpdateRecord sz idxs ip) ∨ op = .MapGetElements ∨
                 op = .MapPutAssoc ∨ op = .MapPutExact ∨ op = .GetException ∨ op = .ReRaise ∨
-                op = .NifStart := by
-              rcases hpro.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩
+                op = .FloatFromTerm ∨ (∃ fop, op = .FloatArith fop) ∨ op = .NifStart := by
+              rcases hpro.2.2 with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩
               · exact .inl (hadm.1 hc)
               · exact .inr (.inl (hadm.2.1 hc))
               · exact .inr (.inr (.inl (hadm.2.2.1 hc)))
@@ -367,7 +370,12 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
               · exact .inr (.inr (.inr (.inr (.inr (.inl (hadm.2.2.2.2.2.1 hc))))))
               · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl (hadm.2.2.2.2.2.2.1 hc)))))))
               · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (hadm.2.2.2.2.2.2.2.1 hc))))))))
-              · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (hadm.2.2.2.2.2.2.2.2 hc))))))))
+              · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (hadm.2.2.2.2.2.2.2.2.2.1 hc)))))))))
+              · exact absurd (hadm.2.2.2.2.2.2.2.2.2.2.1 hc) hnot_float.2
+              · exact absurd (hadm.2.2.2.2.2.2.2.2.2.2.2.1 hc) hnot_float.1
+              · obtain ⟨fop, -, hfo⟩ := hadm.2.2.2.2.2.2.2.2.2.2.2.2 hc
+                exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨fop, hfo⟩)))))))))
+              · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (hadm.2.2.2.2.2.2.2.2.1 hc))))))))))
             have g : Fr ar2 z'.1 := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hp).trans
               (BeamcProofs.RouteB.Checker.SrcFrame.gt_prim_bo_row _ hbo)
             obtain ⟨-, bd, -⟩ := arOK_down (g.trans (raised_fr (rtg_to_last h1 chE last) last nb h2 hstep)) finE
@@ -399,11 +407,15 @@ theorem raised_call_exc (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa
           | false => simp [hrb] at hb1
           | true => rfl
         have h11 : code = 11#u32 := by
-          rcases hpro.2.2 with ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨h, _, _⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩
+          rcases hpro.2.2 with ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨h, _, _⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩ | ⟨_, _, hf⟩
           · exact absurd (hf.symm.trans hbo) (by decide)
           · exact absurd (hf.symm.trans hbo) (by decide)
           · exact absurd (hf.symm.trans hbo) (by decide)
           · exact h
+          · exact absurd (hf.symm.trans hbo) (by decide)
+          · exact absurd (hf.symm.trans hbo) (by decide)
+          · exact absurd (hf.symm.trans hbo) (by decide)
+          · exact absurd (hf.symm.trans hbo) (by decide)
           · exact absurd (hf.symm.trans hbo) (by decide)
           · exact absurd (hf.symm.trans hbo) (by decide)
           · exact absurd (hf.symm.trans hbo) (by decide)

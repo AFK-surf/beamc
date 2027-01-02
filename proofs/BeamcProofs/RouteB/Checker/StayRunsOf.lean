@@ -1116,9 +1116,15 @@ private theorem recipe_pure_info
             cases fl
             · simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure]
             · cases op with
+              | FloatBox =>
+                simp only [BeamcProofs.SsaSym.Ext.recipe, BeamcProofs.SsaSym.Ext.extRecipe] at hrc
+                split at hrc <;> simp_all
               | FloatUnbox =>
                 simp only [BeamcProofs.SsaSym.Ext.recipe, BeamcProofs.SsaSym.Ext.extRecipe] at hrc
-                split at hrc <;> (try split at hrc) <;> simp at hrc
+                rw [if_neg (by simp)] at hrc
+                split at hrc
+                · split at hrc <;> cases hrc
+                · cases hrc
               | _ =>
                 simp [BeamcProofs.SsaSym.Ext.recipe, BeamcProofs.SsaSym.Ext.extRecipe,
                   BeamcProofs.SsaSym.Ext.baseRecipe] at hrc

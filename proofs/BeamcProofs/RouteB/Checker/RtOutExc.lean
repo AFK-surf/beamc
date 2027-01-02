@@ -197,17 +197,23 @@ theorem code_same {W : SegCalls} {c : Call W.mf W.sigs W.atoms} {a a' : SymStep}
 theorem three_results {W : SegCalls} {c : Call W.mf W.sigs W.atoms} {a : SymStep} {nr n : U32}
     {key : alloc.vec.Vec U64} {xs : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (B : PrimStep W c a 18#u32 nr n key xs ro) : nr = 3#u32 := by
-  rcases B.row with ⟨h, -⟩ | ⟨-, h⟩ | ⟨h, -⟩
+  rcases B.row with ⟨h, -⟩ | ⟨-, h⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
   · exact absurd h (by first | decide | simp | scalar_tac)
   · exact h
+  · exact absurd h (by first | decide | simp | scalar_tac)
+  · exact absurd h (by first | decide | simp | scalar_tac)
+  · exact absurd h (by first | decide | simp | scalar_tac)
   · exact absurd h (by first | decide | simp | scalar_tac)
 
 /-- An `UpdateRecord` has one result. -/
 theorem one_result {W : SegCalls} {c : Call W.mf W.sigs W.atoms} {a : SymStep} {nr n : U32}
     {key : alloc.vec.Vec U64} {xs : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (B : PrimStep W c a 10#u32 nr n key xs ro) : nr = 1#u32 := by
-  rcases B.row with ⟨-, h⟩ | ⟨h, -⟩ | ⟨h, -⟩
+  rcases B.row with ⟨-, h⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
   · exact h
+  · exact absurd h (by first | decide | simp | scalar_tac)
+  · exact absurd h (by first | decide | simp | scalar_tac)
+  · exact absurd h (by first | decide | simp | scalar_tac)
   · exact absurd h (by first | decide | simp | scalar_tac)
   · exact absurd h (by first | decide | simp | scalar_tac)
 
@@ -252,7 +258,7 @@ theorem prim_answer (G : MoveStat P g) (hs : ci.val < (P.X g).segs.val.length) {
     obtain ⟨_, _, _, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
     have hh := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
     rw [hh]
-    rcases B.row with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;>
+    rcases B.row with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;>
       (intro heq; simp only [Option.some.injEq] at heq;
        have := congrArg UScalar.val heq; simp [BeamcCore.CertCheck.ssa.PRIM_BS_START_MATCH] at this)
   exact ⟨B.kind, collects_prim, .inr hnoBsm,
@@ -471,7 +477,7 @@ theorem prim_tgt (R0 : Reads) (S : ProgStat P mabi row sigs) (r : RunStat R) (x8
     obtain ⟨_, _, _, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
     have h1 := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
     rw [← hii, himm] at h1
-    rcases B.row with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ <;> rw [hc] at h1 <;> cases h1
+    rcases B.row with ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ | ⟨hc, -⟩ <;> rw [hc] at h1 <;> cases h1
   refine ⟨barTgt_at_ty (ty := .Term) R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha BA hk hin trav
     pc cb (cb.rootsMove coll) (by rw [seenB]) rfl rfl onlyR ?_ ?_ (fun _ _ => nmd)
     (fun bar hb q hq u hu => .inl (resTy bar hb q hq u hu))
@@ -1699,7 +1705,7 @@ private theorem hasMapFields_noExc {p : mach_verify.segprod.Prod} {mf : BeamcCor
     | some pr =>
       obtain ⟨-, -, hcases⟩ := BeamcProofs.SsaSym.Ext.prim_row_ok ho' pr rfl
       have hq : pr.result = .Query := by
-        rcases hcases with ⟨he, _⟩ | ⟨_, hr⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩
+        rcases hcases with ⟨he, _⟩ | ⟨_, hr⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩
         · cases he
         · exact hr.1
         all_goals cases he
@@ -1756,11 +1762,15 @@ private theorem mapGet_branchOnly_noExc {p : mach_verify.segprod.Prod} {mf : Bea
     | some pr =>
       obtain ⟨-, -, hcases⟩ := BeamcProofs.SsaSym.Ext.prim_row_ok ho' pr rfl
       have hxt : pr.result = .XRegsTail := by
-        rcases hcases with ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨_, hr⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩
+        rcases hcases with ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨_, hr⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩
         · cases he
         · cases he
         · cases he
         · exact hr.1
+        · cases he
+        · cases he
+        · cases he
+        · cases he
         · cases he
         · cases he
         · cases he
@@ -6613,7 +6623,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     prim_pair R0 S hg H hcop nfa al8 hnc ha B
   -- the homes hold the entry words, before the row and after it
   have nr16 : nr.val ≤ 16 := by
-    rcases B.row with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> first | decide | simp | scalar_tac
+    rcases B.row with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> first | decide | simp | scalar_tac
   have BA := prim_answer G H.hs ha nr16 B
   have homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k.1) r = eC r := by
     obtain ⟨_, _, _, hcr, -⟩ := BA.roots

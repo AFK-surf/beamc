@@ -23,7 +23,7 @@ open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal)
 open BeamcProofs.RouteB.Cut.Wexpand (Grows memo_get_mem RowSound wexpand_from_of alive_leaf_mem
   wArena_get not_overflow_of_grows intern_grows add_grows imm_grows' shift_grows eq_lit_grows row_grows
   is_small_grows no_ovf_grows no_ovf_mul_grows)
-open BeamcProofs.RouteB.Checker.AllocWord (Found awl0_found awl1_found)
+open BeamcProofs.RouteB.Checker.AllocWord (Found awl0_found awl1_found awl2_found)
 open BeamcProofs.RouteB.Checker.AllocAt (base_off_prefix addrVal_of_sumVal alloc_at_reads)
 open BeamcProofs.CertCheck.AddSound (SumVal imm_node imm_grow add_sound alu_sound intern_node)
 open BeamcProofs.CertCheck.PathValBridge (SumVal.ofPathVal w_of)
@@ -279,7 +279,38 @@ theorem alloc_word_eval_eq {a ar arW : Arena} {ps : P} {v d w : U32} {work work1
           have h1 := BeamcProofs.Ssa.push_ok _ _ _ hw1
           rw [h1, h0]; simp [alloc.vec.Vec.new]
         exact found_eval_eq ((awl1_found hl1).2 hf) mem8 hwl1 ht hr ha5 pre nov small pv1 pv2 hheap0
-      · rw [if_neg hcons] at run; exact (none_of run).elim
+      · rw [if_neg hcons] at run
+        by_cases hfb : op = ssa_sym.ssa.OP_FLOAT_BOX
+        · rw [if_pos hfb] at run
+          obtain ⟨⟨fa_w, ar1, work1'⟩, -, run⟩ := (bind_eq_ok _ _ _).mp run
+          change (if fa_w = ssa_sym.sym.NONE then _ else _) = _ at run
+          split at run
+          · exact (none_of run).elim
+          obtain ⟨i0, -, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨i1, -, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨⟨i2, ar2⟩, -, run⟩ := (bind_eq_ok _ _ _).mp run
+          try dsimp only at run
+          obtain ⟨want, hw0, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨want1, hw1, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨i4, -, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨size, -, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨⟨ar3, work2', found⟩, hl2, run⟩ := (bind_eq_ok _ _ _).mp run
+          change (if found = ssa_sym.sym.NONE then _ else _) = _ at run
+          split at run
+          · exact (none_of run).elim
+          rename_i hf
+          obtain ⟨⟨t, ar4⟩, ht, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨⟨r, ar5⟩, hr, run⟩ := (bind_eq_ok _ _ _).mp run
+          have hok := Result.ok_injective run
+          have hrw : r = w := congrArg Prod.fst hok
+          have ha5 : ar5 = arW := congrArg (fun x => x.2.1) hok
+          subst hrw
+          have hwl1 : want1.val.length < 2 ^ 59 := by
+            have h0 := BeamcProofs.Ssa.push_ok _ _ _ hw0
+            have h1 := BeamcProofs.Ssa.push_ok _ _ _ hw1
+            rw [h1, h0]; simp [alloc.vec.Vec.new]
+          exact found_eval_eq ((awl2_found hl2).2 hf) mem8 hwl1 ht hr ha5 pre nov small pv1 pv2 hheap0
+        · rw [if_neg hfb] at run; exact (none_of run).elim
   | _ => exact (none_of run).elim
 
 /-! ## `wexpand_from` determinism from `alive`, `E.memAt`, and `E.literal` -/

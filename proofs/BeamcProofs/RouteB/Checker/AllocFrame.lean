@@ -83,6 +83,20 @@ theorem gt_alloc_word_loop1 {ar : Arena} {v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5
   unfold certcheck_mach.path_check.alloc_word_loop1.body
   kcrawl
 
+set_option maxHeartbeats 1000000 in
+theorem gt_alloc_word_loop2 {ar : Arena} {v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8 v9 v10 i8 i9 v11 v12 v13 v14 v15 v16 v17}
+    {work : Std.U64} {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32} {c : Std.Usize} :
+    GT ar (certcheck_mach.path_check.alloc_word_loop2 ar v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8
+      v9 v10 i8 i9 v11 v12 v13 v14 v15 v16 v17 work want size found c) (fun x => x.1) := by
+  have j0 := @gt_alloc_at
+  unfold certcheck_mach.path_check.alloc_word_loop2
+  refine gt_loop (ga := fun (x : Arena × Std.U64 × Std.U32 × Std.Usize) => x.1)
+    (gb := fun (y : Arena × Std.U64 × Std.U32) => y.1) _ ?_ (ar, work, found, c)
+  rintro ⟨ar1, w1, f1, c1⟩
+  dsimp only
+  unfold certcheck_mach.path_check.alloc_word_loop2.body
+  kcrawl
+
 /-! ## The recursion -/
 
 /-- `alloc_word` at depth `d` only grows the arena, from every arena. -/
@@ -149,6 +163,7 @@ theorem allocAt_step {d : Nat} (hd : d ≤ 64) (ih : AllocAt (d + 1)) : AllocAt 
     fun {_ _ _ _ _ _} => gt_field_words ih _ le_rfl
   have j2 := @gt_alloc_word_loop0
   have j3 := @gt_alloc_word_loop1
+  have j4 := @gt_alloc_word_loop2
   unfold certcheck_mach.path_check.alloc_word
   kcrawl
 

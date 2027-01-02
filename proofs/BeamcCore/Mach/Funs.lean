@@ -16414,199 +16414,256 @@ def mach.sel_bs_start
   let ms ← mach.ms_off s ctx_v
   let fail_l ← mach.exc_target s fail1
   let regs ← mach.cold_live_regs s
-  let s1 ← lift (Array.to_slice (Array.make 1#usize [ bin ]))
-  let (r, s2) ← mach.store_xargs s s1
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue _ =>
-    let s3 := alloc.vec.Vec.deref regs
-    let s4 ← mach.emit_saves s2 s3
-    let (sp0, s5) ← mach.next_safepoint s4
-    let (sp1, s6) ← mach.next_safepoint s5
-    let (sp2, s7) ← mach.next_safepoint s6
-    let (sp3, s8) ← mach.next_safepoint s7
-    let s9 ←
-      lift (Array.to_slice
-        (Array.make 3#usize [
-          mach.RtArg.Ctx, mach.RtArg.FrameAddr ms, mach.RtArg.XReg 0#u32
-          ]))
-    let (r1, s10) ← mach.call_rt s8 mach.RtSym.BsStartMatch s9 sp0
-    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-    match cf1 with
+  let b := core.option.Option.is_some fail1
+  if b
+  then
+    let s1 ← lift (Array.to_slice (Array.make 1#usize [ bin ]))
+    let (r, s2) ← mach.store_xargs s s1
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
     | core.ops.control_flow.ControlFlow.Continue _ =>
-      let (lslow, s11) ← mach.new_label s10
-      let (lrestore, s12) ← mach.new_label s11
-      let i ← mach.ATOM_TRUE_TERM
-      let i1 ← lift (UScalar.hcast .I32 i)
-      let s13 ← mach.emit s12 (mach.MachOp.CmpRI s.ri.cret i1)
-      let s14 ← mach.emit s13 (mach.MachOp.Jcc mach.Cond.Ne lslow)
-      let s15 ← mach.emit s14 (mach.MachOp.Label lrestore)
-      let s16 := alloc.vec.Vec.deref regs
-      let s17 ← mach.emit_restores s15 s16
-      let s18 ← mach.bs_off_sync_in s17 ctx_v
-      let b := core.option.Option.is_some fail1
-      if b
-      then
+      let s3 := alloc.vec.Vec.deref regs
+      let s4 ← mach.emit_saves s2 s3
+      let (sp0, s5) ← mach.next_safepoint s4
+      let s6 ←
+        lift (Array.to_slice
+          (Array.make 3#usize [
+            mach.RtArg.Ctx, mach.RtArg.FrameAddr ms, mach.RtArg.XReg 0#u32
+            ]))
+      let (r1, s7) ← mach.call_rt s5 mach.RtSym.BsStartMatch s6 sp0
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
         let b1 ← alloc.vec.Vec.is_empty regs
-        let (lfail, s19) ←
-          mach.exception_restore_label { s18 with in_cold := true } fail_l (¬
-            b1)
-        let s20 ← mach.emit s19 (mach.MachOp.Label lslow)
-        let (start_desc, s21) ←
-          mach.register_primitive s20 ssa.PrimOp.BsStartMatch
-        let nargs ←
-          mach.hot_path.prim_nargs s21 ssa.PrimOp.BsStartMatch 1#usize fail1
-        let s22 ←
-          lift (Array.to_slice
-            (Array.make 3#usize [
-              mach.RtArg.Ctx, mach.RtArg.Desc start_desc, mach.RtArg.Imm nargs
-              ]))
-        let (r2, s23) ← mach.call_rt s21 mach.RtSym.Prim s22 sp1
-        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-        match cf2 with
-        | core.ops.control_flow.ControlFlow.Continue _ =>
-          let s24 ← mach.emit s23 (mach.MachOp.CmpRI s.ri.cret 0#i32)
-          let s25 ← mach.emit s24 (mach.MachOp.Jcc mach.Cond.Eq lfail)
-          let i2 := alloc.vec.Vec.len s25.prims
-          let tail_desc ← lift (UScalar.cast .U32 i2)
-          let v ← alloc.vec.Vec.push s25.prims ssa.PrimOp.BsGetTail
-          let s26 ←
-            lift (Array.to_slice
-              (Array.make 3#usize [
-                mach.RtArg.Ctx, mach.RtArg.Desc tail_desc, mach.RtArg.Imm 1#u64
-                ]))
-          let (r3, s27) ←
-            mach.call_rt { s25 with prims := v } mach.RtSym.Prim s26 sp2
-          let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-          match cf3 with
-          | core.ops.control_flow.ControlFlow.Continue _ =>
-            let s28 ← mach.emit s27 (mach.MachOp.CmpRI s.ri.cret 0#i32)
-            let s29 ← mach.emit s28 (mach.MachOp.Jcc mach.Cond.Eq lfail)
-            let s30 ←
-              lift (Array.to_slice
-                (Array.make 3#usize [
-                  mach.RtArg.Ctx, mach.RtArg.FrameAddr ms, mach.RtArg.XReg
-                  0#u32
-                  ]))
-            let (r4, s31) ← mach.call_rt s29 mach.RtSym.BsStartMatch s30 sp3
-            let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
-            match cf4 with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              let i3 ← lift (UScalar.hcast .I32 i)
-              let s32 ← mach.emit s31 (mach.MachOp.CmpRI s.ri.cret i3)
-              let s33 ← mach.emit s32 (mach.MachOp.Jcc mach.Cond.Ne lfail)
-              let s34 ← mach.emit s33 (mach.MachOp.Jmp lrestore)
-              if lfail != fail_l
-              then
-                let s35 ← mach.emit s34 (mach.MachOp.Label lfail)
-                let s36 := alloc.vec.Vec.deref regs
-                let s37 ← mach.emit_restores s35 s36
-                let s38 ← mach.emit s37 (mach.MachOp.Jmp fail_l)
-                ok (core.result.Result.Ok (),
-                  { s38 with in_cold := s18.in_cold })
-              else
-                ok (core.result.Result.Ok (),
-                  { s34 with in_cold := s18.in_cold })
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              let r5 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-              ok (r5, s31)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            let r4 ←
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-            ok (r4, s27)
-        | core.ops.control_flow.ControlFlow.Break residual =>
-          let r3 ←
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-          ok (r3, s23)
-      else
-        let (lfail, s19) ←
-          mach.exception_restore_label { s18 with in_cold := true } fail_l
-            false
-        let s20 ← mach.emit s19 (mach.MachOp.Label lslow)
-        let (start_desc, s21) ←
-          mach.register_primitive s20 ssa.PrimOp.BsStartMatch
-        let nargs ←
-          mach.hot_path.prim_nargs s21 ssa.PrimOp.BsStartMatch 1#usize fail1
-        let s22 ←
-          lift (Array.to_slice
-            (Array.make 3#usize [
-              mach.RtArg.Ctx, mach.RtArg.Desc start_desc, mach.RtArg.Imm nargs
-              ]))
-        let (r2, s23) ← mach.call_rt s21 mach.RtSym.Prim s22 sp1
-        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-        match cf2 with
-        | core.ops.control_flow.ControlFlow.Continue _ =>
-          let s24 ← mach.emit s23 (mach.MachOp.CmpRI s.ri.cret 0#i32)
-          let s25 ← mach.emit s24 (mach.MachOp.Jcc mach.Cond.Eq lfail)
-          let i2 := alloc.vec.Vec.len s25.prims
-          let tail_desc ← lift (UScalar.cast .U32 i2)
-          let v ← alloc.vec.Vec.push s25.prims ssa.PrimOp.BsGetTail
-          let s26 ←
-            lift (Array.to_slice
-              (Array.make 3#usize [
-                mach.RtArg.Ctx, mach.RtArg.Desc tail_desc, mach.RtArg.Imm 1#u64
-                ]))
-          let (r3, s27) ←
-            mach.call_rt { s25 with prims := v } mach.RtSym.Prim s26 sp2
-          let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-          match cf3 with
-          | core.ops.control_flow.ControlFlow.Continue _ =>
-            let s28 ← mach.emit s27 (mach.MachOp.CmpRI s.ri.cret 0#i32)
-            let s29 ← mach.emit s28 (mach.MachOp.Jcc mach.Cond.Eq lfail)
-            let s30 ←
-              lift (Array.to_slice
-                (Array.make 3#usize [
-                  mach.RtArg.Ctx, mach.RtArg.FrameAddr ms, mach.RtArg.XReg
-                  0#u32
-                  ]))
-            let (r4, s31) ← mach.call_rt s29 mach.RtSym.BsStartMatch s30 sp3
-            let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
-            match cf4 with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              let i3 ← lift (UScalar.hcast .I32 i)
-              let s32 ← mach.emit s31 (mach.MachOp.CmpRI s.ri.cret i3)
-              let s33 ← mach.emit s32 (mach.MachOp.Jcc mach.Cond.Ne lfail)
-              let s34 ← mach.emit s33 (mach.MachOp.Jmp lrestore)
-              if lfail != fail_l
-              then
-                let s35 ← mach.emit s34 (mach.MachOp.Label lfail)
-                let s36 := alloc.vec.Vec.deref regs
-                let s37 ← mach.emit_restores s35 s36
-                let s38 ← mach.emit s37 (mach.MachOp.Jmp fail_l)
-                ok (core.result.Result.Ok (),
-                  { s38 with in_cold := s18.in_cold })
-              else
-                ok (core.result.Result.Ok (),
-                  { s34 with in_cold := s18.in_cold })
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              let r5 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-              ok (r5, s31)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            let r4 ←
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-            ok (r4, s27)
-        | core.ops.control_flow.ControlFlow.Break residual =>
-          let r3 ←
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-          ok (r3, s23)
+        let (lfail, s8) ← mach.exception_restore_label s7 fail_l (¬ b1)
+        let i ← mach.ATOM_TRUE_TERM
+        let i1 ← lift (UScalar.hcast .I32 i)
+        let s9 ← mach.emit s8 (mach.MachOp.CmpRI s.ri.cret i1)
+        let s10 ← mach.emit s9 (mach.MachOp.Jcc mach.Cond.Ne lfail)
+        let s11 := alloc.vec.Vec.deref regs
+        let s12 ← mach.emit_restores s10 s11
+        let s13 ← mach.bs_off_sync_in s12 ctx_v
+        if lfail != fail_l
+        then
+          let (ldone, s14) ← mach.new_label s13
+          let s15 ← mach.emit s14 (mach.MachOp.Jmp ldone)
+          let s16 ← mach.emit s15 (mach.MachOp.Label lfail)
+          let s17 := alloc.vec.Vec.deref regs
+          let s18 ← mach.emit_restores s16 s17
+          let s19 ← mach.emit s18 (mach.MachOp.Jmp fail_l)
+          let s20 ← mach.emit s19 (mach.MachOp.Label ldone)
+          ok (core.result.Result.Ok (), s20)
+        else ok (core.result.Result.Ok (), s13)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r2 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+        ok (r2, s7)
     | core.ops.control_flow.ControlFlow.Break residual =>
-      let r2 ←
+      let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-      ok (r2, s10)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    let r1 ←
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-    ok (r1, s2)
+      ok (r1, s2)
+  else
+    let s1 ← lift (Array.to_slice (Array.make 1#usize [ bin ]))
+    let (r, s2) ← mach.store_xargs s s1
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let s3 := alloc.vec.Vec.deref regs
+      let s4 ← mach.emit_saves s2 s3
+      let (sp0, s5) ← mach.next_safepoint s4
+      let (sp1, s6) ← mach.next_safepoint s5
+      let (sp2, s7) ← mach.next_safepoint s6
+      let (sp3, s8) ← mach.next_safepoint s7
+      let s9 ←
+        lift (Array.to_slice
+          (Array.make 3#usize [
+            mach.RtArg.Ctx, mach.RtArg.FrameAddr ms, mach.RtArg.XReg 0#u32
+            ]))
+      let (r1, s10) ← mach.call_rt s8 mach.RtSym.BsStartMatch s9 sp0
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let (lslow, s11) ← mach.new_label s10
+        let (lrestore, s12) ← mach.new_label s11
+        let i ← mach.ATOM_TRUE_TERM
+        let i1 ← lift (UScalar.hcast .I32 i)
+        let s13 ← mach.emit s12 (mach.MachOp.CmpRI s.ri.cret i1)
+        let s14 ← mach.emit s13 (mach.MachOp.Jcc mach.Cond.Ne lslow)
+        let s15 ← mach.emit s14 (mach.MachOp.Label lrestore)
+        let s16 := alloc.vec.Vec.deref regs
+        let s17 ← mach.emit_restores s15 s16
+        let s18 ← mach.bs_off_sync_in s17 ctx_v
+        let b1 := core.option.Option.is_some fail1
+        if b1
+        then
+          let b2 ← alloc.vec.Vec.is_empty regs
+          let (lfail, s19) ←
+            mach.exception_restore_label { s18 with in_cold := true } fail_l
+              (¬ b2)
+          let s20 ← mach.emit s19 (mach.MachOp.Label lslow)
+          let (start_desc, s21) ←
+            mach.register_primitive s20 ssa.PrimOp.BsStartMatch
+          let nargs ←
+            mach.hot_path.prim_nargs s21 ssa.PrimOp.BsStartMatch 1#usize fail1
+          let s22 ←
+            lift (Array.to_slice
+              (Array.make 3#usize [
+                mach.RtArg.Ctx, mach.RtArg.Desc start_desc, mach.RtArg.Imm
+                nargs
+                ]))
+          let (r2, s23) ← mach.call_rt s21 mach.RtSym.Prim s22 sp1
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let s24 ← mach.emit s23 (mach.MachOp.CmpRI s.ri.cret 0#i32)
+            let s25 ← mach.emit s24 (mach.MachOp.Jcc mach.Cond.Eq lfail)
+            let i2 := alloc.vec.Vec.len s25.prims
+            let tail_desc ← lift (UScalar.cast .U32 i2)
+            let v ← alloc.vec.Vec.push s25.prims ssa.PrimOp.BsGetTail
+            let s26 ←
+              lift (Array.to_slice
+                (Array.make 3#usize [
+                  mach.RtArg.Ctx, mach.RtArg.Desc tail_desc, mach.RtArg.Imm
+                  1#u64
+                  ]))
+            let (r3, s27) ←
+              mach.call_rt { s25 with prims := v } mach.RtSym.Prim s26 sp2
+            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+            match cf3 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              let s28 ← mach.emit s27 (mach.MachOp.CmpRI s.ri.cret 0#i32)
+              let s29 ← mach.emit s28 (mach.MachOp.Jcc mach.Cond.Eq lfail)
+              let s30 ←
+                lift (Array.to_slice
+                  (Array.make 3#usize [
+                    mach.RtArg.Ctx, mach.RtArg.FrameAddr ms, mach.RtArg.XReg
+                    0#u32
+                    ]))
+              let (r4, s31) ←
+                mach.call_rt s29 mach.RtSym.BsStartMatch s30 sp3
+              let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+              match cf4 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                let i3 ← lift (UScalar.hcast .I32 i)
+                let s32 ← mach.emit s31 (mach.MachOp.CmpRI s.ri.cret i3)
+                let s33 ← mach.emit s32 (mach.MachOp.Jcc mach.Cond.Ne lfail)
+                let s34 ← mach.emit s33 (mach.MachOp.Jmp lrestore)
+                if lfail != fail_l
+                then
+                  let s35 ← mach.emit s34 (mach.MachOp.Label lfail)
+                  let s36 := alloc.vec.Vec.deref regs
+                  let s37 ← mach.emit_restores s35 s36
+                  let s38 ← mach.emit s37 (mach.MachOp.Jmp fail_l)
+                  ok (core.result.Result.Ok (),
+                    { s38 with in_cold := s18.in_cold })
+                else
+                  ok (core.result.Result.Ok (),
+                    { s34 with in_cold := s18.in_cold })
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r5 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                ok (r5, s31)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r4 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+              ok (r4, s27)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r3 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+            ok (r3, s23)
+        else
+          let (lfail, s19) ←
+            mach.exception_restore_label { s18 with in_cold := true } fail_l
+              false
+          let s20 ← mach.emit s19 (mach.MachOp.Label lslow)
+          let (start_desc, s21) ←
+            mach.register_primitive s20 ssa.PrimOp.BsStartMatch
+          let nargs ←
+            mach.hot_path.prim_nargs s21 ssa.PrimOp.BsStartMatch 1#usize fail1
+          let s22 ←
+            lift (Array.to_slice
+              (Array.make 3#usize [
+                mach.RtArg.Ctx, mach.RtArg.Desc start_desc, mach.RtArg.Imm
+                nargs
+                ]))
+          let (r2, s23) ← mach.call_rt s21 mach.RtSym.Prim s22 sp1
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let s24 ← mach.emit s23 (mach.MachOp.CmpRI s.ri.cret 0#i32)
+            let s25 ← mach.emit s24 (mach.MachOp.Jcc mach.Cond.Eq lfail)
+            let i2 := alloc.vec.Vec.len s25.prims
+            let tail_desc ← lift (UScalar.cast .U32 i2)
+            let v ← alloc.vec.Vec.push s25.prims ssa.PrimOp.BsGetTail
+            let s26 ←
+              lift (Array.to_slice
+                (Array.make 3#usize [
+                  mach.RtArg.Ctx, mach.RtArg.Desc tail_desc, mach.RtArg.Imm
+                  1#u64
+                  ]))
+            let (r3, s27) ←
+              mach.call_rt { s25 with prims := v } mach.RtSym.Prim s26 sp2
+            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+            match cf3 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              let s28 ← mach.emit s27 (mach.MachOp.CmpRI s.ri.cret 0#i32)
+              let s29 ← mach.emit s28 (mach.MachOp.Jcc mach.Cond.Eq lfail)
+              let s30 ←
+                lift (Array.to_slice
+                  (Array.make 3#usize [
+                    mach.RtArg.Ctx, mach.RtArg.FrameAddr ms, mach.RtArg.XReg
+                    0#u32
+                    ]))
+              let (r4, s31) ←
+                mach.call_rt s29 mach.RtSym.BsStartMatch s30 sp3
+              let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+              match cf4 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                let i3 ← lift (UScalar.hcast .I32 i)
+                let s32 ← mach.emit s31 (mach.MachOp.CmpRI s.ri.cret i3)
+                let s33 ← mach.emit s32 (mach.MachOp.Jcc mach.Cond.Ne lfail)
+                let s34 ← mach.emit s33 (mach.MachOp.Jmp lrestore)
+                if lfail != fail_l
+                then
+                  let s35 ← mach.emit s34 (mach.MachOp.Label lfail)
+                  let s36 := alloc.vec.Vec.deref regs
+                  let s37 ← mach.emit_restores s35 s36
+                  let s38 ← mach.emit s37 (mach.MachOp.Jmp fail_l)
+                  ok (core.result.Result.Ok (),
+                    { s38 with in_cold := s18.in_cold })
+                else
+                  ok (core.result.Result.Ok (),
+                    { s34 with in_cold := s18.in_cold })
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r5 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                ok (r5, s31)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r4 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+              ok (r4, s27)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r3 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+            ok (r3, s23)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r2 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+        ok (r2, s10)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+      ok (r1, s2)
 
 /-- [beamc_core::mach::stack_remaining]:
     Source: 'crates/beamc-core/src/mach.rs' -/
@@ -52683,12 +52740,60 @@ def mach.sel_prim
               Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
           ok (r1, s)
     | ssa.PrimOp.FloatFromTerm =>
-      mach.sel_float_from_term s dsts ssa.PrimOp.FloatFromTerm args fail1
+      if s.no_tables
+      then
+        let (r, s1) ← mach.store_xargs s args
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let i1 := Slice.len args
+          let i2 ← lift (UScalar.cast .U64 i1)
+          mach.sel_prim_staged s1 dsts ssa.PrimOp.FloatFromTerm i2 fail1
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r1 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+          ok (r1, s1)
+      else mach.sel_float_from_term s dsts ssa.PrimOp.FloatFromTerm args fail1
     | ssa.PrimOp.FloatUnbox =>
-      mach.sel_float_unbox s dsts ssa.PrimOp.FloatUnbox args fail1
+      if s.no_tables
+      then
+        let (r, s1) ← mach.store_xargs s args
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let i1 := Slice.len args
+          let i2 ← lift (UScalar.cast .U64 i1)
+          mach.sel_prim_staged s1 dsts ssa.PrimOp.FloatUnbox i2 fail1
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r1 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+          ok (r1, s1)
+      else mach.sel_float_unbox s dsts ssa.PrimOp.FloatUnbox args fail1
     | ssa.PrimOp.FloatBox => mach.sel_float_box s dsts args
     | ssa.PrimOp.FloatArith fop =>
-      mach.sel_float_arith s dsts fop args fail1 true
+      if s.no_tables
+      then
+        let b ←
+          core.cmp.PartialEq.ne.trait_default
+            ssa.FloatOp.Insts.CoreCmpPartialEqFloatOp fop ssa.FloatOp.Neg
+        if b
+        then
+          let (r, s1) ← mach.store_xargs s args
+          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+          match cf with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let i1 := Slice.len args
+            let i2 ← lift (UScalar.cast .U64 i1)
+            mach.sel_prim_staged s1 dsts op i2 fail1
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r1 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+            ok (r1, s1)
+        else mach.sel_float_arith s dsts fop args fail1 true
+      else mach.sel_float_arith s dsts fop args fail1 true
     | ssa.PrimOp.FloatArithUnchecked fop =>
       let b := core.option.Option.is_none fail1
       let r ←
