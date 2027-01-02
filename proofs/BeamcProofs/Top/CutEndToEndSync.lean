@@ -9426,6 +9426,7 @@ private theorem resolvedReturns_drain_of_invokeResolved_quiet
         change (match (runtime.callBif (drainProc s.process pending w') s.currentModule m f xs).1 with
           | .returned _ => true | .raised _ => false) = _
         rw [hcD]
+        rfl
 
 /-- If `invokeExport` returns a quiet `.next` step, `LiftSsaExt.builtinReturns` gives the
 exact same boolean on `drainState`. -/
@@ -9539,7 +9540,8 @@ private theorem tailBuiltinReturns_drain_of_quiet
                 obtain ⟨_, b1, hb1, hb1Q⟩ := eraseInternalEvents_prepend_left hnext hq
                 obtain ⟨_, b2, hb2, hb2Q⟩ := eraseInternalEvents_prepend_left hb1 hb1Q
                 exact builtinReturns_drain_of_invokeExport_quiet hb2Q hb2
-              · simp only [hlen, decide_false, Bool.false_and]
+              · simp only [beq_iff_eq.not.mpr hlen, Bool.false_and]
+                simp only [hlen, beq_iff_eq, ↓reduceIte]
             | _ => simp only
           | _ => simp only
   | _ => simp only [LiftSsaExt.Program.tailBuiltinReturns]
@@ -9680,20 +9682,15 @@ private theorem liftPrim_eval_drain_of_quiet
       have hmb := prim_eval_failed_mailbox_eq_of_quiet (op := .bsTestTail width) trivial hq h
       exact ⟨by simpa [LiftSsaExt.Primitive.eval, drainProc, hmb] using hD, hp, hw, hmb⟩
   | test p boxed =>
-    have hpure : match p with
-      | .send | .recvMarkerReserve | .recvMarkerBind | .recvMarkerUse | .recvMarkerClear
-      | .loopRec | .recvNext | .removeMessage | .recvTimeout
-      | .callBif _ _ | .callSizeBif _ _ | .callTotalBif _ _ => False
-      | _ => True := by
-      cases p <;> first | exact hnm | exact hnm.elim | trivial
+    have hw := Spec.Prim.eval_with_mailbox_world (runtime := runtime) (caller := caller)
+      (proc := proc) (op := p) (args := args)
+      (CertCheck.WorldAhead.enqueueAll proc.mailbox pending) w'
+      (by cases p <;> first | exact hnm | exact hnm.elim | trivial)
     have hnm' : isNonMailboxPrim p := by
       cases p <;> first | exact hnm | exact hnm.elim | trivial
     constructor
     · intro h
       simp only [LiftSsaExt.Primitive.eval, FullSsa.ExtPrim.eval] at h ⊢
-      have hw := Spec.Prim.eval_with_mailbox_world (runtime := runtime) (caller := caller)
-        (proc := proc) (op := p) (args := args)
-        (CertCheck.WorldAhead.enqueueAll proc.mailbox pending) w' hpure
       cases hev : Prim.eval runtime caller proc p args with
       | malformed => simp [hev] at h
       | values ds p1 t1 =>
@@ -9746,7 +9743,9 @@ private theorem liftPrim_eval_drain_of_quiet
         obtain ⟨hD, hp, hw, hmb⟩ := (ih hnm hq).2 hev
         exact ⟨by simp [hD], hp, hw, hmb⟩
   | comparison names kind =>
-    constructor <;> (intro h; simp only [LiftSsaExt.Primitive.eval] at h ⊢;
+    constructor
+    · intro h
+      simp only [LiftSsaExt.Primitive.eval] at h ⊢
       cases args with
       | cons a rest => cases rest with
         | cons b rest2 => cases rest2 with
@@ -9754,40 +9753,98 @@ private theorem liftPrim_eval_drain_of_quiet
             dsimp only at h ⊢
             cases hc : LiftCompare.comparisonResult names a b kind with
             | none => simp [hc] at h
-            | some ans => simp [hc] at h ⊢; try (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl, rfl⟩)
+            | some ans =>
+              simp only [hc, PrimOutcome.values.injEq] at h ⊢
+              obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
           | cons _ _ => simp at h
         | nil => simp at h
-      | nil => simp at h)
-  | isAtom | isTuple | isMap | isCons | isNil =>
-    constructor <;> (intro h; simp only [LiftSsaExt.Primitive.eval] at h ⊢;
-      cases args with
-      | cons a rest => cases rest with
-        | nil => dsimp only at h ⊢; simp at h ⊢; try (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl, rfl⟩)
-        | cons _ _ => simp at h
-      | nil => simp at h)
-  | makeCons =>
-    constructor <;> (intro h; simp only [LiftSsaExt.Primitive.eval] at h ⊢;
+      | nil => simp at h
+    · intro h
+      simp only [LiftSsaExt.Primitive.eval] at h ⊢
       cases args with
       | cons a rest => cases rest with
         | cons b rest2 => cases rest2 with
-          | nil => dsimp only at h ⊢; simp at h ⊢; try (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl, rfl⟩)
+          | nil => dsimp only at h; cases hc : LiftCompare.comparisonResult names a b kind <;> simp [hc] at h
           | cons _ _ => simp at h
         | nil => simp at h
-      | nil => simp at h)
+      | nil => simp at h
+  | isAtom | isTuple | isMap | isCons | isNil =>
+    constructor
+    · intro h
+      simp only [LiftSsaExt.Primitive.eval] at h ⊢
+      cases args with
+      | cons a rest => cases rest with
+        | nil =>
+          simp only [PrimOutcome.values.injEq] at h ⊢
+          obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
+        | cons _ _ => simp at h
+      | nil => simp at h
+    · intro h
+      simp only [LiftSsaExt.Primitive.eval] at h ⊢
+      cases args with
+      | cons a rest => cases rest with
+        | nil => simp at h
+        | cons _ _ => simp at h
+      | nil => simp at h
+  | makeCons =>
+    constructor
+    · intro h
+      simp only [LiftSsaExt.Primitive.eval] at h ⊢
+      cases args with
+      | cons a rest => cases rest with
+        | cons b rest2 => cases rest2 with
+          | nil =>
+            simp only [PrimOutcome.values.injEq] at h ⊢
+            obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
+          | cons _ _ => simp at h
+        | nil => simp at h
+      | nil => simp at h
+    · intro h
+      simp only [LiftSsaExt.Primitive.eval] at h ⊢
+      cases args with
+      | cons a rest => cases rest with
+        | cons b rest2 => cases rest2 with
+          | nil => simp at h
+          | cons _ _ => simp at h
+        | nil => simp at h
+      | nil => simp at h
   | tupleArity n =>
-    constructor <;> (intro h; simp only [LiftSsaExt.Primitive.eval] at h ⊢;
+    constructor
+    · intro h
+      simp only [LiftSsaExt.Primitive.eval] at h ⊢
       cases args with
       | cons a rest => cases rest with
-        | nil => cases a <;> simp at h ⊢; try (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl, rfl⟩)
+        | nil =>
+          cases a <;> (try simp at h)
+          simp only [PrimOutcome.values.injEq] at h ⊢
+          obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
         | cons _ _ => simp at h
-      | nil => simp at h)
+      | nil => simp at h
+    · intro h
+      simp only [LiftSsaExt.Primitive.eval] at h ⊢
+      cases args with
+      | cons a rest => cases rest with
+        | nil => cases a <;> simp at h
+        | cons _ _ => simp at h
+      | nil => simp at h
   | raise kind =>
-    constructor <;> (intro h; simp only [LiftSsaExt.Primitive.eval] at h ⊢;
+    constructor
+    · intro h
+      simp only [LiftSsaExt.Primitive.eval] at h ⊢
       cases args with
       | cons a rest => cases rest with
-        | nil => dsimp only at h ⊢; simp at h ⊢; try (obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨rfl, rfl, rfl, rfl⟩)
+        | nil => simp at h
         | cons _ _ => simp at h
-      | nil => simp at h)
+      | nil => simp at h
+    · intro h
+      simp only [LiftSsaExt.Primitive.eval] at h ⊢
+      cases args with
+      | cons a rest => cases rest with
+        | nil =>
+          simp only [PrimOutcome.failed.injEq] at h ⊢
+          obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
+        | cons _ _ => simp at h
+      | nil => simp at h
 
 /-- **Any quiet `LiftSsaExt.exec` on a non-receive, non-`ext`, non-mailbox block commutes
 unconditionally with `drainState`** (zero `hbif` premise!). -/
@@ -9834,10 +9891,10 @@ theorem liftSsaExt_exec_drain_of_quiet
           | values defs proc tr =>
             rw [hev] at hnext
             have htrQ : eraseInternalEvents tr = [] := by
-              cases hwr : FullSsa.bindResults s.frame.regs pb.writes defs with
+              cases hwr : FullSsa.bindResults s.frame.regs pb.replacements defs with
               | none => simp [hwr] at hnext
               | some regs => simp [hwr] at hnext; obtain ⟨rfl, rfl⟩ := hnext; exact hq
-            cases hwr : FullSsa.bindResults s.frame.regs pb.writes defs with
+            cases hwr : FullSsa.bindResults s.frame.regs pb.replacements defs with
             | none => simp [hwr] at hnext
             | some regs =>
               simp [hwr] at hnext; obtain ⟨rfl, rfl⟩ := hnext
@@ -9846,7 +9903,7 @@ theorem liftSsaExt_exec_drain_of_quiet
             rw [hev] at hnext
             obtain ⟨htrQ, b, hb, _⟩ := eraseInternalEvents_prepend_left hnext hq
             have hmb0 := prim_eval_failed_mailbox_eq_of_quiet hblock htrQ hev
-            cases pb.failure with
+            cases pb.fail with
             | some target =>
               exact (unwind_mailbox_eq hb).trans hmb0
             | none =>
