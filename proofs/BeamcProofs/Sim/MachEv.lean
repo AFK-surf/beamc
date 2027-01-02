@@ -1752,6 +1752,8 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       (s.m.regs arch.spReg).toNat + prog.frameSize s.func ∧
     (∃ v, FullRepr (heapView arch prog s) (arch.arg s.m 2) v) ∧
     (s'.m.regs arch.retReg = atomTrue ∨ s'.m.regs arch.retReg = atomFalse) ∧
+    (∀ v, FullRepr (heapView arch prog s) (arch.arg s.m 2) v →
+      (s'.m.regs arch.retReg = atomTrue ↔ ((∃ b, v = .bitstring b) ∨ (∃ a, v = .matchCtx a)))) ∧
     (s'.m.regs arch.retReg = atomTrue →
       let ms := arch.arg s.m 1;
       (s'.m.mem.read64 (ms + 16)).toNat ≤ (s'.m.mem.read64 (ms + 24)).toNat) ∧

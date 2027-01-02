@@ -505,7 +505,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
           exact RtOutFunArity.out_funArity R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
             (epochOpens_self R0 τ) (retsOpen_self τ) PO1 init0 here1 hop trav ep hI hp hx hl hk arm stack
             hs.2.1 hs.2.2 A hnfa he next_of ra hsafe
-        out := fun hk ci y cl σ1 tr1 A hna hnfa he ra run er1 stop pk => by
+        out := fun hk ci y cl σ1 tr1 A hna hnfa hnbs he ra run er1 stop pk => by
           have hl : i + 1 < p.shape.len := by
             have h1 := hx.2.1
             by_contra h
