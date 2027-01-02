@@ -15642,7 +15642,7 @@ theorem landingPrefixAt_drain_segment
         .next (state.charge runtime cost).1 (drainState arrived pending w') := by
       rw [LiftSsaExt.step_of_fetch runtime program (drainState state pending w') atCheckD]
       simp [arrived, LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm]
-      rfl
+      exact ⟨rfl, rfl⟩
     have frameAt : arrived.frame =
         { frame with point := { frame.point with pc := frame.point.pc + 1 } } := by
       change state.advance.frame = _
@@ -15709,11 +15709,17 @@ theorem landingPrefixAt_drain_segment
         arrived.stack = passed.stack ∧
         arrived.process = { passed.process with reds := arrived.process.reds } := by
       unfold FullMachine.jump
-      split
-      · exact ⟨(passed.charge runtime 1).1, (passed.charge runtime 1).2.atPc edge.target,
+      by_cases hle : edge.target ≤ passed.frame.point.pc
+      · have hleD : edge.target ≤ (drainState passed pending w').frame.point.pc := by
+          simpa [drainState] using hle
+        rw [if_pos hle, if_pos hleD]
+        exact ⟨(passed.charge runtime 1).1, (passed.charge runtime 1).2.atPc edge.target,
           rfl, rfl, by simp only [FullMachine.State.charge, Spec.charge]; split <;> rfl,
           rfl, rfl, rfl⟩
-      · exact ⟨[], passed.atPc edge.target, rfl, rfl, rfl, rfl, rfl, by cases passed; rfl⟩
+      · have hleD : ¬ edge.target ≤ (drainState passed pending w').frame.point.pc := by
+          simpa [drainState] using hle
+        rw [if_neg hle, if_neg hleD]
+        exact ⟨[], passed.atPc edge.target, rfl, rfl, rfl, rfl, rfl, by cases passed; rfl⟩
     obtain ⟨events, arrived, ran, ranD, erased, frameAt, stack, proc⟩ := hjp
     have actual : arrived.frame = { frame with
         point := { frame.point with pc := edge.target }
