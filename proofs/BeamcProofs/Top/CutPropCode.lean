@@ -308,6 +308,7 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
   unfold mach_verify.segprod.prop_from_loop at hst
   rw [loop.eq_1] at hst
   unfold mach_verify.segprod.prop_from_loop.body at hst
+  dsimp only at hst
   have hlt1 : i1 < alloc.vec.Vec.len mf.ops := by change i1.val < mf.ops.val.length; omega
   rw [if_pos (by decide : (0#u8 : U8) < 3#u8), if_pos hlt1,
     idx_eq (by rw [hi1v]; exact hop7)] at hst
@@ -346,8 +347,8 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
   -- unfold step 2 (`at_ + 2`: `Jmp l_chk`)
   unfold mach_verify.segprod.prop_from_loop at hst
   rw [loop.eq_1] at hst
-  dsimp only at hst
   unfold mach_verify.segprod.prop_from_loop.body at hst
+  dsimp only at hst
   have hlt2 : i2 < alloc.vec.Vec.len mf.ops := by change i2.val < mf.ops.val.length; omega
   rw [if_pos hs1_lt, if_pos hlt2, idx_eq (by rw [hi2v]; exact hop8)] at hst
   simp only [Std.bind_ok, Bool.false_eq_true, ite_false, if_pos hs1_gt] at hst
@@ -368,6 +369,7 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
           -- unfold step 3 (`t = pos + 4`: `Label l_chk`)
           rw [loop.eq_1] at hst
           unfold mach_verify.segprod.prop_from_loop.body at hst
+          dsimp only at hst
           have hlt4 : t < alloc.vec.Vec.len mf.ops := by
             change t.val < mf.ops.val.length; rw [htv]; exact (List.getElem?_eq_some_iff.mp h4).1
           rw [if_pos hs1_lt, if_pos hlt4, idx_eq (by rw [htv]; exact h4)] at hst
@@ -387,6 +389,7 @@ private theorem not_propBlock_of_trampShapeAt {p : mach_verify.segprod.Prod}
             -- unfold step 4 (`pos + 5`: `CmpRI r0 imm5`)
             rw [loop.eq_1] at hst
             unfold mach_verify.segprod.prop_from_loop.body at hst
+            dsimp only at hst
             have hlt5 : i4 < alloc.vec.Vec.len mf.ops := by
               change i4.val < mf.ops.val.length; rw [hi4v]; exact (List.getElem?_eq_some_iff.mp hop5).1
             rw [if_pos hs1_lt, if_pos hlt5, idx_eq (by rw [hi4v]; exact hop5)] at hst
