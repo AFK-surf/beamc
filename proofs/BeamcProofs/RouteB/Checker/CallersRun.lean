@@ -225,6 +225,7 @@ theorem stepAt_call (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat} 
           rw [f8, p8, at_]; exact hj2
         exact ⟨_, ho8, .inr (.inl ⟨_, _, rfl⟩)⟩
       obtain ⟨op', ho', hk'⟩ := step_j
+      exfalso
       have h' := Option.some.inj (ho'.symm.trans hop)
       rcases hk' with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;>
         (rcases hc with ⟨_, _, hc'⟩ | ⟨_, hc'⟩ | ⟨_, hc'⟩ <;> cases h'.trans hc')
