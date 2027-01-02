@@ -487,6 +487,12 @@ theorem terms_val_of_iter_nostep
     {w : Std.U32} {v : BeamcCore.Opt.ssa.ValId}
     (hw : w ∈ y2.2.1.terms.val) (hval : y2.1.nodes.val[w.val]? = some (.Val v)) :
     w ∈ y1.2.1.terms.val ∧ y1.1.nodes.val[w.val]? = some (.Val v) := by
+  have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+  obtain ⟨ar, st, cur, ev, run⟩ := y1
+  obtain ⟨ar', st', cur', ev', run'⟩ := y2
+  simp only at hr hs hw hval ⊢
+  subst hr
+  unfold BeamcProofs.RouteB.Checker.Walk.Iter at hi
   have he := BeamcProofs.CertCheck.CutWalk.iter_nostep hi hs
   exact ⟨by rwa [he.2] at hw, by rwa [he.1] at hval⟩
 
