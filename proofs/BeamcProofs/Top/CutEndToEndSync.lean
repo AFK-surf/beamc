@@ -4975,14 +4975,8 @@ theorem fullBeam_exec_drain_of_bif
               · simp only [show ({ s with process := proc } : FullMachine.State World).frame.point.pc = s.frame.point.pc from rfl,
                   hle, ↓reduceIte, TracedStep.next.injEq] at hj
                 obtain ⟨rfl, rfl⟩ := hj
-                have : pc ≤ ({ drainState s pending w' with process :=
-                    { proc with world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } } :
-                    FullMachine.State World).frame.point.pc := hle
-                exact congrArg (fun _ => TracedStep.next (charge runtime.sliceReds proc.reds 1).1
-                  { frame := { s.frame with point := { s.frame.point with pc := pc } }
-                    stack := s.stack
-                    process := { (charge runtime.sliceReds proc.reds 1).2 with
-                      world := w', mailbox := CertCheck.WorldAhead.enqueueAll proc.mailbox pending } }) rfl
+                change (if pc ≤ s.frame.point.pc then _ else _) = _
+                simp only [hle, ↓reduceIte]; rfl
               · simp only [show ({ s with process := proc } : FullMachine.State World).frame.point.pc = s.frame.point.pc from rfl,
                   hle, ↓reduceIte, TracedStep.next.injEq] at hj
                 obtain ⟨rfl, rfl⟩ := hj
@@ -5052,7 +5046,7 @@ theorem fullBeam_exec_drain_of_bif
       by_cases hc : (hd.slot == slot && hd.kind == .tryHandler) = true
       · simp only [hc, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
         obtain ⟨rfl, rfl⟩ := hnext
-        exact ⟨by simp [drainState, FullMachine.State.advance], rfl, rfl⟩
+        exact ⟨⟨rfl, by simp [drainState, FullMachine.State.advance]⟩, rfl, rfl⟩
       · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hnext
         cases hnext
   | tryCase slot =>
@@ -5067,7 +5061,7 @@ theorem fullBeam_exec_drain_of_bif
       by_cases hk : (hd.slot == slot && hd.kind == .tryHandler) = true
       · simp only [hk, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
         obtain ⟨rfl, rfl⟩ := hnext
-        exact ⟨by simp [drainState, FullMachine.State.advance], rfl, rfl⟩
+        exact ⟨⟨rfl, by simp [drainState, FullMachine.State.advance]⟩, rfl, rfl⟩
       · simp only [hk, Bool.false_eq_true, ↓reduceIte] at hnext
         cases hnext
   | tryCaseEnd arg =>
@@ -5091,7 +5085,21 @@ theorem fullBeam_exec_drain_of_bif
     dsimp only [FullBeam.exec] at hnext ⊢
     unfold FullMachine.catchEnd at hnext ⊢
     cases hc : s.frame.caught with
-    | none => rw [hc] at hnext; cases hnext
+    | none =>
+      rw [hc] at hnext
+      simp only [show (drainState s pending w').frame.caught = none from hc]
+      unfold FullMachine.popHandler at hnext ⊢
+      cases hh : s.frame.handlers with
+      | nil => rw [hh] at hnext; cases hnext
+      | cons hd tl =>
+        rw [hh] at hnext
+        simp only [show (drainState s pending w').frame.handlers = hd :: tl from hh]
+        by_cases hk : (hd.slot == slot && hd.kind == .catchHandler) = true
+        · simp only [hk, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
+          obtain ⟨rfl, rfl⟩ := hnext
+          exact ⟨⟨rfl, by simp [drainState, FullMachine.State.advance]⟩, rfl, rfl⟩
+        · simp only [hk, Bool.false_eq_true, ↓reduceIte] at hnext
+          cases hnext
     | some pair =>
       rcases pair with ⟨hd, exc⟩
       rw [hc] at hnext
@@ -5099,7 +5107,7 @@ theorem fullBeam_exec_drain_of_bif
       by_cases hk : (hd.slot == slot && hd.kind == .catchHandler) = true
       · simp only [hk, ↓reduceIte, TracedStep.next.injEq] at hnext ⊢
         obtain ⟨rfl, rfl⟩ := hnext
-        exact ⟨by simp [drainState, FullMachine.State.advance], rfl, rfl⟩
+        exact ⟨⟨rfl, by simp [drainState, FullMachine.State.advance]⟩, rfl, rfl⟩
       · simp only [hk, Bool.false_eq_true, ↓reduceIte] at hnext
         cases hnext
   | raise cls reason stacktrace =>
@@ -5181,12 +5189,8 @@ theorem fullBeam_exec_drain_of_bif
       | cons c rs =>
         rw [hs] at hnext
         simp only [show (drainState s pending w').stack = c :: rs from hs]
-        cases hd : c.dst with
-        | none => rw [hd] at hnext; cases hnext
-        | some dst =>
-          rw [hd] at hnext; dsimp only at hnext ⊢
-          simp only [TracedStep.next.injEq] at hnext ⊢
-          obtain ⟨rfl, rfl⟩ := hnext
-          exact ⟨rfl, rfl, rfl⟩
+        simp only [TracedStep.next.injEq] at hnext ⊢
+        obtain ⟨rfl, rfl⟩ := hnext
+        exact ⟨rfl, rfl, rfl⟩
 
 end BeamcProofs.Top.CutEndToEndSync
