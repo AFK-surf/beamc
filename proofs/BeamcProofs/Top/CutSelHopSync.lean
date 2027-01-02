@@ -254,7 +254,7 @@ theorem at_moves_seg {S World : Type} {edge : S → Trace → S → Prop}
           BeamcProofs.Opt.FullPassSound.eraseInternalEvents o' := by
         rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append,
           List.nil_append] at e'
-        exact ⟨_, e'.symm⟩
+        exact ⟨_, e'⟩
       have hne' : BeamcProofs.Opt.FullPassSound.eraseInternalEvents o' ≠ [] := by
         intro hz; rw [hz] at hpref; exact hne (List.eq_nil_of_prefix_nil hpref)
       exact hpref.trans (hfl' hne')
