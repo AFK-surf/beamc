@@ -1329,7 +1329,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           cases Option.some.inj hops
           have hcl_at : (P.W g).mf.ops.val[(R.T.st i).m.pc]? = some cl.op := by
             rw [hsi]; change (P.W g).mf.ops.val[cl.pos.val]? = some cl.op; exact cl.atOp
-          exact (propOp_notCall hstep (by rw [hsi, ft]; exact hcl_at)).2.2 _ _ hcop
+          exact (propOp_notCall hstep (by rwa [hsi])).2.2 _ _ hcop
         have hnp_inr_lt : ∀ q, q < i → i ≤ q + 2 → AtResolver P (R.T.st q) →
             (R.T.st (q + 1)).m.regs P.arch.retReg = 0 → False := by
           intro q hqi hq2 hrq hzq
@@ -1376,7 +1376,9 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
             · exact hnp_i q (by omega) hd
           · rcases Nat.lt_or_ge q i with hqi | hqi
             · exact hnp_inr_lt q hqi (by omega) hrq hzq
-            · have hqi' : q = i := by omega; rw [hqi'] at hntq; exact hntq htr_st)
+            · have hqi' : q = i := by omega
+              rw [hqi'] at hntq
+              exact hntq htr_st)
         obtain ⟨-, e2⟩ := BeamcProofs.RouteB.E2.step_cmpRI op1 (R.T.step (i + 1) (hin'.le (by omega)))
         have hgt2 : i + 2 < k'.1 := hnot_b_of_np (i + 2) (by omega) (by omega) (by omega) (by
           rintro (⟨q, hq, hd, ch⟩ | ⟨q, hq1, hq2, hrq, hzq, hntq⟩)
@@ -1462,7 +1464,9 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
             · exact hnp_inr_lt q hqi (by omega) hrq hzq
             · rcases Nat.eq_or_lt_of_le hqi with rfl | hqi'
               · exact hntq htr_st
-              · omega)
+              · obtain ⟨c', hc', -⟩ := hrq.1
+                rcases (show q = i + 1 ∨ q = i + 2 ∨ q = i + 3 by omega) with hq' | hq' | hq' <;>
+                  rw [hq'] at hc' <;> simp [MachEv.AbiTable.calleeAt, op1, op2, op3] at hc')
         have e5' := step_of_movRI (by rw [e4', e3, e2]; exact h1 ▸ F.table.code)
           (by rw [e4', e3, e2]; simp only [MState.adv, MState.setFlags, MState.goto, h1]; exact om)
           (R.T.step (i + 4) (hin'.le (by omega)))
@@ -1490,7 +1494,9 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
             · exact hnp_inr_lt q hqi (by omega) hrq hzq
             · rcases Nat.eq_or_lt_of_le hqi with rfl | hqi'
               · exact hntq htr_st
-              · omega)
+              · obtain ⟨c', hc', -⟩ := hrq.1
+                rcases (show q = i + 1 ∨ q = i + 2 ∨ q = i + 3 ∨ q = i + 4 by omega) with hq' | hq' | hq' | hq' <;>
+                  rw [hq'] at hc' <;> simp [MachEv.AbiTable.calleeAt, op1, op2, op3, op4] at hc')
         have e6_raw : ∃ q6, BeamcProofs.Sim.LabelAt (P.W g).mf.ops.val l_chk q6 ∧
             R.T.st (i + 6) = { R.T.st (i + 5) with m := (R.T.st (i + 5)).m.goto q6 } := by
           obtain ⟨ev', s5', hs5, heq5⟩ : ∃ ev' s5', MachEvStep P.arch abiReal P.prog P.tbl P.runtime
@@ -1519,7 +1525,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           | xretTop _ hop' => rw [o5'] at hop'; cases hop'
           | retTop _ hop' => rw [o5'] at hop'; cases hop'
           | ret _ hop' => rw [o5'] at hop'; cases hop'
-          | frameNop _ hop' => rw [o5'] at hop'; cases hop'
+          | frameNop _ hop' => simp [o5'] at hop'
           | frameEnter _ hop' => rw [o5'] at hop'; cases hop'
           | frameExit _ hop' => rw [o5'] at hop'; cases hop'
           | trap _ hop' => rw [o5'] at hop'; cases hop'
@@ -1550,10 +1556,10 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           · rw [hki6, e6', e5', e4', e3, e2]
           · rw [hki6, e6', e5', e4', e3, e2]
           · rw [hki6, e6', e5', e4', e3, e2]
-            simp only [MState.adv, MState.set, MState.setFlags, MState.goto, Function.update_of_ne (hr_ne r hr)]
+            simp [MState.adv, MState.set, MState.setFlags, MState.goto, Function.update_of_ne (hr_ne r hr)]
           · rw [hki6, e6', e5', e4', e3, e2]
           · rw [hki6, e6', e5', e4', e3, e2]
-            exact heapView_congr rfl rfl (by simp only [MState.adv, MState.set, MState.setFlags, MState.goto,
+            exact heapView_congr rfl rfl (by simp [MState.adv, MState.set, MState.setFlags, MState.goto,
               Function.update_of_ne (hr_ne _ (by decide))])
           · rw [hki6, e6', e5', e4', e3, e2]; rfl
         have np6 : ¬ InProp P R.T.st (i + 6) := by
@@ -1602,9 +1608,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
                 · omega
                 · obtain ⟨-, opm, hom, h5⟩ := MacroWindow.tramp_at S.prod (hin'.le (by omega)) htrR hmi (by omega)
                   rcases RunBounds.res_call htm.1.1 hom with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp at h5
-            · rcases hst with ⟨-, q0, l0, im0, -, -, ho0, -⟩ | ⟨c0, hcal0, -⟩
-              · simp [opOf, fE, pE, at_g, o4] at ho0
-              · simp [MachEv.AbiTable.calleeAt, fE, pE, at_g, o4] at hcal0
+            · obtain ⟨-, q0, l0, im0, -, -, ho0, -⟩ := hst
+              simp [opOf, fE, pE, at_g, o4] at ho0
           · rintro hw
             rw [hki6] at hw
             rcases hw with ⟨m, h1m, h2m, hrm, _⟩ | ⟨m, h1m, h2m, htm⟩
@@ -1719,7 +1724,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           have ri' := (I'.lp _ _ H'.call).2.ri
           have ho : BeamcProofs.RouteB.E2.ResOp cl.op := .inl ⟨f, n, hf, hcop⟩
           have hr_s : ∃ op' imm' xs' ro' ws', cl.r = .Ok (.Step (.Barrier op' imm' xs' ro') ws') :=
-            (resOp_answer A.call (F.table.noErr ci hs') ho).resolve_right (fun h => by cases h)
+            (resOp_answer H'.call (F.table.noErr ci hs') ho).resolve_right (fun h => by cases h)
           obtain ⟨op', imm', xs', ro', ws', hrb'⟩ := hr_s
           have named : n ≠ opt_verify.seg.NONE := by
             rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨f', n', h, hn⟩ | ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩
@@ -1751,7 +1756,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
             rw [x86]; exact asBack_view.symm
           have hr0' : (asBack (R.T.st k'.1) MachEv.theNonValue (cl.pos.val + 1)).m.regs P.arch.retReg =
               MachEv.theNonValue := by rw [e0, asBack_ret]
-          refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H' (.inl ⟨f, hcop⟩) named ha' BS'
+          refine ⟨barTgt_core (σb := asBack (R.T.st k'.1) MachEv.theNonValue (cl.pos.val + 1)) R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H' (.inl ⟨f, hcop⟩) named ha' BS'
             (Nat.le_of_lt hlt) hin' trav' pc' cbV (cbV.rootsMove S.ret.row.collects) seenV vV rfl (.inr ⟨hr0', rfl⟩)
             (by decide) notMap
             (BeamcProofs.RouteB.Checker.BarTgtRun.barStackOk_of_here S cs hereS fk
