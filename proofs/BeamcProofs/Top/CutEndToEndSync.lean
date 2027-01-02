@@ -8699,7 +8699,7 @@ directly (everything except `send` and the `recv*` mailbox-protocol primitives; 
 `callBif_drain_of_quiet` on quiet steps). -/
 def isNonMailboxPrim : Prim → Prop
   | .send | .recvMarkerReserve | .recvMarkerBind | .recvMarkerUse | .recvMarkerClear
-  | .recvPeek | .recvNext | .recvRemove | .recvTimeout => False
+  | .loopRec | .recvNext | .removeMessage | .recvTimeout => False
   | _ => True
 
 /-- **Any quiet `Prim.eval` call on a non-mailbox, non-`send` primitive commutes unconditionally
@@ -8722,11 +8722,11 @@ theorem prim_eval_drain_of_quiet
       proc'.pid = proc.pid ∧ proc'.world = proc.world) := by
   cases op with
   | send | recvMarkerReserve | recvMarkerBind | recvMarkerUse | recvMarkerClear
-  | recvPeek | recvNext | recvRemove | recvTimeout => exact hnm.elim
+  | loopRec | recvNext | removeMessage | recvTimeout => exact hnm.elim
   | callBif modAtom funAtom =>
     constructor
     · intro h
-      unfold Prim.eval at h ⊢
+      simp only [Prim.eval] at h ⊢
       cases hc : runtime.callBif proc caller modAtom funAtom args with
       | mk out rest =>
         rcases rest with ⟨p1, t1⟩
@@ -8739,7 +8739,7 @@ theorem prim_eval_drain_of_quiet
           exact ⟨by simp [hcD], hp, hw⟩
         | raised _ => simp at h
     · intro h
-      unfold Prim.eval at h ⊢
+      simp only [Prim.eval] at h ⊢
       cases hc : runtime.callBif proc caller modAtom funAtom args with
       | mk out rest =>
         rcases rest with ⟨p1, t1⟩
@@ -8754,7 +8754,7 @@ theorem prim_eval_drain_of_quiet
   | callSizeBif modAtom funAtom =>
     constructor
     · intro h
-      unfold Prim.eval at h ⊢
+      simp only [Prim.eval] at h ⊢
       rw [oversized_drainProc]
       by_cases hov : oversized proc args = true
       · simp [hov] at h
@@ -8771,7 +8771,7 @@ theorem prim_eval_drain_of_quiet
             exact ⟨by simp [hcD], hp, hw⟩
           | raised _ => simp at h
     · intro h
-      unfold Prim.eval at h ⊢
+      simp only [Prim.eval] at h ⊢
       rw [oversized_drainProc]
       by_cases hov : oversized proc args = true
       · simp [hov] at h
@@ -8790,7 +8790,7 @@ theorem prim_eval_drain_of_quiet
   | callTotalBif modAtom funAtom =>
     constructor
     · intro h
-      unfold Prim.eval at h ⊢
+      simp only [Prim.eval] at h ⊢
       cases hc : runtime.callBif proc caller modAtom funAtom args with
       | mk out rest =>
         rcases rest with ⟨p1, t1⟩
@@ -8803,7 +8803,7 @@ theorem prim_eval_drain_of_quiet
           exact ⟨by simp [hcD], hp, hw⟩
         | raised _ => simp at h
     · intro h
-      unfold Prim.eval at h
+      simp only [Prim.eval] at h
       cases hc : runtime.callBif proc caller modAtom funAtom args with
       | mk out rest =>
         rcases rest with ⟨p1, t1⟩
@@ -8811,26 +8811,33 @@ theorem prim_eval_drain_of_quiet
         cases out <;> simp at h
   | putRecord layout create keys =>
     constructor <;> intro h <;>
-      (simp only [Prim.eval] at h ⊢;
+      (dsimp only [Prim.eval] at h ⊢;
        split at h <;> (try simp at h) <;>
        simp only [PrimOutcome.values.injEq, PrimOutcome.failed.injEq] at h ⊢ <;>
        obtain ⟨rfl, rfl, rfl⟩ := h <;> exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
   | getRecordElements keys =>
     constructor <;> intro h <;>
-      (simp only [Prim.eval] at h ⊢;
+      (dsimp only [Prim.eval] at h ⊢;
        split at h <;> (try simp at h) <;>
        simp only [PrimOutcome.values.injEq, PrimOutcome.failed.injEq] at h ⊢ <;>
        obtain ⟨rfl, rfl, rfl⟩ := h <;> exact ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩)
   | _ =>
-    have hheap : ∀ (p : Process World),
-        (drainProc p pending w').heap = p.heap := fun _ => rfl
-    have hpid : (drainProc proc pending w').pid = proc.pid := rfl
-    have hw : (drainProc proc pending w').world = w' := rfl
-    constructor <;> intro h <;>
-      (try simp only [Prim.eval, evalIndependent, drainProc] at h ⊢) <;>
-      (repeat (split at h)) <;>
-      simp only [PrimOutcome.values.injEq, PrimOutcome.failed.injEq] at h <;>
-      obtain ⟨rfl, rfl, rfl⟩ := h <;>
-      exact ⟨by simp [hheap, hpid, hw], rfl, rfl⟩
+    have heq := fun (p : Process World) => (show (drainProc p pending w').heap = p.heap from rfl)
+    constructor <;> intro h
+    · have hproc := by
+        cases h_ind : evalIndependent runtime proc _ args <;> simp_all [Prim.eval]
+      exact ⟨by
+        have : Prim.eval runtime caller (drainProc proc pending w') _ args =
+            evalIndependent runtime (drainProc proc pending w') _ args := rfl
+        rw [this]
+        dsimp only [Prim.eval, evalIndependent] at h ⊢
+        split at h <;> simp_all [heq, drainProc],
+        by dsimp only [Prim.eval, evalIndependent] at h; split at h <;> simp_all,
+        by dsimp only [Prim.eval, evalIndependent] at h; split at h <;> simp_all⟩
+    · exact ⟨by
+        dsimp only [Prim.eval, evalIndependent] at h ⊢
+        split at h <;> simp_all [heq, drainProc],
+        by dsimp only [Prim.eval, evalIndependent] at h; split at h <;> simp_all,
+        by dsimp only [Prim.eval, evalIndependent] at h; split at h <;> simp_all⟩
 
 end BeamcProofs.Top.CutEndToEndSync
