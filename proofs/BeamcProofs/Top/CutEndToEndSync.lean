@@ -13496,13 +13496,20 @@ theorem fullBeam_exec_stuck_drain
     by_cases hle : pc ≤ s.frame.point.pc <;> simp [hle] at hstuck
   | tryEnter _ _ =>
     dsimp only [FullBeam.exec, FullMachine.pushHandler] at hstuck ⊢
-    exact hstuck
+    cases h : s.frame.handlers <;> simp [h] at hstuck ⊢
   | tryEnd _ =>
     dsimp only [FullBeam.exec, FullMachine.tryEnd, FullMachine.popHandler] at hstuck ⊢
-    exact hstuck
+    cases h : s.frame.handlers with
+    | nil => simp [h] at hstuck ⊢
+    | cons hd tl => simp only [h] at hstuck ⊢; split at hstuck ⊢ <;> simp_all
   | tryCase _ =>
     dsimp only [FullBeam.exec, FullMachine.tryCase] at hstuck ⊢
-    exact hstuck
+    cases h : s.frame.caught with
+    | none => simp [h] at hstuck ⊢
+    | some p =>
+      rcases p with ⟨hd, exc⟩
+      simp only [show (drainState s pending w').frame.caught = s.frame.caught from rfl, h] at hstuck ⊢
+      split at hstuck ⊢ <;> simp_all
   | tryCaseEnd arg =>
     dsimp only [FullBeam.exec] at hstuck ⊢
     cases harg : arg.read s.frame.regs with
@@ -13517,10 +13524,21 @@ theorem fullBeam_exec_stuck_drain
       exact unwind_stuck_drain (pending := pending) (w' := w') hstuck
   | catchEnter _ _ =>
     dsimp only [FullBeam.exec, FullMachine.pushHandler] at hstuck ⊢
-    exact hstuck
+    cases h : s.frame.handlers <;> simp [h] at hstuck ⊢
   | catchEnd _ =>
     dsimp only [FullBeam.exec, FullMachine.catchEnd] at hstuck ⊢
-    exact hstuck
+    cases h : s.frame.caught with
+    | none =>
+      simp only [show (drainState s pending w').frame.caught = s.frame.caught from rfl, h,
+                 FullMachine.popHandler,
+                 show (drainState s pending w').frame.handlers = s.frame.handlers from rfl] at hstuck ⊢
+      cases hh : s.frame.handlers with
+      | nil => simp [hh] at hstuck ⊢
+      | cons hd tl => simp only [hh] at hstuck ⊢; split at hstuck ⊢ <;> simp_all
+    | some p =>
+      rcases p with ⟨hd, exc⟩
+      simp only [show (drainState s pending w').frame.caught = s.frame.caught from rfl, h] at hstuck ⊢
+      split at hstuck ⊢ <;> simp_all
   | raise cls reason stacktrace =>
     dsimp only [FullBeam.exec] at hstuck ⊢
     cases hr : reason.read s.frame.regs with
@@ -13546,8 +13564,9 @@ theorem fullBeam_exec_stuck_drain
       rw [hargsD]
     | some vs =>
       have hargsD : args.mapM (FullBeam.Src.read (drainState s pending w').frame.regs) = some vs := hargs
-      rw [hargs] at hstuck; rw [hargsD]; dsimp only at hstuck ⊢
-      exact hstuck
+      rw [hargs] at hstuck; dsimp only at hstuck
+      unfold FullMachine.callLocal FullMachine.enterCall at hstuck
+      simp [TracedStep.prepend] at hstuck
   | callExt m f args mode =>
     dsimp only [FullBeam.exec] at hstuck ⊢
     cases hargs : args.mapM (FullBeam.Src.read s.frame.regs) with
