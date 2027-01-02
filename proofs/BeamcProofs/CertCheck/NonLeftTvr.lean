@@ -1342,4 +1342,98 @@ theorem prim_bo_row_env_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             · simp at h
         · simp at h
 
+/-- Any `src_row` returning `RowOut.Next` (with `takes = false`) preserves every `envOf` entry
+for values not defined by the row's instruction (`verifierDestinations ins`). -/
+theorem src_row_next_env_frame {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : certcheck_mach.path_check.P} {b k : Std.Usize} {w w' : Std.U64}
+    (h : certcheck_mach.path_check.src_row ar f px ps b k false w = ok (.Next, ar', ps', w'))
+    (hne_res : ∀ bar, ps.bars.val[ps.next_bar.val]? = some bar → bar.results.val ≠ [])
+    (hdefs_sub : ∀ ar1 s3 ar2 ins args,
+      certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2) →
+      ∀ d ∈ s3.defs.val, d.1 ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins)
+    {v : Nat}
+    (hnot : ∀ blk ins, f.blocks.val[b.val]? = some blk → blk.instrs.val[k.val]? = some ins →
+      ∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins, d.val ≠ v) :
+    (BeamcProofs.SsaSym.Ext.envOf ps')[v]? = (BeamcProofs.SsaSym.Ext.envOf ps)[v]? := by
+  by_cases hpair : ps'.next_pair ≠ ps.next_pair
+  · obtain ⟨blk, ins, _, args, ar1, hblk, hins, -, -, -, -, hbr⟩ :=
+      BeamcProofs.SsaSym.Ext.src_row_barrier_or_bifApply h hpair
+    have hnd := hnot blk ins hblk hins
+    rcases hbr with ⟨-, s3, ar2, his, -, hbn⟩ | ⟨dst, m, fn, bargs, exc, b2, hins_eq, -, -, -, hcb⟩
+    · have hd_sub : ∀ d ∈ s3.defs.val, d.1.val ≠ v := by
+        intro d hd
+        exact hnd d.1 (hdefs_sub ar1 s3 ar2 ins args.deref his d hd)
+      rcases hbn with ⟨-, _, ps1, _, _, _, ps2, _, -, hpb, hov3, -, hex, hb⟩ |
+        ⟨-, _, ps1, _, _, _, _, -, hpb, -, -, -, hbo⟩
+      · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
+        obtain ⟨⟨_, hp2⟩, -⟩ := hex.shape hov3
+        rw [barBinds_env_frame hb (fun d hd => by
+          obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hd; exact hd_sub p hp)]
+        have he2 : ps2.env = ps1.env := by rw [hp2]
+        have he1 : ps1.env = ps.env := by rw [hp1]
+        unfold BeamcProofs.SsaSym.Ext.envOf; rw [he2, he1]
+      · obtain ⟨_, _, hp1⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb
+        rw [prim_bo_row_env_frame hbo hd_sub]
+        have he1 : ps1.env = ps.env := by rw [hp1]
+        unfold BeamcProofs.SsaSym.Ext.envOf; rw [he1]
+    · exact callBifApply_env_frame hcb hne_res
+        (hnd dst (by rw [hins_eq]; simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations]))
+  · push_neg at hpair
+    have h' := h
+    unfold certcheck_mach.path_check.src_row at h'
+    obtain ⟨blk, hblk, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
+    obtain ⟨ins, hins, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
+    obtain ⟨uses, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
+    obtain ⟨⟨args, ar1⟩, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
+    change (if ar1.overflow = true then _ else _) = _ at h'
+    split at h'
+    · simp at h'
+    · obtain ⟨b1, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
+      change (if b1 = true then _ else _) = _ at h'
+      split at h'
+      · simp at h'
+      · obtain ⟨lt1, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hblk
+        obtain ⟨lt2, he_ins⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
+        have hnd := hnot _ ins (List.getElem?_eq_getElem lt1)
+          (by rw [he_ins]; exact List.getElem?_eq_getElem lt2)
+        have htail_or :
+            certcheck_mach.path_check.srcTail ar1 f px ps ins args false w = ok (.Next, ar', ps', w') ∨
+            ∃ (dst : BeamcCore.Opt.ssa.ValId) (m fn : Std.U32) (bargs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
+              (exc : Option BeamcCore.Opt.ssa.BlockId),
+              ins = .CallBif dst m fn bargs exc ∧
+              certcheck_mach.path_check.call_bif_apply_row
+                ar1 f px ps dst m fn bargs.deref args.deref ins false w = ok (.Next, ar', ps', w') := by
+          cases ins
+          case CallBif dst m fn bargs exc =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at h'
+            by_cases hlt : ps.next_bar < ps.bars.len
+            · rw [if_pos hlt] at h'
+              obtain ⟨b2, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
+              by_cases hop : b2.op = certcheck_mach.path_check.B_CALL_APPLY
+              · rw [if_pos hop] at h'
+                obtain ⟨i1, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
+                by_cases he : i1 = ssa_sym.sym.NONE
+                · rw [if_pos he] at h'; exact .inr ⟨dst, m, fn, bargs, exc, rfl, h'⟩
+                · rw [if_neg he] at h'
+                  obtain ⟨hk, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
+                  cases hk <;> simp at h'
+                  exact .inl h'
+              · rw [if_neg hop] at h'
+                obtain ⟨hk, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
+                cases hk <;> simp at h'
+                exact .inl h'
+            · rw [if_neg hlt] at h'
+              obtain ⟨hk, -, h'⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h'
+              cases hk <;> simp at h'
+              exact .inl h'
+          all_goals exact .inl h'
+        rcases htail_or with hst | ⟨dst, m, fn, bargs, exc, rfl, hcb⟩
+        · obtain ⟨-, s3, ar2, his, -, htn⟩ := BeamcProofs.SsaSym.Ext.srcTail_next hst hpair
+          exact (tailNext_env_readable htn).2 v fun d hd =>
+            hnd d.1 (hdefs_sub ar1 s3 ar2 ins args.deref his d hd)
+        · exact callBifApply_env_frame hcb hne_res
+            (hnd dst (by simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations]))
+
 end BeamcProofs.CertCheck.CutWalk
