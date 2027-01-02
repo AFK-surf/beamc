@@ -2901,7 +2901,7 @@ set_option maxHeartbeats 1000000 in
 theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U32} (ins : ssa.SsaInstr)
     (h1 : ∀ d m fn xs o, ins ≠ .CallBif d m fn xs o) (h2 : ∀ d a b c, ins ≠ .Send d a b c)
     (h3 : ∀ d i fr, ins ≠ .MakeFun d i fr) (h4 : ∀ d o a fl, ins ≠ .Prim d o a fl)
-    (h5 : ∀ d m fn xs, ins ≠ .CallApply d m fn xs none)
+    (h5 : ∀ d m fn xs o, ins ≠ .CallApply d m fn xs o)
     (h6 : ∀ d fn xs, ins ≠ .CallFun d fn xs none)
     (h7 : ∀ d fn xs e, ins ≠ .CallDirect d fn xs (some e)) :
     BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar f ins args =
@@ -2917,13 +2917,7 @@ theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U3
       simp only [Std.bind_ok]
       rfl
     | some e => exact absurd rfl (h7 d fn xs e)
-  case CallApply d m fn xs o =>
-    cases o with
-    | none => exact absurd rfl (h5 d m fn xs)
-    | some e =>
-      unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
-      simp only [Std.bind_ok]
-      rfl
+  case CallApply d m fn xs o => exact absurd rfl (h5 d m fn xs o)
   case CallFun d fn xs o =>
     cases o with
     | none => exact absurd rfl (h6 d fn xs)
@@ -3088,8 +3082,10 @@ theorem instr_sym_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {i
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
       simp only [Std.bind_ok] at h
       exact effect_ok h
-    | some e => exact ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp)
-        (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp)).symm.trans h) nov bound
+    | some e =>
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
+      simp only [Std.bind_ok] at h
+      exact effect_exit_ok h
   case CallFun dst fn xs o =>
     cases o with
     | none =>

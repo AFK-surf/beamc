@@ -1004,9 +1004,9 @@ private theorem instr_sym_small
       obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       cases (Prod.mk.inj (Result.ok_injective h)).2; exact hs
     | some e =>
-      rw [BeamcProofs.SsaSym.Ext.wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp)
-        (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp)] at h
-      exact ssa_instr_sym_ext_small hs h
+      unfold certcheck_mach.path_check.instr_sym at h; simp only [Std.bind_ok] at h
+      obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases (Prod.mk.inj (Result.ok_injective h)).2; exact hs
   | CallFun d fn xs o =>
     cases o with
     | none =>
