@@ -15731,4 +15731,72 @@ theorem landingPrefixAt_drain_segment
       by rw [eraseInternalEvents_append, erased, silent, List.nil_append],
       placed, saved.trans stack, by rw [outcome, proc]; rfl⟩
 
+/-- **Callee entry landing prefix that also commutes identically with `drainState`.** -/
+theorem agree_of_callee_drain {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+    [LiftMixed.ProgOf core] {lifted : LiftSsaExt.Program} {source target : Point}
+    {args : List FullVal} (process : Process World)
+    (entered : LiftMixed.CalleeEntry core lifted
+      ⟨source, fun i => args[i]?, [], none⟩ ⟨target, fun i => args[i]?, [], none⟩) :
+    ∃ count events landed,
+      Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted)
+        (FullMachine.State.initial target process args) count events landed ∧
+      (∀ pending w',
+        Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted)
+          (drainState (FullMachine.State.initial target process args) pending w')
+          count events (drainState landed pending w')) ∧
+      eraseInternalEvents events = [] ∧
+      LiftMixed.StatesAgree core lifted (FullMachine.State.initial source process args) landed := by
+  obtain ⟨body, count, path, paired, -⟩ := entered
+  obtain ⟨events, landed, steps, stepsD0, quiet, frameEq, stackEq, processEq⟩ :=
+    landingPrefixAt_drain_segment path runtime (FullMachine.State.initial target process args) rfl
+      [] process.world
+  refine ⟨count, events, landed, steps, ?_, quiet, ⟨?_, ?_, ?_⟩⟩
+  · intro pending w'
+    obtain ⟨events', landed', steps', stepsD, _, _, _, _⟩ :=
+      landingPrefixAt_drain_segment path runtime (FullMachine.State.initial target process args) rfl
+        pending w'
+    obtain ⟨heq, rfl⟩ := segment_unique' steps steps'
+    subst heq
+    exact stepsD
+  · rw [frameEq]
+    rcases paired with site | pending
+    · exact .inl site
+    · exact .inr (.inr (.inl pending))
+  · rw [stackEq]; exact .nil
+  · rw [processEq]; rfl
+
+/-- **`StatesAgree` boot pair `(start, booted)` drains cleanly into `QuietCloseRel`**
+whenever the landing prefix commutes with `drainState`. -/
+theorem boot_pair_quietCloseRel_drain
+    {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {drainPrefix : World → EntityId → List (Bool × FullVal) → World → Prop}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {folded : LiftGuard.SourceProgram} {lifted : LiftSsaExt.Program}
+    {start booted landed : FullMachine.State World}
+    {count : Nat} {prefixEvents : Trace}
+    (prefixSeg : Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted)
+      booted count prefixEvents landed)
+    (prefixSteps : Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
+      booted prefixEvents landed)
+    (quiet : eraseInternalEvents prefixEvents = [])
+    (covered : JoinedCoveredSync runtime commutes drainPrefix core folded lifted start landed
+      (fun a b => LiftMixed.StatesAgree core lifted a b ∨
+        LiftReceiveWait.WaitPair runtime folded lifted core a b))
+    (hinitAgree : LiftMixed.StatesAgree core lifted start landed)
+    {pending : List (Bool × FullVal)} {w' : World}
+    (prefixSegD : Opt.FullPassSound.Segment (LiftSsaExt.step runtime lifted)
+      (drainState booted pending w') count prefixEvents (drainState landed pending w'))
+    (hsync : SyncStep runtime start.process.pid commutes drainPrefix start.process.world pending w') :
+    QuietCloseRel (resumeStep (LiftSsaExt.step runtime lifted))
+      (resumableSyncOf prefixSteps quiet covered).simulation.related
+      (drainState booted pending w') (drainState start pending w') := by
+  have hsyncT : SyncStep runtime landed.process.pid commutes drainPrefix landed.process.world pending w' := by
+    rw [← statesAgree_pid_eq hinitAgree, ← statesAgree_world_eq hinitAgree]
+    exact hsync
+  let rc := resumableSyncOf prefixSteps quiet covered
+  let entry' : rc.Entry (drainState start pending w') (drainState landed pending w') :=
+    ⟨.drain .refl hsync, pairsSync_drain_agree hinitAgree .refl hsyncT⟩
+  exact ⟨count, drainState landed pending w', prefixEvents,
+    segment_resumeStep_of_segment prefixSegD, quiet, (rc.hop entry').initial⟩
+
 end BeamcProofs.Top.CutEndToEndSync
