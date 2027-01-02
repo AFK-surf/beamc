@@ -660,8 +660,7 @@ theorem not_tramp_of_not_callFunc {p : mach_verify.segprod.Prod} {mf : BeamcCore
         (if b1 = true then if b2 = true then (ok false : Result Bool) else ok false else ok false) ≠ ok true := by
       intro b1 b2; cases b1 <;> cases b2 <;> intro h <;> cases Result.ok_injective h
     exact ite_ne _ _ htr)
-  rename_i f n
-  exact hnc f n rfl
+  exact hnc _ _ rfl
 
 /-- A packed resolver whose `pos + 3` is a `FrameExit` is not a cold trampoline. -/
 theorem not_tramp_of_frameExit {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
