@@ -4866,7 +4866,7 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
             ⟨ar1, s3, ar2, args.deref, his, hkind3⟩⟩
       · subst hins_eq
         obtain ⟨henv, hne⟩ := (callBifApply_val_in_env hcb (fun ar3 s ar'' his => hdefs1_cb dst m fn bargs exc ar3 s ar'' args.deref his) (hdefs_lt ps dst) hnone).2 bar x v hbar hxm hval'
-        obtain ⟨_, _, b0, res0, s0, ar30, -, hb0, -, -, -, -, -, hres_eq0, -, -, his0, -, hnamed0, -⟩ :=
+        obtain ⟨_, _, b0, res0, s0, ar30, -, hb0, -, -, -, -, -, hres_eq0, hlen_eq0, -, his0, -, hnamed0, -⟩ :=
           BeamcProofs.SsaSym.Ext.call_bif_apply_row_next_full hcb
         rw [hb0] at hbar; cases hbar
         rw [← hres_eq0] at hxm
@@ -4883,8 +4883,8 @@ theorem barResAt_src_row_next {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           rw [BeamcProofs.Ssa.deref_val, hsd0]; rfl
         have hleaf0 := BeamcProofs.SsaSym.Ext.results_are_dsts_at hnamed0 0 hd0 (by simpa [BeamcProofs.Ssa.deref_val] using hj0)
         rw [hval'] at hleaf0; cases hleaf0
-        obtain ⟨s3c, ar2c, hisc, hkc⟩ := hcall_kind dst m fn bargs exc ar1 args.deref
-        exact ⟨henv, hne, bi, b.val, k.val, blk, .CallBif dst m fn bargs exc, .inr ⟨rfl, by omega⟩, hbi, hblk, hins,
+        obtain ⟨s3c, ar2c, hisc, hkc⟩ := hcall_kind v m fn bargs exc ar1 args.deref
+        exact ⟨henv, hne, bi, b.val, k.val, blk, .CallBif v m fn bargs exc, .inr ⟨rfl, by omega⟩, hbi, hblk, hins,
           by simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations],
           ⟨ar1, s3c, ar2c, args.deref, hisc, hkc⟩⟩
 
