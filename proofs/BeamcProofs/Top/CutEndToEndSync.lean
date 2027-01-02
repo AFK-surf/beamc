@@ -11015,7 +11015,9 @@ theorem quietClose_relR_drain
     have hpostQ : eraseInternalEvents post' = [] := by
       have hpreEq := span.after hjk (Nat.le_of_lt hk) pref
       rw [heq, eraseInternalEvents_append, ← hpeq] at hpreEq
-      exact List.append_eq_left.mp hpreEq.symm
+      have hlen := congrArg List.length hpreEq
+      simp only [List.length_append] at hlen
+      exact List.eq_nil_of_length_eq_zero (by omega)
     obtain ⟨hpostD, hpt, hwt⟩ := segment_drain_of_quiet haft hpostQ htgtQ
     obtain ⟨ihPid, ihWorld, ihCl⟩ := ih hsync hpairPW
     exact ⟨hpt.symm.trans ihPid, hwt.symm.trans ihWorld,
