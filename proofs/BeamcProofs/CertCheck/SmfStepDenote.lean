@@ -40,37 +40,25 @@ theorem smfStep_denote
     (htm0 : st.terms = st0.terms) (hraw0 : st.raw = st0.raw)
     (ht0 : TagsSound ar st0 evVal st.tags.val)
     (hz0 : SizesSound ar st0 evVal st.sizes.val)
-    (hpure : ∀ a a' sm (blk : Std.U32) b ins uses args isym env' (idx' : Std.Usize),
-      ar.nodes.val <+: a'.nodes.val →
+    (hstep : ∀ a s sm (blk : Std.U32) b ins r a' s' sm',
+      ar.nodes.val <+: a.nodes.val →
       a.nodes.val.length ≤ 2 ^ 20 →
       (BeamcProofs.SsaSym.Ext.absArena a).WF →
+      s.terms = st0.terms → s.raw = st0.raw →
+      TagsSound a st0 evVal s.tags.val → SizesSound a st0 evVal s.sizes.val →
       SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a sm →
+      BeamcProofs.CertCheck.SmfExecLoop.IdxInBlock cfg.f cfg.pc sm →
       sm.done = false →
       cfg.pc.f_blocks.val[sm.bi.val]? = some blk →
       cfg.f.blocks.val[blk.val]? = some b →
       b.instrs.val[sm.idx.val]? = some ins →
-      ssa.verify.instr_uses ins (alloc.vec.Vec.new ValId) = ok uses →
-      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0
-        sm.env uses (alloc.vec.Vec.new Std.U32) false 0#usize = ok (args, false) →
-      certcheck_mach.path_check.instr_sym a cfg.f ins (alloc.vec.Vec.deref args) = ok (isym, a') →
-      a'.overflow = false →
-      isym.kind = BeamcCore.Opt.ssa_sym.ssa.Kind.Pure →
-      isym.fails = ssa_sym.sym.NONE →
-      isym.exit = none →
-      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1
-        sm.env isym.defs 0#usize = ok env' →
-      idx'.val = sm.idx.val + 1 →
-      SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a' { sm with idx := idx', env := env' } ∧
-        a'.nodes.val.length ≤ 2 ^ 20 ∧ (BeamcProofs.SsaSym.Ext.absArena a').WF)
-    (hmarker : ∀ a sm (blk : Std.U32) b ins (idx' : Std.Usize),
-      SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a sm →
-      sm.done = false →
-      cfg.pc.f_blocks.val[sm.bi.val]? = some blk →
-      cfg.f.blocks.val[blk.val]? = some b →
-      b.instrs.val[sm.idx.val]? = some ins →
-      idx'.val = sm.idx.val + 1 →
-      (match ins with | .Line _ | .HeapCheck _ | .RedsCheck _ => True | _ => False) →
-      SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a { sm with idx := idx' })
+      certcheck_mach.path_check.smf_step_instr a cfg.f ps s sm ins = ok (r, a', s', sm') →
+      a.nodes.val <+: a'.nodes.val ∧ s'.terms = st0.terms ∧ s'.raw = st0.raw ∧
+        TagsSound a' st0 evVal s'.tags.val ∧ SizesSound a' st0 evVal s'.sizes.val ∧
+        SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a' sm' ∧
+        BeamcProofs.CertCheck.SmfExecLoop.IdxInBlock cfg.f cfg.pc sm' ∧
+        (sm'.done = false → a'.nodes.val.length ≤ 2 ^ 20 ∧ (BeamcProofs.SsaSym.Ext.absArena a').WF) ∧
+        sm'.env.val.length = sm.env.val.length)
     (hjump : ∀ a sm (blk next_blk : Std.U32) b sb target args vals env' (bi' : Std.Usize),
       SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a sm →
       sm.done = false →
@@ -83,9 +71,9 @@ theorem smfStep_denote
       next_blk.val = target.val →
       sb.params.val.length = args.val.length →
       bi'.val = sm.bi.val + 1 →
-      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop58
+      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0
         sm.env args (alloc.vec.Vec.new Std.U32) 0#usize = ok vals →
-      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59
+      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1
         sm.env sb.params vals 0#usize = ok env' →
       SmfDenoteAt runtime p m cfg.f base entry cfg.pc E a { sm with bi := bi', idx := 0#usize, env := env' })
     (htake : ∀ ar0 a s sm (blk : Std.U32) b cond then_bb then_args else_bb else_args
@@ -122,7 +110,7 @@ theorem smfStep_denote
       TagsSound ar st0 evVal st'.tags.val ∧ SizesSound ar st0 evVal st'.sizes.val ∧
       SmfDenoteAt runtime p m cfg.f base entry cfg.pc E ar q'.1 := by
   obtain ⟨isb, w1, -, -, hmay⟩ := hsmf
-  exact maybe_advance_smf_denote hterms hinv0 hidx0 hsw0 htm0 hraw0 ht0 hz0 hpure hmarker hjump htake hmay
+  exact maybe_advance_smf_denote hterms hinv0 hidx0 hsw0 htm0 hraw0 ht0 hz0 hstep hjump htake hmay
 
 end BeamcProofs.CertCheck.SmfStepDenote
 
@@ -338,13 +326,13 @@ theorem write_params_hit
     {vals : alloc.vec.Vec Std.U32}
     (hnd : prm.val.Nodup)
     (_hlen : vals.val.length = prm.val.length)
-    (h : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59 v prm vals 0#usize = ok v') :
+    (h : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 v prm vals 0#usize = ok v') :
     ∀ (k : Nat) (d : BeamcCore.Opt.ssa.ValId) (w : Std.U32),
       prm.val[k]? = some d → v'.val[d.val]? = some w → vals.val[k]? = some w := by
-  unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59 at h
+  unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1 at h
   have hinv := BeamcProofs.Opt.Escape.loop_success
     (fun (x : alloc.vec.Vec Std.U32 × Std.Usize) =>
-      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59.body prm vals x.1 x.2)
+      certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body prm vals x.1 x.2)
     (fun x => x.1.val.length = v.val.length ∧ x.2.val ≤ prm.val.length ∧
       ∀ (k : Nat) (d : BeamcCore.Opt.ssa.ValId) (w : Std.U32),
         k < x.2.val → prm.val[k]? = some d → x.1.val[d.val]? = some w → vals.val[k]? = some w)
@@ -353,7 +341,7 @@ theorem write_params_hit
     ?_ ?_ (v, 0#usize) v' ⟨rfl, Nat.zero_le _, fun _ _ _ hk => by cases hk⟩ h
   · exact hinv
   · rintro ⟨v1, i1⟩ ⟨v2, i2⟩ ⟨hlen1, hi1le, hinv1⟩ step
-    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59.body at step
+    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body at step
     dsimp only at hlen1 hi1le hinv1 step ⊢
     rw [ite_eq_iff] at step; rcases step with ⟨hlt, step⟩ | ⟨_, step⟩
     · have hi1lt : i1.val < prm.val.length := by simpa [alloc.vec.Vec.len] using hlt
@@ -422,7 +410,7 @@ theorem write_params_hit
         · exact hinv1 k d w (by omega) hpk hdw
     · nomatch Result.ok_injective step
   · rintro ⟨v1, i1⟩ r ⟨hlen1, hi1le, hinv1⟩ step
-    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59.body at step
+    unfold certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1.body at step
     dsimp only at hlen1 hi1le hinv1 step ⊢
     rw [ite_eq_iff] at step; rcases step with ⟨_, step⟩ | ⟨hge, step⟩
     · rw [BeamcProofs.Ssa.bind_eq_ok] at step; obtain ⟨_, -, step⟩ := step
@@ -543,9 +531,9 @@ theorem jump_leaf_of_rowsAt
     (hraw_edge : ∀ (k : Nat) (d a : BeamcCore.Opt.ssa.ValId),
       sb.params.val[k]? = some d → args.val[k]? = some a →
       (BeamcProofs.SsaSym.Ext.RawId f a ↔ BeamcProofs.SsaSym.Ext.RawId f d))
-    (hgather : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop58
+    (hgather : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop0
       sm.env args (alloc.vec.Vec.new Std.U32) 0#usize = ok vals)
-    (hwrite : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop59
+    (hwrite : certcheck_mach.path_check.advance_smf_after_branch_loop0_loop1
       sm.env sb.params vals 0#usize = ok env') :
     BeamcProofs.CertCheck.SmfExecAdvance.SmfDenoteAt runtime p m f base entry pc E ar
       { sm with bi := bi', idx := 0#usize, env := env' } := by
